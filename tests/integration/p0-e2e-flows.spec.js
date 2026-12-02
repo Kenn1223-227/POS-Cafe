@@ -845,9 +845,10 @@ describe('Batch 7 — P0 Integration E2E Suite (Express + PostgreSQL app_runtime
         const destMaHoaDon = xfer1.json.toMaHoaDon || xfer1.json.hoaDonDich?.maHoaDon;
         assert.ok(destMaHoaDon, 'Phải mở hóa đơn đích khi chuyển sang bàn trống');
 
-        // 3e. Chuyển tiếp 1 món nữa sang hóa đơn đích đang mở (vẫn không truyền destExpectedVersion) -> vẫn 200, không 428!
+        // 3e. [FS-060] Chuyển lẻ 1 dòng thuộc comboGroupUid phải bị chặn 409 CANNOT_SPLIT_COMBO_PARTIAL;
+        //     gửi đủ toàn bộ nhóm Combo sang hóa đơn đích đang mở (vẫn không truyền destExpectedVersion) -> 200, không 428!
         const srcRefresh = await apiReq(`/api/hoadon/${srcHd.maHoaDon}`, { method: 'GET', token: tokens.cashierA });
-        const xfer2 = await apiReq('/api/order/chuyen-mon', {
+        const xferPartialCombo = await apiReq('/api/order/chuyen-mon', {
             method: 'POST',
             token: tokens.cashierA,
             body: {
@@ -857,11 +858,32 @@ describe('Batch 7 — P0 Integration E2E Suite (Express + PostgreSQL app_runtime
                 items: [{ maCTHD: comboLines[0].maCTHD, soLuongChuyen: 1 }],
             },
         });
-        assert.equal(xfer2.status, 200, `Chuyển món sang hóa đơn đích đang mở bị lỗi 428: ${xfer2.status} ${xfer2.text}`);
+        assert.equal(
+            xferPartialCombo.status,
+            409,
+            `Chuyển lẻ 1 dòng Combo phải bị chặn 409 CANNOT_SPLIT_COMBO_PARTIAL: ${xferPartialCombo.status} ${xferPartialCombo.text}`
+        );
+        assert.equal(xferPartialCombo.json.code, 'CANNOT_SPLIT_COMBO_PARTIAL');
+
+        const xfer2 = await apiReq('/api/order/chuyen-mon', {
+            method: 'POST',
+            token: tokens.cashierA,
+            body: {
+                fromMaHoaDon: srcHd.maHoaDon,
+                toMaHoaDon: destMaHoaDon,
+                expectedVersion: Number(srcRefresh.json.hoaDon.version),
+                items: comboLines.map((line) => ({ maCTHD: line.maCTHD, soLuongChuyen: 1 })),
+            },
+        });
+        assert.equal(xfer2.status, 200, `Chuyển đủ nhóm Combo sang hóa đơn đích đang mở bị lỗi: ${xfer2.status} ${xfer2.text}`);
 
         const dstRefresh = await apiReq(`/api/hoadon/${destMaHoaDon}`, { method: 'GET', token: tokens.cashierA });
         assert.equal(dstRefresh.status, 200);
-        assert.equal(dstRefresh.json.hoaDon.danhSachMon.length, 2, 'Hóa đơn đích phải nhận đủ 2 món đã chuyển');
+        assert.equal(
+            dstRefresh.json.hoaDon.danhSachMon.length,
+            3,
+            'Hóa đơn đích phải nhận đủ 1 món lẻ + 2 dòng Combo đã chuyển'
+        );
     });
 
     // =========================================================================
