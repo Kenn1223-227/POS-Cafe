@@ -174,7 +174,7 @@ jobs:
 
           run_suite "test:unit" npm run test:unit
           run_suite "frontend:render" bash -c "cd frontend && npm run test:render"
-          run_suite "frontend:vitest" bash -c "cd frontend && npx vitest run tests/batch2-4-ui-pwa.test.jsx tests/batch4-2-fe-p2-p3.test.jsx"
+          run_suite "frontend:vitest" bash -c "cd frontend && npx vitest run"
           run_suite "test:wave1" npm run test:wave1
           run_suite "test:p0-e2e" npm run test:p0-e2e
           run_suite "test:p1-ops" npm run test:p1-ops

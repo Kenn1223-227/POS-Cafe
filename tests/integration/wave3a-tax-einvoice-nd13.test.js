@@ -178,7 +178,9 @@ describe('Wave 3A Integration [Tầng 2 — app_runtime NOBYPASSRLS]: TC-W3A-01,
             );
             assert.equal(pubReq.rows.length, 1);
             assert.equal(pubReq.rows[0].already_issued, true);
-            assert.equal(pubReq.rows[0].buyer_email, 'ketoan@test.vn');
+            // [FS-052] HĐĐT đã ISSUED tuyệt đối không bị ghi đè thông tin người mua
+            assert.equal(pubReq.rows[0].buyer_email, null);
+            assert.equal(pubReq.rows[0].buyer_company_name, 'Khách lẻ');
         });
     });
 
@@ -219,6 +221,7 @@ describe('Wave 3A Integration [Tầng 2 — app_runtime NOBYPASSRLS]: TC-W3A-01,
                 layTenantId: (req) => req.user.tenantId,
                 kiemTraToken: fakeAuth,
                 choPhepVaiTro: allowRoles,
+                yeuCauTinhNang: () => (_req, _res, next) => next(),
                 ghiAuditLog: async (client, entry) => {
                     await client.query(
                         `INSERT INTO public.audit_logs (tenantid, manv, vaitro, hanhdong, doituong, madoituong, giatricu, giatrimoi, lydo, diachiip)

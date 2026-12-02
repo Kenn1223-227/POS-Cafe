@@ -413,8 +413,8 @@ describe('Batch 3.3 — Inventory, FEFO, Auto-PO, Bida, Wave 4A, Print Relay, SS
         // 3. computePointInTimeValuation khi dòng mới nhất có tonsau IS NULL -> không rớt tồn kho về 0đ!
         const valRes = await withTenantTx(pool, TENANT_ID, async (client) => {
             const p1 = await client.query(
-                `INSERT INTO public.phieugiaodichkho (manv, loaigd, ghichu, tenantid, branchid, ngaychungtu, trangthaiduyet)
-                 VALUES ($1, 1, 'Nhập test PIT', $2, $3, $4::date, 'POSTED') RETURNING magiaodich`,
+                `INSERT INTO public.phieugiaodichkho (manv, loaigd, ghichu, tenantid, branchid, ngaychungtu, trangthaiduyet, thoigiantao)
+                 VALUES ($1, 1, 'Nhập test PIT', $2, $3, $4::date, 'POSTED', now() - interval '10 seconds') RETURNING magiaodich`,
                 [mgrId, TENANT_ID, BRANCH_A2, todayVN()]
             );
             await client.query(
@@ -423,8 +423,8 @@ describe('Batch 3.3 — Inventory, FEFO, Auto-PO, Bida, Wave 4A, Print Relay, SS
                 [p1.rows[0].magiaodich, nlMain]
             );
             const p2 = await client.query(
-                `INSERT INTO public.phieugiaodichkho (manv, loaigd, ghichu, tenantid, branchid, ngaychungtu, trangthaiduyet)
-                 VALUES ($1, 6, 'Xuất legacy NULL tonsau', $2, $3, $4::date, 'POSTED') RETURNING magiaodich`,
+                `INSERT INTO public.phieugiaodichkho (manv, loaigd, ghichu, tenantid, branchid, ngaychungtu, trangthaiduyet, thoigiantao)
+                 VALUES ($1, 6, 'Xuất legacy NULL tonsau', $2, $3, $4::date, 'POSTED', now()) RETURNING magiaodich`,
                 [mgrId, TENANT_ID, BRANCH_A2, todayVN()]
             );
             await client.query(

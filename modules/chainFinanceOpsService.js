@@ -6,7 +6,6 @@ const {
     kiemTraGioiHanPin,
     ghiNhanPinSai,
     xoaDemPinSai,
-    ghiAuditLog,
 } = require('../src/core/auditAndSecurity');
 const { parseOptionalIsoDate } = require('../src/core/dateValidation');
 
@@ -897,6 +896,7 @@ async function createSupplierApInvoice(client, {
     note = null,
     createdBy = null,
     ip = null,
+    ghiAuditLog = null,
 }) {
     const invNo = String(invoiceNo || '').trim().toUpperCase();
     const supName = String(supplierName || '').trim();
@@ -930,7 +930,7 @@ async function createSupplierApInvoice(client, {
             ]
         );
         const createdInv = res.rows[0];
-        await ghiAuditLog(client, {
+        const auditPayload = {
             tenantId: String(tenantId),
             branchId: branchId ? String(branchId) : 'DEFAULT',
             maNV: createdBy || 'SYSTEM',
@@ -940,7 +940,26 @@ async function createSupplierApInvoice(client, {
             giaTriMoi: { invoiceNo: invNo, supplierName: supName, totalAmount: total, dueDate: cleanDueDate },
             ip,
             batBuoc: true,
-        });
+        };
+        if (typeof ghiAuditLog === 'function') {
+            await ghiAuditLog(client, auditPayload);
+        } else {
+            await client.query(
+                `INSERT INTO public.audit_logs
+                    (tenantid, branchid, manv, hanhdong, doituong, madoituong, giatrimoi, diachiip)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+                [
+                    auditPayload.tenantId,
+                    auditPayload.branchId,
+                    auditPayload.maNV,
+                    auditPayload.hanhDong,
+                    auditPayload.doiTuong,
+                    auditPayload.maDoiTuong,
+                    JSON.stringify(auditPayload.giaTriMoi),
+                    ip ? String(ip).slice(0, 64) : null,
+                ]
+            );
+        }
         return createdInv;
     } catch (err) {
         if (err && err.code === '23505') {
@@ -960,6 +979,7 @@ async function paySupplierApInvoice(client, {
     paidBy = null,
     idempotencyKey = null,
     ip = null,
+    ghiAuditLog = null,
 }) {
     const cleanIdem = idempotencyKey ? String(idempotencyKey).trim().slice(0, 128) : null;
     if (cleanIdem) {
@@ -1050,7 +1070,7 @@ async function paySupplierApInvoice(client, {
         [nextPaid, nextStatus, inv.id, String(tenantId)]
     );
 
-    await ghiAuditLog(client, {
+    const auditPayload = {
         tenantId: String(tenantId),
         branchId: inv.branch_id ? String(inv.branch_id) : 'DEFAULT',
         maNV: paidBy || 'SYSTEM',
@@ -1061,7 +1081,27 @@ async function paySupplierApInvoice(client, {
         giaTriMoi: { paidAmount: nextPaid, status: nextStatus, paymentId: payRow.id, amount: amt, idempotencyKey: cleanIdem },
         ip,
         batBuoc: true,
-    });
+    };
+    if (typeof ghiAuditLog === 'function') {
+        await ghiAuditLog(client, auditPayload);
+    } else {
+        await client.query(
+            `INSERT INTO public.audit_logs
+                (tenantid, branchid, manv, hanhdong, doituong, madoituong, giatricu, giatrimoi, diachiip)
+             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)`,
+            [
+                auditPayload.tenantId,
+                auditPayload.branchId,
+                auditPayload.maNV,
+                auditPayload.hanhDong,
+                auditPayload.doiTuong,
+                auditPayload.maDoiTuong,
+                JSON.stringify(auditPayload.giaTriCu),
+                JSON.stringify(auditPayload.giaTriMoi),
+                ip ? String(ip).slice(0, 64) : null,
+            ]
+        );
+    }
 
     return { invoice: updRes.rows[0], payment: payRow, idempotent: false };
 }

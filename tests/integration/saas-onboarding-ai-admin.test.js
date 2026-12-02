@@ -131,8 +131,9 @@ describe('Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Platform
             },
         });
         assert.equal(okReg.status, 201, JSON.stringify(okReg.json));
-        assert.ok(okReg.json.tenantId);
-        createdTenants.push(okReg.json.tenantId);
+        const createdTenantId = okReg.json.user?.tenantId || okReg.json.tenantId;
+        assert.ok(createdTenantId, `Missing tenantId in register response: ${JSON.stringify(okReg.json)}`);
+        createdTenants.push(createdTenantId);
     });
 
     it('AI Menu Importer: parseGia xử lý chuẩn 45.000 -> 45000 và giữ 0đ', () => {

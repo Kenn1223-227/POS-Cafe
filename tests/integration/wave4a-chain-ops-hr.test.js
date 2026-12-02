@@ -398,8 +398,8 @@ describe(
                     [khNo, khYes, tenantA]
                 );
                 await client.query(
-                    `INSERT INTO public.customer_consent_logs (tenant_id, ma_kh, phone, channel, purpose, granted)
-                     VALUES ($1, $2, '0901000002', 'POS_COUNTER', 'ZNS_RECEIPT', TRUE)`,
+                    `INSERT INTO public.customer_consent_logs (tenant_id, ma_kh, channel, purpose, granted)
+                     VALUES ($1, $2, 'POS_COUNTER', 'ZNS_RECEIPT', TRUE)`,
                     [tenantA, khYes]
                 );
             });

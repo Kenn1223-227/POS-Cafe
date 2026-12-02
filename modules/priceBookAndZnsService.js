@@ -454,15 +454,24 @@ async function hasCustomerZnsConsent(client, { tenantId, maKh = null, phone = nu
         await client.query('SAVEPOINT sp_zns_consent_log');
         try {
             const logRes = await client.query(
-                `SELECT granted
-                   FROM public.customer_consent_logs
-                  WHERE tenant_id = $1
-                    AND purpose = $2
+                `SELECT l.granted
+                   FROM public.customer_consent_logs l
+                  WHERE l.tenant_id = $1
+                    AND l.purpose = $2
                     AND (
-                        ($3::text IS NOT NULL AND ma_kh = $3)
-                        OR ($4::text IS NOT NULL AND phone = $4)
+                        ($3::text IS NOT NULL AND l.ma_kh = $3)
+                        OR (
+                            $3::text IS NULL
+                            AND $4::text IS NOT NULL
+                            AND l.ma_kh IN (
+                                SELECT kh.makh
+                                  FROM public.khachhang kh
+                                 WHERE COALESCE(kh.tenantid, 'DEFAULT') = $1
+                                   AND kh.sodienthoai = $4
+                            )
+                        )
                     )
-                  ORDER BY consented_at DESC, id DESC
+                  ORDER BY l.created_at DESC, l.id DESC
                   LIMIT 1`,
                 [cleanTenant, cleanPurpose, maKh ? String(maKh) : null, phone ? String(phone) : null]
             );

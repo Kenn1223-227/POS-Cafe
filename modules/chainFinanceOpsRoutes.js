@@ -296,6 +296,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         tenantId,
                         branchId: req.body?.branchId || branchId,
                         createdBy: req.user?.maNV || null,
+                        ghiAuditLog,
                     }),
                 tenantId
             );
@@ -333,6 +334,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         branchId: req.body?.branchId || branchId,
                         createdBy: req.user?.maNV || null,
                         ip: req.ip,
+                        ghiAuditLog,
                     }),
                 tenantId
             );
@@ -358,6 +360,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         paidBy: req.user?.maNV || null,
                         idempotencyKey,
                         ip: req.ip,
+                        ghiAuditLog,
                     }),
                 tenantId
             );

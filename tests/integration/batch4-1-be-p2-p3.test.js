@@ -149,16 +149,16 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
             );
 
             const ca1 = await client.query(
-                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthaica, tenantid, branchid)
-                 VALUES ($1, 500000, 1, $2, $3) RETURNING macathungan`,
-                [CASHIER_NV, TENANT_ID, BRANCH_A]
+                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthaica, tenantid, branchid, terminalid)
+                 VALUES ($1, 500000, 1, $2, $3, $4) RETURNING macathungan`,
+                [CASHIER_NV, TENANT_ID, BRANCH_A, `POS1_${SUFFIX}`]
             );
             maCaA = ca1.rows[0].macathungan;
 
             const ca2 = await client.query(
-                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthaica, tenantid, branchid)
-                 VALUES ($1, 500000, 1, $2, $3) RETURNING macathungan`,
-                [ADMIN_NV, TENANT_ID, BRANCH_A]
+                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthaica, tenantid, branchid, terminalid)
+                 VALUES ($1, 500000, 1, $2, $3, $4) RETURNING macathungan`,
+                [ADMIN_NV, TENANT_ID, BRANCH_A, `POS2_${SUFFIX}`]
             );
             maCaAdmin = ca2.rows[0].macathungan;
         });
