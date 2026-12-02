@@ -296,9 +296,13 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
         assert.ok(heldItem);
         const voidHeld = await api('POST', '/api/order/huy-mon', {
             token: adminToken,
-            body: { maCTHD: heldItem.maCTHD, lyDo: 'Khách đổi ý trước khi gửi bếp' },
+            body: {
+                maCTHD: heldItem.maCTHD,
+                lyDo: 'Khách đổi ý trước khi gửi bếp',
+                expectedVersion: Number(oRes.json.hoaDon?.version || 1),
+            },
         });
-        assert.equal(voidHeld.status, 200);
+        assert.equal(voidHeld.status, 200, JSON.stringify(voidHeld.json));
 
         // FS-111: batch-action START_ALL
         const syncBefore = await api('GET', `/api/kds/sync?branchId=${BRANCH_A}&lastSeq=0`, { token: adminToken });
