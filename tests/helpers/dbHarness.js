@@ -11,6 +11,24 @@ if (fs.existsSync(envTestPath)) {
     dotenv.config({ quiet: true });
 }
 
+if (process.env.NODE_ENV === 'test') {
+    const testEnvDefaults = {
+        JWT_SECRET: 'test_jwt_secret_minimum_64_chars_for_automated_wave1_wave4_test_suite_0001',
+        REFRESH_TOKEN_SECRET: 'test_refresh_token_secret_independent_64_chars_ci_test_suite_0002',
+        WEBHOOK_ENCRYPTION_KEY: 'test_webhook_encryption_key_independent_64_chars_ci_test_suite_0003',
+        DATA_ENCRYPTION_KEY: 'test_data_encryption_key_independent_64_chars_ci_test_suite_0004',
+        OFFLINE_SYNC_SECRET: 'test_offline_sync_secret_independent_64_chars_ci_test_suite_0005',
+        PRINT_TOKEN_SECRET: 'test_print_token_secret_independent_64_chars_ci_test_suite_0006',
+        PLATFORM_ADMIN_PASSWORD: 'TestPlatformAdminPassword!2026',
+        SEPAY_API_KEY: 'test_sepay_webhook_key_wave1',
+    };
+    for (const [k, v] of Object.entries(testEnvDefaults)) {
+        if (!String(process.env[k] || '').trim()) {
+            process.env[k] = v;
+        }
+    }
+}
+
 function getRuntimeConnectionString() {
     return String(process.env.TEST_APP_RUNTIME_URL || process.env.APP_RUNTIME_DATABASE_URL || '').trim();
 }

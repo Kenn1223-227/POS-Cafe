@@ -49,6 +49,24 @@ delete process.env.REDIS_URL;
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     process.env.JWT_SECRET = 'test_jwt_secret_minimum_64_chars_for_automated_p0_e2e_suite_0001';
 }
+if (!process.env.REFRESH_TOKEN_SECRET || process.env.REFRESH_TOKEN_SECRET.length < 32) {
+    process.env.REFRESH_TOKEN_SECRET = 'test_refresh_token_secret_independent_64_chars_p0_e2e_0002';
+}
+if (!process.env.WEBHOOK_ENCRYPTION_KEY || process.env.WEBHOOK_ENCRYPTION_KEY.length < 16) {
+    process.env.WEBHOOK_ENCRYPTION_KEY = 'test_webhook_encryption_key_independent_64_chars_p0_e2e_0003';
+}
+if (!process.env.DATA_ENCRYPTION_KEY || process.env.DATA_ENCRYPTION_KEY.length < 16) {
+    process.env.DATA_ENCRYPTION_KEY = 'test_data_encryption_key_independent_64_chars_p0_e2e_0004';
+}
+if (!process.env.OFFLINE_SYNC_SECRET || process.env.OFFLINE_SYNC_SECRET.length < 32) {
+    process.env.OFFLINE_SYNC_SECRET = 'test_offline_sync_secret_independent_64_chars_p0_e2e_0005';
+}
+if (!process.env.PRINT_TOKEN_SECRET || process.env.PRINT_TOKEN_SECRET.length < 32) {
+    process.env.PRINT_TOKEN_SECRET = 'test_print_token_secret_independent_64_chars_p0_e2e_0006';
+}
+if (!process.env.PLATFORM_ADMIN_PASSWORD) {
+    process.env.PLATFORM_ADMIN_PASSWORD = 'TestPlatformAdminPassword!2026';
+}
 if (!process.env.SEPAY_API_KEY) {
     process.env.SEPAY_API_KEY = 'test_sepay_webhook_key_p0_e2e';
 }
