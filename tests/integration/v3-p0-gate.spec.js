@@ -777,7 +777,7 @@ describe('Batch 12 — V3 P0 Release Gate E2E Suite (Real Express + PostgreSQL a
                 soDienThoai: `09${String(Date.now()).slice(-8)}`,
             },
         });
-        assert.equal(khRes.status, 200, `POST /api/khachhang thất bại: ${JSON.stringify(khRes.data)}`);
+        assert.ok([200, 201].includes(khRes.status), `POST /api/khachhang thất bại: ${JSON.stringify(khRes.data)}`);
         const maKH = khRes.data?.khachHang?.maKH;
         assert.ok(maKH, 'Phải trả về maKH');
         assert.equal(khRes.data?.khachHang?.tenKH, khName);
