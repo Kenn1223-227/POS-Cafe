@@ -11,12 +11,21 @@ try {
   // ignore
 }
 
+let inMemoryPlatformToken = null
 let inMemoryPlatformAdmin = null
 
 const platformClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 45000,
   withCredentials: true, // Gửi HttpOnly Cookie platform_admin_token (FS-039)
+})
+
+platformClient.interceptors.request.use((config) => {
+  if (inMemoryPlatformToken) {
+    config.headers = config.headers || {}
+    config.headers.Authorization = `Bearer ${inMemoryPlatformToken}`
+  }
+  return config
 })
 
 platformClient.interceptors.response.use(
@@ -28,6 +37,7 @@ platformClient.interceptors.response.use(
     if (!err.response) {
       toast.error(`Không kết nối được máy chủ (${API_BASE_URL})!`)
     } else if (status === 401 && !err.config?.url?.includes('/platform/auth/login')) {
+      inMemoryPlatformToken = null
       inMemoryPlatformAdmin = null
       toast.error(message || 'Phiên Platform Admin đã hết hạn!')
     } else {
@@ -38,11 +48,14 @@ platformClient.interceptors.response.use(
 )
 
 export const platformAuth = {
+  getToken: () => inMemoryPlatformToken,
   getAdmin: () => inMemoryPlatformAdmin,
-  setSession: (_token, admin) => {
+  setSession: (token, admin) => {
+    inMemoryPlatformToken = token || null
     inMemoryPlatformAdmin = admin || null
   },
   clearSession: () => {
+    inMemoryPlatformToken = null
     inMemoryPlatformAdmin = null
   },
 }

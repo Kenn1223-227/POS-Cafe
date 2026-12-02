@@ -499,6 +499,67 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
     }
 }
 
+const FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS = new Set(['SuperAdmin@2026', 'superadmin@2026']);
+
+/**
+ * Kiểm tra mật khẩu Platform Super Admin theo luật FS-011 (cấm mật khẩu mặc định, yêu cầu độ dài & độ mạnh).
+ */
+function validatePlatformAdminPassword(password) {
+    const raw = typeof password === 'string' ? password : '';
+    if (!raw || FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS.has(raw.trim())) {
+        return { valid: false, reason: 'Không được sử dụng mật khẩu mặc định bị cấm (SuperAdmin@2026)!' };
+    }
+    if (raw.length < 8 || raw.length > 128) {
+        return { valid: false, reason: 'Mật khẩu Platform Admin phải dài từ 8 đến 128 ký tự!' };
+    }
+    if (!/[A-Z]/.test(raw) || !/[a-z]/.test(raw) || !/\d/.test(raw) || !/[^A-Za-z0-9]/.test(raw)) {
+        return {
+            valid: false,
+            reason: 'Mật khẩu Platform Admin phải gồm chữ hoa, chữ thường, chữ số và ký tự đặc biệt!',
+        };
+    }
+    return { valid: true, reason: null };
+}
+
+/**
+ * Đồng bộ mật khẩu Platform Super Admin từ biến môi trường và tăng token_version +1 để thu hồi mọi phiên cũ.
+ */
+async function syncPlatformAdminPasswordFromEnv(adminPool, hashPassword, env = process.env) {
+    const password = String(env?.PLATFORM_ADMIN_PASSWORD || '');
+    const check = validatePlatformAdminPassword(password);
+    if (!check.valid) {
+        console.error(`❌ [Platform Admin Sync] Từ chối đồng bộ mật khẩu: ${check.reason}`);
+        return { synced: false, reason: check.reason };
+    }
+
+    const username = String(env?.PLATFORM_ADMIN_USERNAME || 'superadmin').trim().toLowerCase() || 'superadmin';
+    const fullName = String(env?.PLATFORM_ADMIN_NAME || 'Platform Super Admin').trim() || 'Platform Super Admin';
+    const hash = await hashPassword(password);
+
+    const res = await adminPool.query(
+        `INSERT INTO Platform_Admins (Username, FullName, PasswordHash, Role, IsActive, token_version)
+         VALUES ($1, $2, $3, 'SUPER_ADMIN', TRUE, 1)
+         ON CONFLICT (Username) DO UPDATE
+           SET PasswordHash = EXCLUDED.PasswordHash,
+               FullName = EXCLUDED.FullName,
+               IsActive = TRUE,
+               token_version = COALESCE(Platform_Admins.token_version, 0) + 1
+         RETURNING Id, Username, COALESCE(token_version, 0) AS token_version`,
+        [username, fullName, hash]
+    );
+
+    platformAdminCache.clear();
+    const row = res.rows[0];
+    console.log(
+        `✅ [Platform Admin Sync] Đã đồng bộ mật khẩu cho "${row?.username || username}" (token_version=${Number(row?.token_version ?? 1)}).`
+    );
+    return {
+        synced: true,
+        username: row?.username || username,
+        tokenVersion: Number(row?.token_version ?? 1),
+    };
+}
+
 function getPlatformCookieToken(req) {
     const header = req?.headers?.cookie;
     if (!header || typeof header !== 'string') return null;
@@ -558,7 +619,7 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
                 if (!cached.active) {
                     return res.status(401).json({ message: 'Tài khoản Platform Admin đã bị vô hiệu hóa!' });
                 }
-                if (payload.tokenVersion !== undefined && Number(payload.tokenVersion) !== Number(cached.tokenVersion || 1)) {
+                if (payload.tokenVersion !== undefined && Number(payload.tokenVersion) !== Number(cached.tokenVersion ?? 0)) {
                     return res.status(401).json({ code: 'PLATFORM_TOKEN_REVOKED', message: 'Phiên Platform Admin đã bị thu hồi, vui lòng đăng nhập lại!' });
                 }
                 req.platformAdmin = {
@@ -572,12 +633,12 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
 
             try {
                 const r = await pool.query(
-                    'SELECT Id, Username, FullName, Role, IsActive, COALESCE(token_version, 1) AS token_version FROM Platform_Admins WHERE Id = $1',
+                    'SELECT Id, Username, FullName, Role, IsActive, COALESCE(token_version, 0) AS token_version FROM Platform_Admins WHERE Id = $1',
                     [payload.adminId]
                 );
                 const row = r.rows[0];
                 const active = Boolean(row && row.isactive);
-                const tokenVersion = Number(row?.token_version || 1);
+                const tokenVersion = Number(row?.token_version ?? 0);
                 platformAdminCache.set(key, {
                     active,
                     tokenVersion,
@@ -638,10 +699,14 @@ function registerPlatformAdminRoutes(
         if (!username || !password || username.length > 64 || password.length > 128) {
             return res.status(400).json({ message: 'Vui lòng nhập tên đăng nhập và mật khẩu Platform Admin!' });
         }
+        if (FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS.has(password.trim())) {
+            ghiNhanDangNhapSai(req, `platform:${username}`);
+            return res.status(401).json({ message: 'Sai tài khoản hoặc mật khẩu Platform Super Admin!' });
+        }
 
         try {
             const r = await adminPool.query(
-                `SELECT Id, Username, FullName, PasswordHash, Role, IsActive, COALESCE(token_version, 1) AS token_version
+                `SELECT Id, Username, FullName, PasswordHash, Role, IsActive, COALESCE(token_version, 0) AS token_version
                    FROM Platform_Admins
                   WHERE LOWER(Username) = $1`,
                 [username]
@@ -671,7 +736,7 @@ function registerPlatformAdminRoutes(
                     username: admin.username,
                     fullName: admin.fullname,
                     role: admin.role || 'SUPER_ADMIN',
-                    tokenVersion: Number(admin.token_version || 1),
+                    tokenVersion: Number(admin.token_version ?? 0),
                 },
                 process.env.JWT_SECRET,
                 { expiresIn: '8h' }
@@ -723,7 +788,7 @@ function registerPlatformAdminRoutes(
                 return res.status(401).json({ message: 'Mật khẩu hiện tại không đúng!' });
             }
             await adminPool.query(
-                'UPDATE Platform_Admins SET PasswordHash = $1, token_version = COALESCE(token_version, 1) + 1 WHERE Id = $2',
+                'UPDATE Platform_Admins SET PasswordHash = $1, token_version = COALESCE(token_version, 0) + 1 WHERE Id = $2',
                 [await hashPassword(newPassword), req.platformAdmin.adminId]
             );
             platformAdminCache.delete(String(req.platformAdmin.adminId));
@@ -1360,5 +1425,7 @@ module.exports = {
     taoMiddlewareHanMucDonThang,
     taoMiddlewarePlatformAdmin,
     khoiTaoPlatformAdmins,
+    validatePlatformAdminPassword,
+    syncPlatformAdminPasswordFromEnv,
     registerPlatformAdminRoutes,
 };

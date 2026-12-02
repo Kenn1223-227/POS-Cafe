@@ -150,7 +150,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
     setLoggingIn(true)
     try {
       const res = await platformService.login(loginForm.username.trim(), loginForm.password)
-      platformAuth.setSession(null, res.admin)
+      platformAuth.setSession(res.token || null, res.admin)
       setAdmin(res.admin)
       setLoginForm((prev) => ({ ...prev, password: '' }))
       toast.success(res.message)

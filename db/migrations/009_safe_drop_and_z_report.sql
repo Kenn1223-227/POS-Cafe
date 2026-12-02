@@ -46,7 +46,7 @@ BEGIN
         END;
 
         ALTER TABLE public.phieuthuchilatvat
-            ADD CONSTRAINT chk_phieuthuchi_loaiphieu CHECK (LoaiPhieu IN (1, 2, 3));
+            ADD CONSTRAINT chk_phieuthuchi_loaiphieu CHECK (LoaiPhieu IN (1, 2, 3, 4));
     END IF;
 END $$;
 

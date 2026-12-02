@@ -25,6 +25,7 @@ const {
 } = require('./modules/saasRoutes');
 const {
     khoiTaoPlatformAdmins,
+    syncPlatformAdminPasswordFromEnv,
     registerPlatformAdminRoutes,
     taoMiddlewareTinhNang,
     taoMiddlewareHanMucDonThang,
@@ -358,7 +359,7 @@ const systemDomain = registerSystemDomain(app, sharedDeps);
 // ============================================================================
 // ĐĂNG KÝ CÁC MODULE CHUYÊN BIỆT HIỆN HỮU (modules/*Routes.js)
 // ============================================================================
-const kiemTraPlatformAdmin = taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS);
+const kiemTraPlatformAdmin = taoMiddlewarePlatformAdmin(platformPool || pool, jwt, JWT_VERIFY_OPTIONS);
 
 registerSaasRoutes(app, {
     pool,
@@ -750,8 +751,12 @@ async function runStartupBootstrap() {
             .then(() => khoiTaoMultiTenantSaaS(pool))
             .then(() => khoiTaoCanhBaoGianLan(pool))
             .then(() => khoiTaoKhuyenMaiSchema(pool))
-            .then(() => khoiTaoPlatformAdmins(pool, hashPassword));
+            .then(() => khoiTaoPlatformAdmins(platformPool || pool, hashPassword));
         await khoiTaoIdempotency().then(donDepIdempotency);
+    }
+
+    if (String(process.env.SYNC_PLATFORM_ADMIN_PASSWORD || '').trim().toLowerCase() === 'true') {
+        await syncPlatformAdminPasswordFromEnv(platformPool || pool, hashPassword);
     }
 
     if (!runtimeFlags.idemSanSang || !runtimeFlags.auditSanSang) {

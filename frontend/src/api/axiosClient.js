@@ -106,7 +106,7 @@ function isAuthBypassUrl(url = '') {
     url.includes('/auth/refresh') ||
     url.includes('/auth/logout') ||
     url.includes('/auth/pin-switch') ||
-    url.includes('/platform/auth/')
+    url.includes('/platform/')
   )
 }
 
