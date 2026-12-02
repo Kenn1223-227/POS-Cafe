@@ -62,20 +62,39 @@ async function api(method, urlPath, { token = null, body = undefined } = {}) {
 describe('Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Platform Admin', () => {
     before(async () => {
         migPool = createMigrationPool();
-        await assertAppRuntimeNoBypassRls(migPool);
-        await serverMod.startServer(0);
+        await assertAppRuntimeNoBypassRls(serverMod.pool);
+        await serverMod.runStartupBootstrap();
+        await new Promise((resolve, reject) => {
+            serverMod.server.once('error', reject);
+            serverMod.server.listen(0, '127.0.0.1', resolve);
+        });
         baseUrl = `http://127.0.0.1:${serverMod.server.address().port}`;
     });
 
     after(async () => {
-        if (serverMod.server && serverMod.server.listening) {
-            await new Promise((r) => serverMod.server.close(r));
-        }
-        if (migPool) {
-            for (const tid of createdTenants) {
-                await withTenantTx(migPool, tid, (c) => c.query(`DELETE FROM public.tenants WHERE tenantid = $1`, [tid])).catch(() => {});
+        try {
+            if (migPool) {
+                for (const tid of createdTenants) {
+                    await withTenantTx(migPool, tid, (c) => c.query(`DELETE FROM public.tenants WHERE tenantid = $1`, [tid])).catch(() => {});
+                }
+                await migPool.end().catch(() => {});
             }
-            await migPool.end().catch(() => {});
+        } finally {
+            if (serverMod.io) {
+                await new Promise((resolve) => serverMod.io.close(() => resolve()));
+            }
+            if (serverMod.server && serverMod.server.listening) {
+                await new Promise((r) => serverMod.server.close(r));
+            }
+            if (typeof serverMod.pool?.closeAllPools === 'function') {
+                await serverMod.pool.closeAllPools().catch(() => {});
+            } else if (serverMod.pool) {
+                await serverMod.pool.end().catch(() => {});
+            }
+            const redisCluster = require('../../modules/redisCluster');
+            if (typeof redisCluster.closeRedisClients === 'function') {
+                await redisCluster.closeRedisClients().catch(() => {});
+            }
         }
     });
 

@@ -182,10 +182,10 @@ describe('Batch 2.1 — Kill-Chain #2 Finance & POS Security Suite', () => {
             const bdayStr = `1995-${curMonth}-15`;
 
             await client.query(
-                `INSERT INTO public.khachhang (makh, hoten, sodienthoai, soduvi, diemtichluy, ngaysinh, zalooptin, tenantid)
+                `INSERT INTO public.khachhang (makh, hoten, sodienthoai, soduvi, diemtichluy, ngaysinh, zalooptin, marketingoptin, tenantid)
                  VALUES
-                    ($1, 'Khách Ví B21', '0901112233', 10000, 0, NULL, FALSE, $3),
-                    ($2, 'Khách Sinh Nhật B21', '0904445566', 0, 0, $4::date, TRUE, $3)
+                    ($1, 'Khách Ví B21', '0901112233', 10000, 0, NULL, FALSE, FALSE, $3),
+                    ($2, 'Khách Sinh Nhật B21', '0904445566', 0, 0, $4::date, TRUE, TRUE, $3)
                  ON CONFLICT (makh) DO NOTHING`,
                 [maKH, maKH_Bday, TENANT_ID, bdayStr]
             );

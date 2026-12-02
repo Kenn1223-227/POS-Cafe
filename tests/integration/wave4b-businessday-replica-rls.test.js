@@ -143,19 +143,19 @@ describe('Wave 4B Integration [Tầng 2] — Business Day 04:00, Materialized Su
             })
         );
 
-        // 2026-11-24 = Đơn 1 (108,000; tax 8,000) + Đơn 2 (205,200; tax 15,200)
+        // 2026-11-24 = Đơn 1 (108,000; tax 8,000 -> net 100,000) + Đơn 2 (205,200; tax 15,200 -> net 190,000)
         assert.equal(sum24.businessDate, '2026-11-24');
         assert.equal(sum24.ordersCount, 2);
         assert.equal(sum24.paidOrdersCount, 2);
-        assert.equal(sum24.netSales, 313200);
+        assert.equal(sum24.netSales, 290000);
         assert.equal(sum24.taxTotal, 23200);
         assert.equal(sum24.discountTotal, 10000);
 
-        // 2026-11-25 = Đơn 3 (54,000; tax 4,000)
+        // 2026-11-25 = Đơn 3 (54,000; tax 4,000 -> net 50,000)
         assert.equal(sum25.businessDate, '2026-11-25');
         assert.equal(sum25.ordersCount, 1);
         assert.equal(sum25.paidOrdersCount, 1);
-        assert.equal(sum25.netSales, 54000);
+        assert.equal(sum25.netSales, 50000);
         assert.equal(sum25.taxTotal, 4000);
     });
 
@@ -192,7 +192,7 @@ describe('Wave 4B Integration [Tầng 2] — Business Day 04:00, Materialized Su
         );
         assert.equal(report.rows.length, 2);
         assert.equal(report.totals.ordersCount, 3);
-        assert.equal(report.totals.netSales, 367200);
+        assert.equal(report.totals.netSales, 340000);
         assert.equal(report.totals.taxTotal, 27200);
 
         // 2. Thử thực thi INSERT bên trong chayTruyVanBaoCao -> BẮT BUỘC thất bại với PG error code 25006

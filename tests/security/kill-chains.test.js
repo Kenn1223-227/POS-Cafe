@@ -83,17 +83,17 @@ describe('7/7 End-to-End Kill-Chains Automated Verification', () => {
         const pwHash = await hashPassword(PASS);
         await withTenantTx(migPool, T_KC, async (c) => {
             await c.query(
-                `INSERT INTO public.tenants (tenantid, matiento, tenquan, slug, goicuoc, trangthai, feature_flags)
+                `INSERT INTO public.tenants (tenantid, matiento, tenquan, slug, goicuoc, trangthai, featureflags)
                  VALUES ($1, $2, 'KC Cafe', $3, 'ENTERPRISE', 'ACTIVE', '{"audit_logs":true,"ai_bi":true,"crm_tiers":true}'::jsonb)`,
                 [T_KC, `KC${SUFFIX.slice(-3)}`, `kc-${SUFFIX.toLowerCase()}`]
             );
             await c.query(
-                `INSERT INTO public.chinhanh (tenantid, branchid, tenchinhanh, danghoatdong)
-                 VALUES ($1, 'CN_1', 'CN 1', TRUE), ($1, 'CN_2', 'CN 2', TRUE)`,
+                `INSERT INTO public.chinhanh (tenantid, branchid, machinhanh, tenchinhanh, trangthai)
+                 VALUES ($1, 'CN_1', 'CN_1', 'CN 1', 'ACTIVE'), ($1, 'CN_2', 'CN_2', 'CN 2', 'ACTIVE')`,
                 [T_KC]
             );
             await c.query(
-                `INSERT INTO public.nhanvien (manv, tennv, tendangnhap, matkhauhash, vaitro, danghoatdong, tenantid, branchid)
+                `INSERT INTO public.nhanvien (manv, tennv, tendangnhap, matkhauhash, vaitro, trangthailamviec, tenantid, branchid)
                  VALUES ($1, 'Admin KC', $2, $3, 1, TRUE, $4, 'CN_1'),
                         ($5, 'Cashier KC', $6, $3, 4, TRUE, $4, 'CN_1')`,
                 [`ADM_${SUFFIX}`, `adm_kc_${SUFFIX.toLowerCase()}`, pwHash, T_KC, `CSH_${SUFFIX}`, `csh_kc_${SUFFIX.toLowerCase()}`]

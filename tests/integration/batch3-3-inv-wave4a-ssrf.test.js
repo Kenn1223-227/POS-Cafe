@@ -776,6 +776,13 @@ describe('Batch 3.3 — Inventory, FEFO, Auto-PO, Bida, Wave 4A, Print Relay, SS
         });
         assert.equal(ord.status, 201, ord.text);
         const hdId = ord.json.maHoaDon;
+        const payOrd = await api(baseUrl, 'POST', '/api/order/thanhtoan', cshA1Token, {
+            maHoaDon: hdId,
+            phuongThucTT: 'TIEN_MAT',
+            tienKhachDua: Number(ord.json.hoaDon?.tongPhaiTra || ord.json.hoaDon?.tongTien || 200000),
+            expectedVersion: Number(ord.json.hoaDon?.version || 1),
+        });
+        assert.equal(payOrd.status, 200, payOrd.text);
 
         // 1. Giả mạo printToken regex cũ -> bị chặn 403
         const fakeDispatch = await api(baseUrl, 'POST', '/api/print-relay/dispatch', cshA1Token, {

@@ -90,7 +90,7 @@ async function api(method, urlPath, { token = adminToken, body = undefined, head
 describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
     before(async () => {
         migPool = createMigrationPool();
-        await assertAppRuntimeNoBypassRls(migPool);
+        await assertAppRuntimeNoBypassRls(serverMod.pool);
 
         redis = new Redis(REDIS_URL, { maxRetriesPerRequest: 2, connectTimeout: 5000 });
         await redis.ping();
@@ -103,21 +103,21 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
 
         await withTenantTx(migPool, TENANT_ID, async (client) => {
             await client.query(
-                `INSERT INTO public.tenants (tenantid, matiento, tenquan, slug, goicuoc, trangthai, feature_flags)
+                `INSERT INTO public.tenants (tenantid, matiento, tenquan, slug, goicuoc, trangthai, featureflags)
                  VALUES ($1, $2, $3, $4, 'ENTERPRISE', 'ACTIVE', '{"audit_logs":true,"kds_pro":true,"bida_billing":true,"ai_bi":true,"crm_tiers":true,"aggregator_reconciliation":true,"supplier_ap":true}'::jsonb)
                  ON CONFLICT (tenantid) DO UPDATE SET goicuoc = 'ENTERPRISE', trangthai = 'ACTIVE'`,
                 [TENANT_ID, `B41${SUFFIX.slice(-3)}`, `Batch 4.1 Cafe ${SUFFIX}`, `b41-${SUFFIX.toLowerCase()}`]
             );
 
             await client.query(
-                `INSERT INTO public.chinhanh (tenantid, branchid, tenchinhanh, danghoatdong)
-                 VALUES ($1, $2, 'Chi nhánh A', TRUE), ($1, $3, 'Chi nhánh B', TRUE)
+                `INSERT INTO public.chinhanh (tenantid, branchid, machinhanh, tenchinhanh, trangthai)
+                 VALUES ($1, $2, $2, 'Chi nhánh A', 'ACTIVE'), ($1, $3, $3, 'Chi nhánh B', 'ACTIVE')
                  ON CONFLICT DO NOTHING`,
                 [TENANT_ID, BRANCH_A, BRANCH_B]
             );
 
             await client.query(
-                `INSERT INTO public.nhanvien (manv, tennv, tendangnhap, matkhauhash, vaitro, danghoatdong, tenantid, branchid, pinhash)
+                `INSERT INTO public.nhanvien (manv, tennv, tendangnhap, matkhauhash, vaitro, trangthailamviec, tenantid, branchid, pinhash)
                  VALUES ($1, 'Admin B41', $2, $3, 1, TRUE, $4, $5, $6),
                         ($7, 'Cashier B41', $8, $3, 4, TRUE, $4, $5, NULL)`,
                 [ADMIN_NV, `adm_${SUFFIX.toLowerCase()}`, pwHash, TENANT_ID, BRANCH_A, pinHash, CASHIER_NV, `csh_${SUFFIX.toLowerCase()}`]
@@ -143,27 +143,31 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
             );
 
             await client.query(
-                `INSERT INTO public.khachhang (makh, tenkh, sodienthoai, tenantid, diem, soduvi, marketingoptin)
+                `INSERT INTO public.khachhang (makh, hoten, sodienthoai, tenantid, diemtichluy, soduvi, marketingoptin)
                  VALUES ($1, 'Khách B41', '0909111222', $2, 100, 0, FALSE)`,
                 [`KH_${SUFFIX}`, TENANT_ID]
             );
 
             const ca1 = await client.query(
-                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthai, tenantid, branchid)
+                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthaica, tenantid, branchid)
                  VALUES ($1, 500000, 1, $2, $3) RETURNING macathungan`,
                 [CASHIER_NV, TENANT_ID, BRANCH_A]
             );
             maCaA = ca1.rows[0].macathungan;
 
             const ca2 = await client.query(
-                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthai, tenantid, branchid)
+                `INSERT INTO public.cathungan (manv, tienmatdauca, trangthaica, tenantid, branchid)
                  VALUES ($1, 500000, 1, $2, $3) RETURNING macathungan`,
                 [ADMIN_NV, TENANT_ID, BRANCH_A]
             );
             maCaAdmin = ca2.rows[0].macathungan;
         });
 
-        await serverMod.startServer(0);
+        await serverMod.runStartupBootstrap();
+        await new Promise((resolve, reject) => {
+            serverMod.server.once('error', reject);
+            serverMod.server.listen(0, '127.0.0.1', resolve);
+        });
         const addr = serverMod.server.address();
         baseUrl = `http://127.0.0.1:${addr.port}`;
 
@@ -183,17 +187,31 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
     });
 
     after(async () => {
-        if (serverMod.server && serverMod.server.listening) {
-            await new Promise((resolve) => serverMod.server.close(resolve));
-        }
-        if (migPool) {
-            await withTenantTx(migPool, TENANT_ID, async (client) => {
-                await client.query(`DELETE FROM public.tenants WHERE tenantid = $1`, [TENANT_ID]).catch(() => {});
-            }).catch(() => {});
-            await migPool.end().catch(() => {});
-        }
-        if (redis) {
-            await redis.quit().catch(() => {});
+        try {
+            if (migPool) {
+                await withTenantTx(migPool, TENANT_ID, async (client) => {
+                    await client.query(`DELETE FROM public.tenants WHERE tenantid = $1`, [TENANT_ID]).catch(() => {});
+                }).catch(() => {});
+                await migPool.end().catch(() => {});
+            }
+            if (redis) {
+                await redis.quit().catch(() => {});
+            }
+        } finally {
+            if (serverMod.io) {
+                await new Promise((resolve) => serverMod.io.close(() => resolve()));
+            }
+            if (serverMod.server && serverMod.server.listening) {
+                await new Promise((resolve) => serverMod.server.close(resolve));
+            }
+            if (typeof serverMod.pool?.closeAllPools === 'function') {
+                await serverMod.pool.closeAllPools().catch(() => {});
+            } else if (serverMod.pool) {
+                await serverMod.pool.end().catch(() => {});
+            }
+            if (typeof redisCluster.closeRedisClients === 'function') {
+                await redisCluster.closeRedisClients().catch(() => {});
+            }
         }
     });
 

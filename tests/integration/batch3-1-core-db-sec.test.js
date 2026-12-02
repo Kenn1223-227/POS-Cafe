@@ -868,7 +868,7 @@ describe('Batch 3.1 — Core, DB/RLS, Redis, Storage, Observability, Socket & Au
         // 1. RPC Super Admin trả đúng dữ liệu & vẫn chặn app_runtime
         const [ovRes, lsRes] = await Promise.all([
             migPool.query('SELECT * FROM public.fn_platform_overview_tenants()'),
-            migPool.query('SELECT * FROM public.fn_platform_list_tenants(50)'),
+            migPool.query('SELECT * FROM public.fn_platform_list_tenants(NULL, 50, 0)'),
         ]);
         const ovA = ovRes.rows.find((r) => r.tenantid === TENANT_A);
         const lsA = lsRes.rows.find((r) => r.tenantid === TENANT_A);

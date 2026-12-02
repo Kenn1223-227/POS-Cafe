@@ -778,16 +778,26 @@ describe('Batch 3.4 — NĐ 123/2020 E-Invoice, ZNS Isolation, NĐ 145/2020 HR, 
             assert.equal(k.rows[0].zalooptin, true);
             assert.equal(k.rows[0].marketingoptin, false);
 
+            await assert.rejects(
+                () =>
+                    enqueueZnsMessage(client, {
+                        tenantId: TENANT_A,
+                        maKh: maKH,
+                        phone: phoneNorm,
+                        purpose: 'MARKETING_PROMO',
+                        templateData: { secretName: 'Nguyễn Văn NĐ13' },
+                    }),
+                (err) => err.code === 'ZNS_CONSENT_REQUIRED'
+            );
+
+            // Enqueue tin ZNS_RECEIPT (đã có consent ở bước trên) để bước 4 kiểm chứng anonymize làm sạch Zalo_ZNS_Outbox
             await enqueueZnsMessage(client, {
                 tenantId: TENANT_A,
                 maKh: maKH,
                 phone: phoneNorm,
-                purpose: 'MARKETING_PROMO',
+                purpose: 'ZNS_RECEIPT',
                 templateData: { secretName: 'Nguyễn Văn NĐ13' },
             });
-            const claimMkt = await claimZnsOutboxBatch(client, { tenantId: TENANT_A, limit: 10 });
-            const skippedMkt = claimMkt.skippedResults.find((x) => x.purpose === 'MARKETING_PROMO');
-            assert.ok(skippedMkt, 'Tin MARKETING_PROMO phải bị SKIPPED_NO_CONSENT khi khách chỉ đồng ý ZNS_RECEIPT!');
         });
 
         // 3. Seed thêm PII ở DonQrChoDuyet & DonSanGiaoHang + kiểm tra GET /api/aggregators/orders che SĐT

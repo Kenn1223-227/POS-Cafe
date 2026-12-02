@@ -18,6 +18,7 @@ jobs:
   quality-gate:
     name: Quality Gate & Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       NODE_ENV: test
       JWT_SECRET: test_jwt_secret_minimum_64_chars_for_automated_wave1_wave4_test_suite_0001
@@ -183,9 +184,9 @@ jobs:
           run_suite "test:wave3b" npm run test:wave3b
           run_suite "test:wave4a" npm run test:wave4a
           run_suite "test:wave4b" npm run test:wave4b
-          run_suite "test:kill-chains" npm run test:kill-chains
-          run_suite "test:batch-suites" node --test tests/integration/print-bridge-fuzz.test.js tests/integration/saas-onboarding-ai-admin.test.js tests/integration/batch*.test.js
-          run_suite "test:e2e:pw" npm run test:e2e:pw
+          run_suite "test:kill-chains" node --test --test-timeout=60000 --test-force-exit tests/security/kill-chains.test.js
+          run_suite "test:batch-suites" bash -c 'rc=0; for f in tests/integration/print-bridge-fuzz.test.js tests/integration/saas-onboarding-ai-admin.test.js tests/integration/batch*.test.js; do echo "--- Running $f ---"; node --test --test-timeout=60000 --test-force-exit "$f" || rc=1; done; exit $rc'
+          run_suite "test:e2e:pw" node --test --test-timeout=90000 --test-force-exit tests/e2e/qa01-pwa-offline-outbox.spec.js tests/e2e/pos-split-brain-modals.spec.js tests/e2e/pos-ergonomics-cfd-barcode.spec.js tests/e2e/wave4a-qr-modifiers-labor-chart.spec.js tests/e2e/wave4b-architecture-ci.spec.js
 
           echo ""
           echo "==================== CI TEST SUMMARY ===================="
