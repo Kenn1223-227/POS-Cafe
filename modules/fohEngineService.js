@@ -65,6 +65,11 @@ function danhGiaModifiersChoMon({
 }) {
     const soldOutWarnings = [];
     const byGroup = new Map(); // groupId -> [{ option, qty }]
+    const attachedSet = new Set(
+        (Array.isArray(attachedGroupIds) ? attachedGroupIds : [])
+            .map((g) => Number(g))
+            .filter((g) => Number.isInteger(g) && g > 0)
+    );
 
     // Chuẩn hóa danh sách chọn từ client
     for (const sel of Array.isArray(selectedModifiers) ? selectedModifiers : []) {
@@ -74,7 +79,23 @@ function danhGiaModifiersChoMon({
         if (!opt) {
             throw new LoiNghiepVu(400, `Tùy chọn modifier #${optId} không tồn tại!`);
         }
-        const grp = groupMap.get(Number(opt.groupId));
+        const optGroupId = Number(opt.groupId);
+        if (!attachedSet.has(optGroupId)) {
+            throw new LoiNghiepVu(
+                400,
+                `Tùy chọn "${opt.tenOption}" không thuộc nhóm Modifier được gắn cho món này!`,
+                {
+                    maLoi: 'MODIFIER_NOT_ATTACHED_TO_PRODUCT',
+                    code: 'MODIFIER_NOT_ATTACHED_TO_PRODUCT',
+                    optionId: opt.id,
+                    groupId: optGroupId,
+                }
+            );
+        }
+        if (Number(opt.giaCongThem || 0) < 0) {
+            throw new LoiNghiepVu(400, `Giá cộng thêm của tùy chọn "${opt.tenOption}" không hợp lệ (< 0)!`);
+        }
+        const grp = groupMap.get(optGroupId);
         if (!grp || !grp.dangHoatDong) {
             throw new LoiNghiepVu(400, `Nhóm tùy chọn của "${opt.tenOption}" không còn hoạt động!`);
         }
@@ -110,11 +131,8 @@ function danhGiaModifiersChoMon({
         }
     }
 
-    // Áp Smart Defaults & kiểm tra ràng buộc Forced Modifiers cho mọi nhóm gắn vào món
-    const allRelevantGroups = new Set([
-        ...attachedGroupIds.map((g) => Number(g)),
-        ...byGroup.keys(),
-    ]);
+    // Chỉ áp Smart Defaults & kiểm tra ràng buộc cho các nhóm thực sự gắn vào món
+    const allRelevantGroups = new Set([...attachedSet]);
 
     for (const gId of allRelevantGroups) {
         const grp = groupMap.get(gId);
@@ -255,7 +273,17 @@ function tinhBomMotLySauSubstitution({
         }
     }
 
-    // Cộng Topping BOM (trên 1 ly)
+    const perCupMapKhongTopping = new Map(perCupMap);
+    // Cộng Vật tư đóng gói mang đi (ly nhựa, nắp, ống hút, túi chữ T) vào cả 2 map
+    for (const pk of packagingBomRows) {
+        if (!pk?.maNL || !(Number(pk.khoiLuong) > 0)) continue;
+        perCupMapKhongTopping.set(
+            pk.maNL,
+            lam3((perCupMapKhongTopping.get(pk.maNL) || 0) + Number(pk.khoiLuong))
+        );
+    }
+
+    // Cộng Topping BOM (trên 1 ly) chỉ vào perCupMap trừ kho (giá vốn Topping nằm riêng ở ChiTietHoaDon_Topping.GiaVonToppingSnapshot)
     for (const tb of toppingBomRows) {
         if (!tb?.maNL || !(Number(tb.khoiLuong) > 0)) continue;
         perCupMap.set(tb.maNL, lam3((perCupMap.get(tb.maNL) || 0) + Number(tb.khoiLuong)));
@@ -280,9 +308,16 @@ function tinhBomMotLySauSubstitution({
         giaVonMotLy += qty * (Number(localCost.get(maNL) || 0));
     }
 
+    let giaVonMonKhongTopping = 0;
+    for (const [maNL, qty] of perCupMapKhongTopping.entries()) {
+        giaVonMonKhongTopping += qty * (Number(localCost.get(maNL) || 0));
+    }
+
     return {
         perCupMap,
+        perCupMapKhongTopping,
         giaVonMotLy: lam2(giaVonMotLy),
+        giaVonMonKhongTopping: lam2(giaVonMonKhongTopping),
     };
 }
 
@@ -521,55 +556,45 @@ async function kiemTraVaTangVersionHoaDon(
         );
     }
 
-    await client.query('SAVEPOINT sp_hd_opt_lock');
-    try {
-        if (hasExpected) {
-            const expInt = Number(expectedVersion);
-            if (!Number.isInteger(expInt) || expInt < 1) {
-                await client.query('RELEASE SAVEPOINT sp_hd_opt_lock');
-                throw new LoiNghiepVu(400, 'expectedVersion phải là số nguyên dương!');
-            }
-            const upd = await client.query(
-                `UPDATE HoaDon
-                    SET Version = COALESCE(Version, 1) + 1
-                  WHERE MaHoaDon = $1
-                    AND COALESCE(TenantId, 'DEFAULT') = $2
-                    AND COALESCE(Version, 1) = $3
-                  RETURNING Version`,
-                [maHoaDon, tenantId, expInt]
-            );
-            await client.query('RELEASE SAVEPOINT sp_hd_opt_lock');
-            if (upd.rows.length === 0) {
-                const latest = layHoaDonChiTiet ? await layHoaDonChiTiet(client, maHoaDon) : null;
-                throw new LoiNghiepVu(
-                    409,
-                    `Hóa đơn #${maHoaDon} vừa được thiết bị khác cập nhật — vui lòng kiểm tra lại tổng tiền mới trước khi thao tác!`,
-                    {
-                        maLoi: 'ORDER_CONCURRENT_MODIFIED',
-                        code: 'ORDER_CONCURRENT_MODIFIED',
-                        expectedVersion: expInt,
-                        currentVersion: latest?.version ?? null,
-                        hoaDonMoiNhat: latest,
-                    }
-                );
-            }
-            return Number(upd.rows[0].version);
+    if (hasExpected) {
+        const expInt = Number(expectedVersion);
+        if (!Number.isInteger(expInt) || expInt < 1) {
+            throw new LoiNghiepVu(400, 'expectedVersion phải là số nguyên dương!');
         }
-
         const upd = await client.query(
             `UPDATE HoaDon
                 SET Version = COALESCE(Version, 1) + 1
-              WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
+              WHERE MaHoaDon = $1
+                AND COALESCE(TenantId, 'DEFAULT') = $2
+                AND COALESCE(Version, 1) = $3
               RETURNING Version`,
-            [maHoaDon, tenantId]
+            [maHoaDon, tenantId, expInt]
         );
-        await client.query('RELEASE SAVEPOINT sp_hd_opt_lock');
-        return upd.rows[0] ? Number(upd.rows[0].version) : 1;
-    } catch (err) {
-        if (err && err.status) throw err;
-        await client.query('ROLLBACK TO SAVEPOINT sp_hd_opt_lock').catch(() => {});
-        return 1;
+        if (upd.rows.length === 0) {
+            const latest = layHoaDonChiTiet ? await layHoaDonChiTiet(client, maHoaDon) : null;
+            throw new LoiNghiepVu(
+                409,
+                `Hóa đơn #${maHoaDon} vừa được thiết bị khác cập nhật — vui lòng kiểm tra lại tổng tiền mới trước khi thao tác!`,
+                {
+                    maLoi: 'ORDER_CONCURRENT_MODIFIED',
+                    code: 'ORDER_CONCURRENT_MODIFIED',
+                    expectedVersion: expInt,
+                    currentVersion: latest?.version ?? null,
+                    hoaDonMoiNhat: latest,
+                }
+            );
+        }
+        return Number(upd.rows[0].version);
     }
+
+    const upd = await client.query(
+        `UPDATE HoaDon
+            SET Version = COALESCE(Version, 1) + 1
+          WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
+          RETURNING Version`,
+        [maHoaDon, tenantId]
+    );
+    return upd.rows[0] ? Number(upd.rows[0].version) : 1;
 }
 
 // =============================================================================
@@ -591,6 +616,7 @@ async function recalculateInvoiceTotals(
     const hdRes = await client.query(
         `SELECT MaHoaDon, TrangThaiTT, MaKH,
                 MaKhuyenMai, TenKhuyenMai,
+                COALESCE((to_jsonb(HoaDon)->>'khuyenmaiid')::bigint, NULL) AS KhuyenMaiId,
                 COALESCE(TienGiamKM, 0) AS TienGiamKM,
                 COALESCE(DiemSuDung, 0) AS DiemSuDung,
                 COALESCE(TienGiamDiem, 0) AS TienGiamDiem,
@@ -649,14 +675,29 @@ async function recalculateInvoiceTotals(
 
     let newMaKM = hd.makhuyenmai || null;
     let newTenKM = hd.tenkhuyenmai || null;
+    let newKmId = hd.khuyenmaiid ? Number(hd.khuyenmaiid) : null;
     let newTienGiamKM = Number(hd.tiengiamkm || 0);
     let newDiemSuDung = Number(hd.diemsudung || 0);
     let newTienGiamDiem = Number(hd.tiengiamdiem || 0);
 
-    // Kiểm định lại Khuyến mãi đang gắn
-    if (newMaKM || newTienGiamKM > 0) {
+    // Kiểm định lại Khuyến mãi đang gắn (cả CODE lẫn HAPPY_HOUR theo KhuyenMaiId)
+    if (newMaKM || newKmId || newTienGiamKM > 0) {
         let kmRow = null;
-        if (newMaKM && newMaKM !== 'HAPPY_HOUR') {
+        if (newKmId) {
+            await client.query('SAVEPOINT sp_reval_km_id');
+            try {
+                const kmRes = await client.query(
+                    `SELECT * FROM KhuyenMai
+                      WHERE TenantId = $1 AND Id = $2
+                      LIMIT 1`,
+                    [tenantId, newKmId]
+                );
+                await client.query('RELEASE SAVEPOINT sp_reval_km_id');
+                kmRow = kmRes.rows[0] || null;
+            } catch {
+                await client.query('ROLLBACK TO SAVEPOINT sp_reval_km_id').catch(() => {});
+            }
+        } else if (newMaKM && newMaKM !== 'HAPPY_HOUR') {
             await client.query('SAVEPOINT sp_reval_km');
             try {
                 const kmRes = await client.query(
@@ -691,6 +732,7 @@ async function recalculateInvoiceTotals(
                 promoAdjustReasons.push(`Đã tự động gỡ mã "${newMaKM}" (${evalRes.lyDo})`);
                 newMaKM = null;
                 newTenKM = null;
+                newKmId = null;
                 newTienGiamKM = 0;
             } else if (Math.abs(evalRes.tienGiam - newTienGiamKM) > 0.01) {
                 promoAdjusted = true;
@@ -741,45 +783,52 @@ async function recalculateInvoiceTotals(
         buocLamTron: Number(hd.buoclamtron || 1000),
     });
 
-    await client.query('SAVEPOINT sp_recalc_hd_upd');
-    try {
-        await client.query(
-            `UPDATE HoaDon
-                SET MaKhuyenMai = $2,
-                    TenKhuyenMai = $3,
-                    TienGiamKM = $4,
-                    DiemSuDung = $5,
-                    TienGiamDiem = $6,
-                    TienPhiPhucVu = $7,
-                    TienThueVAT = $8,
-                    TienLamTron = $9
-              WHERE MaHoaDon = $1`,
-            [
-                maHoaDon,
-                newMaKM,
-                newTenKM,
-                newTienGiamKM,
-                newDiemSuDung,
-                newTienGiamDiem,
-                totals.tienPhiPhucVu,
-                totals.tienThueVAT,
-                totals.tienLamTron,
-            ]
-        );
-        await client.query('RELEASE SAVEPOINT sp_recalc_hd_upd');
-    } catch {
-        await client.query('ROLLBACK TO SAVEPOINT sp_recalc_hd_upd').catch(() => {});
-        await client.query(
-            `UPDATE HoaDon
-                SET MaKhuyenMai = $2,
-                    TenKhuyenMai = $3,
-                    TienGiamKM = $4,
-                    DiemSuDung = $5,
-                    TienGiamDiem = $6
-              WHERE MaHoaDon = $1`,
-            [maHoaDon, newMaKM, newTenKM, newTienGiamKM, newDiemSuDung, newTienGiamDiem]
-        ).catch(() => {});
-    }
+    // [Wave 3A — P1-01] Đồng bộ snapshot thuế đa mức (8%/10%/5%/0%/KCT) & einvoice_lookup_code
+    const mixedTaxResult = await applyMixedRateTaxToOrder(client, {
+        tenantId,
+        maHoaDon,
+        orderDiscountTotal: newTienGiamKM + newTienGiamDiem,
+        serviceChargePct: Number(hd.phiphucvuphantram || 0),
+        taxMode: hd.cachtinhthue || 'INCLUDED',
+    });
+
+    const taxModeUpper = String(hd.cachtinhthue || 'INCLUDED').toUpperCase();
+    const effectiveVat = mixedTaxResult ? Number(mixedTaxResult.totalTax || 0) : totals.tienThueVAT;
+    const finalPayable =
+        taxModeUpper === 'EXCLUDED' && mixedTaxResult
+            ? Math.round((totals.coSoTinhThue + effectiveVat + totals.tienLamTron) * 100) / 100
+            : totals.tongPhaiTra;
+
+    await client.query(
+        `UPDATE HoaDon
+            SET MaKhuyenMai = $2,
+                TenKhuyenMai = $3,
+                KhuyenMaiId = $12,
+                TienGiamKM = $4,
+                DiemSuDung = $5,
+                TienGiamDiem = $6,
+                TienPhiPhucVu = $7,
+                TienThueVAT = $8,
+                TienLamTron = $9,
+                TongTien = $10,
+                ThanhTien = $11,
+                TongTienThanhToan = $11
+          WHERE MaHoaDon = $1`,
+        [
+            maHoaDon,
+            newMaKM,
+            newTenKM,
+            newTienGiamKM,
+            newDiemSuDung,
+            newTienGiamDiem,
+            totals.tienPhiPhucVu,
+            effectiveVat,
+            totals.tienLamTron,
+            totals.tamTinhMon,
+            finalPayable,
+            newKmId,
+        ]
+    );
 
     if (promoAdjusted && typeof ghiAuditLog === 'function') {
         await ghiAuditLog(client, {
@@ -801,32 +850,17 @@ async function recalculateInvoiceTotals(
                 diemSuDung: newDiemSuDung,
                 tienGiamDiem: newTienGiamDiem,
                 tamTinhMoi,
+                tongPhaiTraMoi: finalPayable,
             },
             lyDo: promoAdjustReasons.join('; '),
             ip,
         });
     }
 
-    // [Wave 3A — P1-01] Đồng bộ snapshot thuế đa mức (8%/10%/5%/0%/KCT) & einvoice_lookup_code
-    let mixedTaxResult = null;
-    await client.query('SAVEPOINT sp_recalc_mixed_tax');
-    try {
-        mixedTaxResult = await applyMixedRateTaxToOrder(client, {
-            tenantId,
-            maHoaDon,
-            orderDiscountTotal: newTienGiamKM + newTienGiamDiem,
-            serviceChargePct: Number(hd.phiphucvuphantram || 0),
-            taxMode: hd.cachtinhthue || 'INCLUDED',
-        });
-        await client.query('RELEASE SAVEPOINT sp_recalc_mixed_tax');
-    } catch {
-        await client.query('ROLLBACK TO SAVEPOINT sp_recalc_mixed_tax').catch(() => {});
-    }
-
     return {
         promoAdjusted,
         promoAdjustReasons,
-        totals,
+        totals: { ...totals, tienThueVAT: effectiveVat, tongPhaiTra: finalPayable },
         mixedTax: mixedTaxResult,
     };
 }

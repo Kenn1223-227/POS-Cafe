@@ -21,6 +21,7 @@ function registerPaymentShiftPhase3Routes(app, deps) {
         chayGiaoDich,
         qTenant,
         layTenantId,
+        resolveAuthorizedBranchId = null,
         kiemTraToken,
         choPhepVaiTro,
         coQuyenHan,
@@ -34,6 +35,7 @@ function registerPaymentShiftPhase3Routes(app, deps) {
         layCaDangMo,
         loiChuaMoCa,
         ghiNhanThanhToanTrongGiaoDich,
+        xacThucPinQuanLy = null,
         ngayHomNayVN,
         handlers = {},
     } = deps;
@@ -295,28 +297,29 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                     batBuoc: true,
                 });
 
-                if (status === 'DISPUTED' && typeof ghiCanhBaoGianLan === 'function') {
-                    await ghiCanhBaoGianLan(pool, {
-                        tenantId,
-                        hanhDong: 'SAFE_DROP_DISPUTED',
-                        doiTuong: 'CATHUNGAN',
-                        maNV: req.user.maNV,
-                        vaiTro: req.user.vaiTro,
-                        nguoiDuyet: req.user.maNV,
-                        maDoiTuong: maPhieuTC,
-                        lyDo: `🚨 Chủ quán báo SAI LỆCH phiếu rút két #${maPhieuTC} (${Number(row.sotien).toLocaleString('vi-VN')}đ)!`,
-                        giaTriMoi: { maPhieuTC, soTien: Number(row.sotien), ghiChu },
-                    }).catch(() => {});
-                }
-
                 return {
                     maPhieuTC,
                     maCaThuNgan: row.macathungan,
                     soTien: Number(row.sotien),
                     trangThaiXacNhan: status,
                     nguoiNhanKet: req.user.maNV,
+                    ghiChu,
                 };
             }, tenantId);
+
+            if (status === 'DISPUTED' && typeof ghiCanhBaoGianLan === 'function') {
+                await ghiCanhBaoGianLan(pool, {
+                    tenantId,
+                    hanhDong: 'SAFE_DROP_DISPUTED',
+                    doiTuong: 'CATHUNGAN',
+                    maNV: req.user.maNV,
+                    vaiTro: req.user.vaiTro,
+                    nguoiDuyet: req.user.maNV,
+                    maDoiTuong: maPhieuTC,
+                    lyDo: `🚨 Chủ quán báo SAI LỆCH phiếu rút két #${maPhieuTC} (${Number(ketQua.soTien).toLocaleString('vi-VN')}đ)!`,
+                    giaTriMoi: { maPhieuTC, soTien: Number(ketQua.soTien), ghiChu: ketQua.ghiChu },
+                }).catch(() => {});
+            }
 
             emitToBranch(io, {
                 tenantId,
@@ -379,7 +382,7 @@ function registerPaymentShiftPhase3Routes(app, deps) {
     // Khớp 1 giao dịch UNMATCHED thật từ Webhook vào 1 hóa đơn (khóa FOR UPDATE chống Bill Recycling 100%!)
     app.post('/api/vietqr/match-unmatched', kiemTraToken, choPhepVaiTro(1, 4), async (req, res) => {
         const tenantId = layTenantId(req);
-        const { webhookEventId, maHoaDon } = req.body || {};
+        const { webhookEventId, maHoaDon, expectedVersion } = req.body || {};
         if (!webhookEventId || !maHoaDon) {
             return res.status(400).json({ message: 'Vui lòng cung cấp webhookEventId và maHoaDon cần khớp!' });
         }
@@ -406,13 +409,15 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                     );
                 }
 
-                const ca = await layCaDangMo(client, 'SHARE', tenantId);
+                const reqBranchId = resolveAuthorizedBranchId ? resolveAuthorizedBranchId(req) : (req.body?.branchId || req.user?.branchId || null);
+                const ca = await layCaDangMo(client, 'SHARE', tenantId, { branchId: reqBranchId });
                 if (!ca) throw loiChuaMoCa();
 
                 const amount = Number(ev.sotien || 0);
                 const ttRes = await ghiNhanThanhToanTrongGiaoDich(client, {
                     maHoaDon,
                     expectedTenantId: tenantId,
+                    expectedVersion,
                     ca,
                     maNV: req.user.maNV,
                     vaiTro: req.user.vaiTro,
@@ -437,7 +442,8 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                             SoTienConLai = $3,
                             TrangThaiXuLyDu = $4,
                             NguoiXuLyDu = $5,
-                            ThoiGianXuLyDu = now()
+                            ThoiGianXuLyDu = now(),
+                            BranchId = COALESCE(NULLIF(BranchId, ''), $6)
                       WHERE Id = $1`,
                     [
                         Number(webhookEventId),
@@ -445,11 +451,13 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                         overpay,
                         overpay > 0 ? 'PENDING_ACTION' : 'MANUALLY_MATCHED',
                         req.user.maNV,
+                        ca.branchid || reqBranchId || null,
                     ]
                 );
 
                 await ghiAuditLog(client, {
                     tenantId,
+                    branchId: ca.branchid || reqBranchId || null,
                     maNV: req.user.maNV,
                     vaiTro: req.user.vaiTro,
                     hanhDong: 'VIETQR_MANUALLY_MATCHED',
@@ -501,7 +509,14 @@ function registerPaymentShiftPhase3Routes(app, deps) {
     // Xử lý khoản VietQR Chuyển dư (Overpayment) hoặc Chuyển trùng giây thu Tiền mặt (ALREADY_PAID)
     app.post('/api/vietqr/resolve-overpayment', kiemTraToken, choPhepVaiTro(1, 4), async (req, res) => {
         const tenantId = layTenantId(req);
-        const { webhookEventId, action, maKH = null, lyDo = null } = req.body || {};
+        const {
+            webhookEventId,
+            action,
+            maKH = null,
+            lyDo = null,
+            managerPin = null,
+            maNVDuyet = null,
+        } = req.body || {};
         const act = String(action || '').toUpperCase();
         if (!webhookEventId || !['CASH_RETURNED', 'WALLET_CREDITED', 'TIP', 'BANK_REFUNDED'].includes(act)) {
             return res.status(400).json({
@@ -510,7 +525,40 @@ function registerPaymentShiftPhase3Routes(app, deps) {
         }
 
         try {
+            const branchId = resolveAuthorizedBranchId ? resolveAuthorizedBranchId(req) : req.user?.branchId || null;
             const ketQua = await chayGiaoDich(async (client) => {
+                // [Batch 2.1 — FS-016] Bắt buộc xác thực PIN Quản lý khi Thu ngân chọn CASH_RETURNED hoặc WALLET_CREDITED
+                let nguoiDuyet = req.user.maNV;
+                if (act === 'CASH_RETURNED' || act === 'WALLET_CREDITED') {
+                    const tuDuQuyen =
+                        Number(req.user.vaiTro) === 1 ||
+                        (typeof coQuyenHan === 'function' && coQuyenHan(req.user, 'order.refund.approve'));
+                    if (!tuDuQuyen) {
+                        const mgr =
+                            managerPin && typeof xacThucPinQuanLy === 'function'
+                                ? await xacThucPinQuanLy(
+                                      client,
+                                      tenantId,
+                                      managerPin,
+                                      req.ip,
+                                      maNVDuyet,
+                                      'order.refund.approve',
+                                      branchId
+                                  )
+                                : null;
+                        if (!mgr) {
+                            throw new LoiNghiepVu(
+                                403,
+                                managerPin
+                                    ? 'Mã PIN Quản lý / Ca trưởng không chính xác hoặc chưa được thiết lập!'
+                                    : 'Thao tác thối tiền mặt / nạp ví từ VietQR chuyển dư bắt buộc có mã PIN Quản lý phê duyệt!',
+                                { code: 'CAN_PIN_QUAN_LY', maLoi: 'CAN_PIN_QUAN_LY' }
+                            );
+                        }
+                        nguoiDuyet = mgr.maNV;
+                    }
+                }
+
                 const evRes = await client.query(
                     `SELECT Id, MaGiaoDichNgoai, MaHoaDonKhop, SoTien, SoTienConLai, TrangThaiXuLy, TrangThaiXuLyDu
                        FROM public.vietqr_webhook_events
@@ -532,24 +580,35 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                 let soDuViMoi = null;
 
                 if (act === 'CASH_RETURNED') {
-                    const ca = await layCaDangMo(client, 'SHARE', tenantId);
+                    const ca = await layCaDangMo(client, 'SHARE', tenantId, { branchId });
                     if (!ca) throw loiChuaMoCa();
                     const note = lyDo
                         ? String(lyDo).trim().slice(0, 255)
                         : `Thối tiền mặt khoản CK dư/trùng #${ev.magiaodichngoai}${ev.mahoadonkhop ? ` (HĐ #${ev.mahoadonkhop})` : ''}`;
                     const ptc = await client.query(
                         `INSERT INTO PhieuThuChiLatVat
-                            (MaCaThuNgan, LoaiPhieu, SoTien, LyDo, DanhMucChi, TrangThaiXacNhan)
-                         VALUES ($1, 4, $2, $3, 'THOI_CK_DU', 'CONFIRMED')
+                            (MaCaThuNgan, MaNV, LoaiPhieu, SoTien, LyDo, DanhMucChi, NguoiDuyet, TrangThaiXacNhan)
+                         VALUES ($1, $2, 4, $3, $4, 'THOI_CK_DU', $5, 'CONFIRMED')
                          RETURNING MaPhieuTC`,
-                        [ca.macathungan, soTienDu, note]
+                        [ca.macathungan, req.user.maNV, soTienDu, note, nguoiDuyet]
                     );
                     maPhieuTC = ptc.rows[0].maphieutc;
                 } else if (act === 'WALLET_CREDITED') {
-                    let targetMaKH = maKH || null;
-                    if (!targetMaKH && ev.mahoadonkhop) {
-                        const hdKh = await client.query(`SELECT MaKH FROM HoaDon WHERE MaHoaDon = $1`, [ev.mahoadonkhop]);
-                        targetMaKH = hdKh.rows[0]?.makh || null;
+                    let targetMaKH = maKH ? String(maKH).trim() : null;
+                    if (ev.mahoadonkhop) {
+                        const hdKh = await client.query(
+                            `SELECT MaKH FROM HoaDon WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
+                            [ev.mahoadonkhop, tenantId]
+                        );
+                        const orderMaKH = hdKh.rows[0]?.makh ? String(hdKh.rows[0].makh).trim() : null;
+                        if (orderMaKH && targetMaKH && targetMaKH !== orderMaKH) {
+                            throw new LoiNghiepVu(
+                                409,
+                                'Không thể nạp tiền dư vào ví của khách hàng khác với khách hàng trên hóa đơn gốc!',
+                                { code: 'CUSTOMER_MISMATCH', maLoi: 'CUSTOMER_MISMATCH' }
+                            );
+                        }
+                        if (!targetMaKH) targetMaKH = orderMaKH;
                     }
                     if (!targetMaKH) {
                         throw new LoiNghiepVu(400, 'Vui lòng chọn khách hàng (maKH) để nạp phần tiền dư vào Ví thành viên!');
@@ -563,8 +622,8 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                     if (khRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy khách hàng!');
                     soDuViMoi = Number(khRes.rows[0].soduvi);
                     await client.query(
-                        `INSERT INTO KhachHang_GiaoDichVi (TenantId, MaKH, LoaiGD, SoTien, SoDuSau, MaHoaDon, MaNV, GhiChu)
-                         VALUES ($1, $2, 'VIETQR_OVERPAY_CREDIT', $3, $4, $5, $6, $7)`,
+                        `INSERT INTO KhachHang_GiaoDichVi (TenantId, MaKH, LoaiGD, SoTien, SoDuSau, MaHoaDon, MaNV, NguoiDuyet, GhiChu)
+                         VALUES ($1, $2, 'VIETQR_OVERPAY_CREDIT', $3, $4, $5, $6, $7, $8)`,
                         [
                             tenantId,
                             targetMaKH,
@@ -572,6 +631,7 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                             soDuViMoi,
                             ev.mahoadonkhop || null,
                             req.user.maNV,
+                            nguoiDuyet,
                             `Nạp tiền CK dư #${ev.magiaodichngoai}`,
                         ]
                     );
@@ -590,16 +650,17 @@ function registerPaymentShiftPhase3Routes(app, deps) {
                     tenantId,
                     maNV: req.user.maNV,
                     vaiTro: req.user.vaiTro,
+                    nguoiDuyet,
                     hanhDong: `VIETQR_OVERPAY_${act}`,
                     doiTuong: 'VIETQR_WEBHOOK',
                     maDoiTuong: String(webhookEventId),
-                    giaTriMoi: { soTienDu, action: act, maPhieuTC, soDuViMoi, maHoaDonKhop: ev.mahoadonkhop },
+                    giaTriMoi: { soTienDu, action: act, maPhieuTC, soDuViMoi, maHoaDonKhop: ev.mahoadonkhop, nguoiDuyet },
                     lyDo: lyDo || `Xử lý khoản VietQR dư/trùng: ${act}`,
                     ip: req.ip,
                     batBuoc: true,
                 });
 
-                return { webhookEventId: Number(webhookEventId), action: act, soTienDu, maPhieuTC, soDuViMoi };
+                return { webhookEventId: Number(webhookEventId), action: act, soTienDu, maPhieuTC, soDuViMoi, nguoiDuyet };
             }, tenantId);
 
             emitToBranch(io, {
@@ -628,6 +689,7 @@ function registerPaymentShiftPhase3Routes(app, deps) {
     // =========================================================================
     app.get('/api/ca/reconciliation-eod', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = req.query.branchId ? String(req.query.branchId).trim() : null;
         const today = ngayHomNayVN();
         const tuNgay = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.tuNgay || '')) ? req.query.tuNgay : today;
         const denNgay = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.denNgay || '')) ? req.query.denNgay : tuNgay;
@@ -636,9 +698,9 @@ function registerPaymentShiftPhase3Routes(app, deps) {
 
         try {
             const report = await pool.withTenant(tenantId, (client) =>
-                computeEndOfDayReconciliation(client, { tenantId, tuNgay, denNgay, maCaThuNgan, tongChotLoEDC })
+                computeEndOfDayReconciliation(client, { tenantId, branchId, tuNgay, denNgay, maCaThuNgan, tongChotLoEDC })
             );
-            res.json({ tuNgay, denNgay, maCaThuNgan, ...report });
+            res.json({ tuNgay, denNgay, branchId, maCaThuNgan, ...report });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Đối soát 3 chiều cuối ngày:');
         }

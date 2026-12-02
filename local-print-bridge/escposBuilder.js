@@ -3,6 +3,68 @@
 const ESC = 0x1b;
 const GS = 0x1d;
 const RASTER_BAND_HEIGHT = 256;
+const MAX_RASTER_BYTES = 2 * 1024 * 1024;
+const MAX_RASTER_WIDTH_BYTES = 128;
+const MAX_RASTER_BAND_HEIGHT = 512;
+const MAX_RASTER_BANDS = 256;
+
+/**
+ * [FS-008] Xác thực nghiêm ngặt buffer chỉ gồm các băng lệnh GS v 0
+ * (0x1D 0x76 0x30 m xL xH yL yH <data>), độ dài bitmap khớp tuyệt đối và 0 byte thừa.
+ * Chặn triệt để tiêm lệnh nhị phân tùy ý (như ESC p mở két tiền) qua rasterBase64 / rasterBytes.
+ */
+function validateEscPosGsV0Buffer(inputBuf) {
+    const buf = Buffer.isBuffer(inputBuf) ? inputBuf : Buffer.from(inputBuf || []);
+    if (buf.length < 9 || buf.length > MAX_RASTER_BYTES) {
+        throw new Error('INVALID_ESCPOS_RASTER: Kích thước dữ liệu ảnh raster không hợp lệ!');
+    }
+
+    let offset = 0;
+    let bandCount = 0;
+    while (offset < buf.length) {
+        if (offset + 8 > buf.length) {
+            throw new Error(`INVALID_ESCPOS_RASTER: Header GS v 0 bị cắt cụt tại byte ${offset}!`);
+        }
+        if (buf[offset] !== GS || buf[offset + 1] !== 0x76 || buf[offset + 2] !== 0x30) {
+            throw new Error(`INVALID_ESCPOS_RASTER: Phát hiện chuỗi byte ngoài lệnh GS v 0 tại offset ${offset}!`);
+        }
+        const m = buf[offset + 3];
+        if (m < 0x00 || m > 0x03) {
+            throw new Error(`INVALID_ESCPOS_RASTER: Mode GS v 0 không hợp lệ (${m})!`);
+        }
+        const widthBytes = buf[offset + 4] + (buf[offset + 5] << 8);
+        const bandHeight = buf[offset + 6] + (buf[offset + 7] << 8);
+        if (widthBytes < 1 || widthBytes > MAX_RASTER_WIDTH_BYTES) {
+            throw new Error(`INVALID_ESCPOS_RASTER: Chiều rộng bitmap (${widthBytes} bytes) vượt biên phần cứng!`);
+        }
+        if (bandHeight < 1 || bandHeight > MAX_RASTER_BAND_HEIGHT) {
+            throw new Error(`INVALID_ESCPOS_RASTER: Chiều cao băng bitmap (${bandHeight} px) vượt biên phần cứng!`);
+        }
+        const expectedDataLen = widthBytes * bandHeight;
+        if (offset + 8 + expectedDataLen > buf.length) {
+            throw new Error(`INVALID_ESCPOS_RASTER: Thiếu dữ liệu bitmap tại băng #${bandCount + 1}!`);
+        }
+        offset += 8 + expectedDataLen;
+        bandCount += 1;
+        if (bandCount > MAX_RASTER_BANDS) {
+            throw new Error('INVALID_ESCPOS_RASTER: Số lượng băng ảnh vượt giới hạn an toàn!');
+        }
+    }
+
+    if (bandCount < 1 || offset !== buf.length) {
+        throw new Error('INVALID_ESCPOS_RASTER: Cấu trúc raster GS v 0 không hợp lệ!');
+    }
+    return buf;
+}
+
+function decodeValidatedRasterBase64(rasterBase64) {
+    const clean = String(rasterBase64 || '').replace(/\s+/g, '');
+    if (!clean || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+        throw new Error('INVALID_ESCPOS_RASTER: Chuỗi rasterBase64 không hợp lệ!');
+    }
+    const buf = Buffer.from(clean, 'base64');
+    return validateEscPosGsV0Buffer(buf);
+}
 
 /**
  * [Wave 2 — P0-08] Chuyển dữ liệu ảnh 1-bit hoặc RGBA thành lệnh ESC/POS Raster GS v 0
@@ -81,11 +143,13 @@ function buildRasterReceiptBuffer({
     chunks.push(Buffer.from([ESC, 0x61, 0x01])); // Center align
 
     if (rasterBase64) {
-        chunks.push(Buffer.from(String(rasterBase64), 'base64'));
+        chunks.push(decodeValidatedRasterBase64(rasterBase64));
     } else if (rasterBytes) {
-        chunks.push(Buffer.isBuffer(rasterBytes) ? rasterBytes : Buffer.from(rasterBytes));
+        chunks.push(validateEscPosGsV0Buffer(rasterBytes));
     } else if (rgbaData && width > 0 && height > 0) {
         chunks.push(encodeBitmapToEscPosGsV0(rgbaData, width, height, { bandHeight }));
+    } else {
+        throw new Error('INVALID_ESCPOS_RASTER: Thiếu dữ liệu ảnh raster hợp lệ!');
     }
 
     chunks.push(Buffer.from('\n\n\n', 'ascii'));
@@ -256,7 +320,9 @@ function buildReceiptK80({
 
     // Align left cho chi tiết đơn
     pushBytes(ESC, 0x61, 0x00);
-    const gio = new Date(hoaDon?.thoiGianTao || hoaDon?.thoigiantao || Date.now()).toLocaleString('vi-VN');
+    const gio = new Date(hoaDon?.thoiGianTao || hoaDon?.thoigiantao || Date.now()).toLocaleString('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+    });
     pushLine(`Gio: ${gio}`);
     if (thuNgan) pushLine(`Thu ngan: ${thuNgan}`);
     if (hoaDon?.khachHang) {
@@ -351,7 +417,12 @@ function buildReceiptK80({
     pushLine(LINE);
     pushBytes(ESC, 0x61, 0x01);
     const maDoiChieu = String(maHD).slice(-4).toUpperCase();
-    const gioIn = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const gioIn = new Date().toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZone: 'Asia/Ho_Chi_Minh',
+    });
     pushBytes(ESC, 0x45, 0x01);
     pushLine(`MA DOI CHIEU: #${maDoiChieu} | GIO IN: ${gioIn}`);
     pushBytes(ESC, 0x45, 0x00);
@@ -455,10 +526,12 @@ function buildZReportK80({
     const ds = doiSoat || ca || {};
     const dt = ds.doanhThu || {};
     const ht = ds.hoanTien || {};
-    const moLuc = ds.thoiGianMoCa ? new Date(ds.thoiGianMoCa).toLocaleString('vi-VN') : '-';
+    const moLuc = ds.thoiGianMoCa
+        ? new Date(ds.thoiGianMoCa).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+        : '-';
     const dongLuc = ds.thoiGianDongCa
-        ? new Date(ds.thoiGianDongCa).toLocaleString('vi-VN')
-        : new Date().toLocaleString('vi-VN');
+        ? new Date(ds.thoiGianDongCa).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+        : new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
 
     const maZReport =
         ds.maZReport || (ds.soZReport ? `Z-${String(ds.soZReport).padStart(4, '0')}` : null);
@@ -576,7 +649,7 @@ function buildZReportK80({
     pushLine('');
     pushLine('');
     pushBytes(ESC, 0x61, 0x01);
-    const gioIn = new Date().toLocaleString('vi-VN');
+    const gioIn = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     pushLine(`In luc: ${gioIn}${nguoiIn ? ' | ' + nguoiIn : ''}`);
     pushLine('');
     pushLine('');
@@ -598,6 +671,8 @@ module.exports = {
     buildCashDrawerKickBuffer,
     buildEscPosQrCodeBuffer,
     encodeBitmapToEscPosGsV0,
+    validateEscPosGsV0Buffer,
+    decodeValidatedRasterBase64,
     buildRasterReceiptBuffer,
     buildReceiptK80,
     buildZReportK80,

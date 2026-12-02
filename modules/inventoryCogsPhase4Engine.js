@@ -271,6 +271,36 @@ async function lockBranchStockOrdered(client, tenantId = 'DEFAULT', branchId = n
 }
 
 /**
+ * Khóa tồn kho đồng thời giữa 2 chi nhánh (dùng cho điều chuyển kho A <-> B)
+ * theo thứ tự định danh tăng dần (branchid ASC, manl ASC) để triệt tiêu AB-BA Deadlock.
+ */
+async function lockTwoBranchesStockOrdered(
+    client,
+    tenantId = 'DEFAULT',
+    branchA = null,
+    branchB = null,
+    maNLList = []
+) {
+    const tId = String(tenantId || 'DEFAULT');
+    const bA = normalizeInventoryBranch(tId, branchA);
+    const bB = normalizeInventoryBranch(tId, branchB);
+
+    if (bA === bB) {
+        const single = await lockBranchStockOrdered(client, tId, bA, maNLList);
+        return { srcLock: single, dstLock: single };
+    }
+
+    const [firstBranch, secondBranch] = bA < bB ? [bA, bB] : [bB, bA];
+    const firstLock = await lockBranchStockOrdered(client, tId, firstBranch, maNLList);
+    const secondLock = await lockBranchStockOrdered(client, tId, secondBranch, maNLList);
+
+    return {
+        srcLock: bA === firstBranch ? firstLock : secondLock,
+        dstLock: bB === firstBranch ? firstLock : secondLock,
+    };
+}
+
+/**
  * Cập nhật tồn kho & WAC trên Single-Source TonKhoChiNhanh;
  * chỉ mirror về NguyenLieu khi là Chi nhánh chính (${tenantId}_MAIN) để tương thích ngược.
  */
@@ -613,10 +643,12 @@ async function replayWacForBranchIngredient(
 
     // Kéo toàn bộ lịch sử giao dịch POSTED của nguyên liệu tại chi nhánh này
     const histRes = await client.query(
-        `SELECT ct.ctid AS row_ctid, p.magiaodich, p.loaigd, p.thoigiantao,
+        `SELECT ct.ctid AS row_ctid, p.magiaodich, p.loaigd, p.thoigiantao, p.malydohuy,
                 COALESCE(p.ngaychungtu::text, TO_CHAR(p.thoigiantao AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD')) AS doc_date,
                 ct.soluong, COALESCE(ct.dongianhap, 0) AS dongianhap,
                 COALESCE(ct.chiphiphanbo, 0) AS chiphiphanbo,
+                ct.tontruoc,
+                ct.giavontruoc,
                 COALESCE(ct.giavonsau, 0) AS giavonsau
            FROM public.chitietgiaodichkho ct
            JOIN public.phieugiaodichkho p ON p.magiaodich = ct.magiaodich
@@ -624,16 +656,47 @@ async function replayWacForBranchIngredient(
             AND COALESCE(NULLIF(NULLIF(p.branchid::text, ''), 'DEFAULT'), $1::text || '_MAIN') = $2::text
             AND ct.manl = $3::text
             AND COALESCE(p.trangthaiduyet, 'POSTED') = 'POSTED'
-          ORDER BY p.thoigiantao ASC, p.magiaodich ASC`,
+          ORDER BY p.thoigiantao ASC, p.magiaodich ASC, ct.ctid ASC`,
         [tId, bId, maNL]
     );
 
+    const curTk = await client.query(
+        `SELECT soluongton, COALESCE(giavondonvi, 0) AS giavondonvi
+           FROM public.tonkhochinhanh
+          WHERE tenantid = $1::text AND branchid = $2::text AND manl = $3::text`,
+        [tId, bId, maNL]
+    );
+
+    // Khởi tạo chính xác số dư & giá vốn đầu kỳ từ giao dịch sớm nhất (trước khi loại bỏ các phiếu bị đảo)
+    const firstNonRev = histRes.rows.find((r) => Number(r.loaigd) !== 9);
     let runningStock = 0;
     let runningWac = 0;
+    if (firstNonRev && firstNonRev.tontruoc !== null && firstNonRev.tontruoc !== undefined) {
+        runningStock = lam3(firstNonRev.tontruoc);
+        runningWac = lam4(firstNonRev.giavontruoc || 0);
+    } else if (curTk.rows.length > 0) {
+        let appliedNetDelta = 0;
+        for (const r of histRes.rows) {
+            const gd = String(r.magiaodich);
+            const loai = Number(r.loaigd);
+            if (loai === 9 || reversedIds.has(gd)) continue;
+            const q = Number(r.soluong || 0);
+            const isDamaged = loai === 2 && String(r.malydohuy || '').toUpperCase() === 'DAMAGED_DELIVERY';
+            if (loai === 1 || loai === 5 || loai === 10 || loai === 7 || loai === 3) {
+                appliedNetDelta = lam3(appliedNetDelta + q);
+            } else if ((loai === 2 && !isDamaged) || loai === 4 || loai === 6) {
+                appliedNetDelta = lam3(appliedNetDelta - q);
+            }
+        }
+        runningStock = lam3(Number(curTk.rows[0].soluongton || 0) - appliedNetDelta);
+        runningWac = lam4(curTk.rows[0].giavondonvi || 0);
+    }
+
     let replayCogsDelta = 0;
     let replayQtyAffected = 0;
-    let lastOldUnitCost = 0;
+    let lastOldUnitCost = runningWac;
     let updatedLedgerRows = 0;
+    const lockedDeltaByDate = new Map();
 
     for (const row of histRes.rows) {
         const gdId = String(row.magiaodich);
@@ -644,6 +707,7 @@ async function replayWacForBranchIngredient(
         const oldGiaVonSau = Number(row.giavonsau || 0);
         const docDate = row.doc_date ? String(row.doc_date).slice(0, 10) : todayDateVN();
         const isLockedPeriod = Boolean(lockedUntil && docDate <= lockedUntil);
+        const isDamagedDelivery = loai === 2 && String(row.malydohuy || '').toUpperCase() === 'DAMAGED_DELIVERY';
 
         // Bỏ qua cặp phiếu nhập bị đảo & phiếu đảo (triệt tiêu hoàn toàn ảnh hưởng của giá nhập sai!)
         if (loai === 9 || reversedIds.has(gdId)) continue;
@@ -659,11 +723,22 @@ async function replayWacForBranchIngredient(
             runningStock = lam3(runningStock + qty);
             runningWac = wac.giaVonMoi;
         } else if (loai === 2 || loai === 4 || loai === 6) {
-            runningStock = lam3(runningStock - qty);
-            if ((loai === 6 || loai === 2) && Math.abs(runningWac - oldGiaVonSau) >= 0.0001) {
+            if (!isDamagedDelivery) {
+                runningStock = lam3(runningStock - qty);
+            }
+            if ((loai === 6 || (loai === 2 && !isDamagedDelivery)) && Math.abs(runningWac - oldGiaVonSau) >= 0.0001) {
+                const lineDelta = lam2(Math.abs(qty) * (runningWac - oldGiaVonSau));
                 replayQtyAffected = lam3(replayQtyAffected + Math.abs(qty));
-                replayCogsDelta = lam2(replayCogsDelta + Math.abs(qty) * (runningWac - oldGiaVonSau));
+                replayCogsDelta = lam2(replayCogsDelta + lineDelta);
                 lastOldUnitCost = oldGiaVonSau;
+                if (isLockedPeriod) {
+                    const prev = lockedDeltaByDate.get(docDate) || { delta: 0, qty: 0, oldCost: oldGiaVonSau };
+                    lockedDeltaByDate.set(docDate, {
+                        delta: lam2(prev.delta + lineDelta),
+                        qty: lam3(prev.qty + Math.abs(qty)),
+                        oldCost: oldGiaVonSau,
+                    });
+                }
             }
         } else if (loai === 7) {
             runningStock = lam3(runningStock + qty);
@@ -685,12 +760,6 @@ async function replayWacForBranchIngredient(
         void landed;
     }
 
-    const curTk = await client.query(
-        `SELECT soluongton, COALESCE(giavondonvi, 0) AS giavondonvi
-           FROM public.tonkhochinhanh
-          WHERE tenantid = $1::text AND branchid = $2::text AND manl = $3::text`,
-        [tId, bId, maNL]
-    );
     const actualStock = curTk.rows.length > 0 ? Number(curTk.rows[0].soluongton || 0) : runningStock;
     const prevBranchWac = curTk.rows.length > 0 ? Number(curTk.rows[0].giavondonvi || 0) : lastOldUnitCost;
 
@@ -702,20 +771,37 @@ async function replayWacForBranchIngredient(
         nextWac: runningWac,
     });
 
-    if (Math.abs(replayCogsDelta) >= 0.01) {
-        await recordCogsAdjustment(client, {
-            tenantId: tId,
-            branchId: bId,
-            businessDate: todayDateVN(),
-            maNL,
-            sourceType: 'RECEIPT_REVERSAL_REPLAY',
-            refMaGiaoDich,
-            qtyAffected: replayQtyAffected,
-            oldUnitCost: lastOldUnitCost || prevBranchWac,
-            newUnitCost: runningWac,
-            adjustmentAmount: replayCogsDelta,
-            createdBy,
-        });
+    // Chỉ ghi phần delta thuần vào cogs_adjustment_journal trên kỳ ĐÃ KHÓA SỔ (tránh ghi trùng / nhân đôi khi đảo nhiều lần)
+    let postedJournalDelta = 0;
+    for (const [bizDate, entry] of lockedDeltaByDate.entries()) {
+        const bookedRes = await client.query(
+            `SELECT COALESCE(SUM(adjustment_amount), 0) AS booked
+               FROM public.cogs_adjustment_journal
+              WHERE tenant_id = $1::varchar
+                AND branch_id = $2::varchar
+                AND business_date = $3::date
+                AND ma_nl = $4::varchar
+                AND source_type = 'RECEIPT_REVERSAL_REPLAY'`,
+            [tId, bId, bizDate, maNL]
+        );
+        const alreadyBooked = lam2(bookedRes.rows[0]?.booked || 0);
+        const incremental = lam2(entry.delta - alreadyBooked);
+        if (Math.abs(incremental) >= 0.01) {
+            await recordCogsAdjustment(client, {
+                tenantId: tId,
+                branchId: bId,
+                businessDate: bizDate,
+                maNL,
+                sourceType: 'RECEIPT_REVERSAL_REPLAY',
+                refMaGiaoDich,
+                qtyAffected: entry.qty,
+                oldUnitCost: entry.oldCost || prevBranchWac,
+                newUnitCost: runningWac,
+                adjustmentAmount: incremental,
+                createdBy,
+            });
+            postedJournalDelta = lam2(postedJournalDelta + incremental);
+        }
     }
 
     return {
@@ -724,6 +810,7 @@ async function replayWacForBranchIngredient(
         currentStock: actualStock,
         updatedLedgerRows,
         cogsAdjustment: replayCogsDelta,
+        postedJournalDelta,
     };
 }
 
@@ -850,20 +937,75 @@ async function computePointInTimeValuation(client, { tenantId = 'DEFAULT', branc
     const vnTz = 'Asia/Ho_Chi_Minh';
     const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || '')) ? asOfDate : todayDateVN();
 
+    // [Batch 3.3 — FS-071] Không định giá 0đ khi dòng mới nhất có tonsau IS NULL:
+    // Ưu tiên dòng mới nhất có tonsau IS NOT NULL và cộng/trừ biến động phát sinh sau mốc đó (hoặc toàn lịch sử nếu chưa có tonsau).
     const r = await client.query(
-        `SELECT DISTINCT ON (ct.manl)
-                ct.manl, nl.tennl, nl.donvitinh,
-                COALESCE(ct.tonsau, 0) AS tonsau,
-                COALESCE(ct.giavonsau, ct.dongianhap, 0) AS giavonsau,
-                p.thoigiantao AS moccapnhat
-           FROM public.chitietgiaodichkho ct
-           JOIN public.phieugiaodichkho p ON p.magiaodich = ct.magiaodich
-           JOIN public.nguyenlieu nl ON nl.manl = ct.manl
-          WHERE COALESCE(p.tenantid::text, 'DEFAULT') = $1::text
-            AND COALESCE(NULLIF(NULLIF(p.branchid::text, ''), 'DEFAULT'), $1::text || '_MAIN') = $2::text
-            AND COALESCE(p.trangthaiduyet, 'POSTED') = 'POSTED'
-            AND p.thoigiantao < (($3::text::date + 1)::timestamp AT TIME ZONE '${vnTz}')
-          ORDER BY ct.manl ASC, p.thoigiantao DESC, p.magiaodich DESC`,
+        `WITH scoped_tx AS (
+            SELECT ct.manl,
+                   ct.tonsau,
+                   ct.giavonsau,
+                   ct.dongianhap,
+                   ct.soluong,
+                   p.loaigd,
+                   p.thoigiantao,
+                   p.magiaodich
+              FROM public.chitietgiaodichkho ct
+              JOIN public.phieugiaodichkho p ON p.magiaodich = ct.magiaodich
+             WHERE COALESCE(p.tenantid::text, 'DEFAULT') = $1::text
+               AND COALESCE(NULLIF(NULLIF(p.branchid::text, ''), 'DEFAULT'), $1::text || '_MAIN') = $2::text
+               AND COALESCE(p.trangthaiduyet, 'POSTED') = 'POSTED'
+               AND p.thoigiantao < (($3::text::date + 1)::timestamp AT TIME ZONE '${vnTz}')
+         ),
+         latest_known AS (
+            SELECT DISTINCT ON (manl)
+                   manl,
+                   tonsau AS known_tonsau,
+                   COALESCE(giavonsau, dongianhap, 0) AS known_wac,
+                   thoigiantao AS known_time,
+                   magiaodich AS known_id
+              FROM scoped_tx
+             WHERE tonsau IS NOT NULL
+             ORDER BY manl ASC, thoigiantao DESC, magiaodich DESC
+         ),
+         latest_any AS (
+            SELECT DISTINCT ON (manl)
+                   manl,
+                   tonsau,
+                   COALESCE(giavonsau, dongianhap, 0) AS latest_wac,
+                   thoigiantao AS moccapnhat
+              FROM scoped_tx
+             ORDER BY manl ASC, thoigiantao DESC, magiaodich DESC
+         ),
+         delta_after AS (
+            SELECT s.manl,
+                   SUM(
+                       CASE
+                           WHEN s.loaigd IN (1, 4, 8, 10, 12) THEN ABS(COALESCE(s.soluong, 0))
+                           WHEN s.loaigd IN (2, 5, 6, 7, 9, 11) THEN -ABS(COALESCE(s.soluong, 0))
+                           WHEN s.loaigd = 3 THEN COALESCE(s.soluong, 0)
+                           ELSE 0
+                       END
+                   ) AS net_delta
+              FROM scoped_tx s
+              LEFT JOIN latest_known lk ON lk.manl = s.manl
+             WHERE lk.manl IS NULL
+                OR (s.thoigiantao, s.magiaodich) > (lk.known_time, lk.known_id)
+             GROUP BY s.manl
+         )
+         SELECT la.manl,
+                nl.tennl,
+                nl.donvitinh,
+                CASE
+                    WHEN la.tonsau IS NOT NULL THEN la.tonsau
+                    ELSE COALESCE(lk.known_tonsau, 0) + COALESCE(da.net_delta, 0)
+                END AS tonsau,
+                COALESCE(NULLIF(la.latest_wac, 0), lk.known_wac, nl.giavondonvi, 0) AS giavonsau,
+                la.moccapnhat
+           FROM latest_any la
+           JOIN public.nguyenlieu nl ON nl.manl = la.manl
+           LEFT JOIN latest_known lk ON lk.manl = la.manl
+           LEFT JOIN delta_after da ON da.manl = la.manl
+          ORDER BY la.manl ASC`,
         [tId, bId, targetDate]
     );
 
@@ -1058,6 +1200,7 @@ module.exports = {
     recordCogsAdjustment,
     allocateLandedCost,
     lockBranchStockOrdered,
+    lockTwoBranchesStockOrdered,
     updateBranchStockRow,
     insertLedgerLine,
     assertPeriodNotLocked,

@@ -1,5 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { createRateLimitStore } = require('../../modules/redisCluster');
+const auditContextStorage = new AsyncLocalStorage();
+
 // [v2] TIỆN ÍCH DÙNG CHUNG & MA TRẬN PHÂN QUYỀN CHI TIẾT (GRANULAR RBAC)
 // ==========================================
 const TEN_VAI_TRO = { 1: 'Quản lý', 2: 'Pha chế', 3: 'Phục vụ', 4: 'Thu ngân' };
@@ -79,8 +84,18 @@ const choPhepVaiTro = (...dsVaiTro) => (req, res, next) => {
     return res.status(403).json({ message: `Từ chối truy cập! Chức năng này chỉ dành cho: ${ten}.` });
 };
 
-const layTenantId = (req) => String(req?.user?.tenantId || 'DEFAULT');
-const roomTen = (tenantId, role) => `t:${tenantId || 'DEFAULT'}:${role}`;
+const layTenantId = (req) => {
+    const tid = String(req?.user?.tenantId || '').trim();
+    if (!tid) {
+        throw new LoiNghiepVu(401, 'MISSING_TENANT_CONTEXT: Thiếu ngữ cảnh quán (TenantId)!');
+    }
+    return tid;
+};
+const roomTen = (tenantId, role) => {
+    const tid = String(tenantId || '').trim();
+    if (!tid) throw new Error('MISSING_TENANT_CONTEXT: roomTen yêu cầu tenantId hợp lệ');
+    return `t:${tid}:${role}`;
+};
 
 
 const lam3 = (x) => Math.round(x * 1000) / 1000; // khớp NUMERIC(18,3) của kho
@@ -113,6 +128,87 @@ function detectOfflineClockDrift(offlineCreatedAt, nowMs = Date.now()) {
     };
 }
 
+// [Batch 2.1 — FS-017] Chứng thực HMAC cho đồng bộ Offline (`X-Offline-Sync: 1`) chống client giả header vượt 86'ing
+function getOfflineSyncSecret() {
+    const secret = String(process.env.OFFLINE_SYNC_SECRET || process.env.JWT_SECRET || '').trim();
+    if (!secret) {
+        throw new Error('MISSING_OFFLINE_SYNC_SECRET: Thiếu JWT_SECRET hoặc OFFLINE_SYNC_SECRET');
+    }
+    return secret;
+}
+
+function taoOfflineSyncProof({ maNV, tenantId, branchId = null, ttlSeconds = 12 * 3600 } = {}) {
+    const cleanMaNV = String(maNV || '').trim();
+    const cleanTenantId = String(tenantId || '').trim();
+    if (!cleanMaNV || !cleanTenantId) return null;
+    const cleanBranchId = String(branchId || `${cleanTenantId}_MAIN`).trim();
+    const exp = Math.floor(Date.now() / 1000) + Math.max(60, Number(ttlSeconds || 43200));
+    const nonce = crypto.randomBytes(8).toString('hex');
+    const payload = Buffer.from(
+        JSON.stringify({ maNV: cleanMaNV, tenantId: cleanTenantId, branchId: cleanBranchId, exp, nonce }),
+        'utf8'
+    ).toString('base64url');
+    const sig = crypto.createHmac('sha256', getOfflineSyncSecret()).update(payload).digest('base64url');
+    return `${payload}.${sig}`;
+}
+
+function xacThucOfflineSyncProof(proofToken, { maNV, tenantId, branchId = null } = {}) {
+    const raw = String(proofToken || '').trim();
+    if (!raw || !raw.includes('.')) return { ok: false, reason: 'MISSING_OR_MALFORMED_PROOF' };
+    const [payloadB64, sigB64] = raw.split('.', 2);
+    if (!payloadB64 || !sigB64) return { ok: false, reason: 'MALFORMED_PROOF' };
+    try {
+        const expectedSig = crypto.createHmac('sha256', getOfflineSyncSecret()).update(payloadB64).digest('base64url');
+        const sigBuf = Buffer.from(sigB64, 'utf8');
+        const expBuf = Buffer.from(expectedSig, 'utf8');
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+            return { ok: false, reason: 'INVALID_SIGNATURE' };
+        }
+        const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+        if (!parsed || Number(parsed.exp || 0) <= Math.floor(Date.now() / 1000)) {
+            return { ok: false, reason: 'PROOF_EXPIRED' };
+        }
+        if (String(parsed.maNV || '') !== String(maNV || '') || String(parsed.tenantId || '') !== String(tenantId || '')) {
+            return { ok: false, reason: 'PROOF_SUBJECT_MISMATCH' };
+        }
+        if (branchId && parsed.branchId && String(parsed.branchId) !== String(branchId)) {
+            return { ok: false, reason: 'PROOF_BRANCH_MISMATCH' };
+        }
+        return { ok: true, payload: parsed };
+    } catch {
+        return { ok: false, reason: 'PROOF_PARSE_ERROR' };
+    }
+}
+
+// Chống brute-force mã PIN (4-6 chữ số): tối đa 5 lần nhập sai / 5 phút trên mỗi (tenant + scopeKey)
+// Dùng Redis phân tán (khi có REDIS_URL) + fallback LRU RAM có giới hạn & cleanup TTL (FS-045)
+const PIN_FAIL_WINDOW_MS = 5 * 60 * 1000;
+const PIN_MAX_FAILS = 5;
+const pinFailStore = createRateLimitStore('pin_fail', { maxEntries: 5000 });
+setInterval(() => {
+    pinFailStore.cleanup();
+}, 5 * 60 * 1000).unref();
+
+async function kiemTraGioiHanPin(tenantId, ip) {
+    const key = `${tenantId}|${ip || 'unknown'}`;
+    const entry = await pinFailStore.get(key);
+    if (!entry) return null;
+    if (entry.dem >= PIN_MAX_FAILS) {
+        const secs = Math.max(1, Math.ceil((entry.hetHan - Date.now()) / 1000));
+        return `Nhập sai mã PIN quá ${PIN_MAX_FAILS} lần! Vui lòng thử lại sau ${Math.ceil(secs / 60)} phút.`;
+    }
+    return null;
+}
+
+async function ghiNhanPinSai(tenantId, ip) {
+    const key = `${tenantId}|${ip || 'unknown'}`;
+    await pinFailStore.increment(key, PIN_FAIL_WINDOW_MS);
+}
+
+async function xoaDemPinSai(tenantId, ip) {
+    await pinFailStore.reset(`${tenantId}|${ip || 'unknown'}`);
+}
+
 // [v3 - Phân hệ 1 100/100] Tạo order / gọi thêm món (hỗ trợ Modifiers, Combo, Course Firing, Takeaway, Optimistic Locking)
 
 function createCoreRuntime(deps) {
@@ -136,18 +232,34 @@ function createCoreRuntime(deps) {
 
     async function chayGiaoDich(fn, tenantId = null) {
         const client = await pool.connect();
+        const rawClientQuery =
+            typeof pool.instrumentClientQuery === 'function'
+                ? pool.instrumentClientQuery(client, tenantId ? String(tenantId) : null, 'tx')
+                : client.query.bind(client);
+        const postCommitCallbacks = [];
+        client._postCommitCallbacks = postCommitCallbacks;
         try {
-            await client.query('BEGIN');
+            await rawClientQuery('BEGIN');
             if (tenantId) {
-                await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenantId)]);
+                await rawClientQuery(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenantId)]);
             }
             const ketQua = await fn(client);
-            await client.query('COMMIT');
+            await rawClientQuery('COMMIT');
+            for (const cb of postCommitCallbacks) {
+                try {
+                    cb();
+                } catch {
+                    // non-blocking post-commit hook
+                }
+            }
             return ketQua;
         } catch (error) {
-            await client.query('ROLLBACK').catch(() => {});
+            postCommitCallbacks.length = 0;
+            await rawClientQuery('ROLLBACK').catch(() => {});
             throw error;
         } finally {
+            delete client._postCommitCallbacks;
+            client.query = rawClientQuery;
             client.release();
         }
     }
@@ -162,250 +274,35 @@ async function kiemTraBangTonTai(tableName) {
 }
 
 async function khoiTaoIdempotency() {
-    if (!shouldRunAutoDdl()) {
-        runtimeFlags.idemSanSang = await kiemTraBangTonTai('donhang_idempotency');
-        return;
-    }
-    try {
-        await pool.query(
-            `CREATE TABLE IF NOT EXISTS DonHang_Idempotency (
-                KhoaIdem    VARCHAR(64) PRIMARY KEY,
-                MaNV        TEXT NOT NULL,
-                DauVanTay   CHAR(64) NOT NULL,
-                MaHoaDon    TEXT,
-                LaHoaDonMoi BOOLEAN,
-                DsMaCTHD    JSONB,
-                ThoiGianTao TIMESTAMPTZ NOT NULL DEFAULT now()
-            )`
-        );
-        runtimeFlags.idemSanSang = true;
-    } catch (error) {
-        // Nếu app chạy bằng role app_runtime (không có quyền DDL) nhưng migration đã tạo sẵn bảng -> vẫn bật bình thường
-        runtimeFlags.idemSanSang = await kiemTraBangTonTai('donhang_idempotency');
-        if (!runtimeFlags.idemSanSang) {
-            console.error('⚠️ Không tạo được bảng DonHang_Idempotency, tạm tắt chống đơn trùng:', error.message);
-        }
+    // Auto-DDL di sản đã bị vô hiệu hóa (FS-053): mọi bảng được quản lý chuẩn hóa qua db/schema_base.sql + db/migrations/*
+    runtimeFlags.idemSanSang = await kiemTraBangTonTai('donhang_idempotency');
+    if (!runtimeFlags.idemSanSang) {
+        console.warn('⚠️ Bảng DonHang_Idempotency chưa tồn tại — vui lòng chạy `npm run migrate`!');
     }
 }
 
-
 async function khoiTaoMoRongSchema() {
-    if (!shouldRunAutoDdl()) {
-        [runtimeFlags.auditSanSang, runtimeFlags.paymentsSanSang, runtimeFlags.vietQrLogSanSang] = await Promise.all([
-            kiemTraBangTonTai('audit_logs'),
-            kiemTraBangTonTai('order_payments'),
-            kiemTraBangTonTai('vietqr_webhook_events'),
-        ]);
-        return;
-    }
-
-    try {
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS Audit_Logs (
-                Id           BIGSERIAL PRIMARY KEY,
-                MaNV         TEXT NOT NULL,
-                VaiTro       INT,
-                NguoiDuyet   TEXT,
-                HanhDong     VARCHAR(64) NOT NULL,
-                DoiTuong     VARCHAR(32) NOT NULL,
-                MaDoiTuong   TEXT,
-                GiaTriCu     JSONB,
-                GiaTriMoi    JSONB,
-                LyDo         TEXT,
-                DiaChiIP     TEXT,
-                ThoiGianTao  TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-            CREATE INDEX IF NOT EXISTS idx_audit_logs_thoigian ON Audit_Logs (ThoiGianTao DESC);
-        `);
-        // Trigger chống sửa/xóa Nhật ký Kiểm toán (Append-only bất biến)
-        try {
-            await pool.query(`
-                CREATE OR REPLACE FUNCTION audit_no_mutation() RETURNS trigger AS $$
-                BEGIN
-                    RAISE EXCEPTION 'Audit_Logs là nhật ký bất biến (append-only), cấm sửa hoặc xóa!';
-                END;
-                $$ LANGUAGE plpgsql;
-                DROP TRIGGER IF EXISTS trg_audit_immutable ON Audit_Logs;
-                CREATE TRIGGER trg_audit_immutable
-                    BEFORE UPDATE OR DELETE ON Audit_Logs
-                    FOR EACH ROW EXECUTE FUNCTION audit_no_mutation();
-            `);
-        } catch (trigErr) {
-            console.warn('⚠️ Bỏ qua gắn trigger bất biến Audit_Logs:', trigErr.message);
-        }
-        runtimeFlags.auditSanSang = true;
-    } catch (error) {
-        runtimeFlags.auditSanSang = await kiemTraBangTonTai('audit_logs');
-        if (!runtimeFlags.auditSanSang) console.warn('⚠️ Không tạo được bảng Audit_Logs:', error.message);
-    }
-
-    try {
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS Order_Payments (
-                Id               BIGSERIAL PRIMARY KEY,
-                MaHoaDon         TEXT NOT NULL,
-                MaCaThuNgan      TEXT,
-                PhuongThucTT     VARCHAR(32) NOT NULL,
-                SoTien           NUMERIC(15, 2) NOT NULL CHECK (SoTien > 0),
-                TienKhachDua     NUMERIC(15, 2),
-                TienThua         NUMERIC(15, 2) NOT NULL DEFAULT 0,
-                TrangThai        VARCHAR(16) NOT NULL DEFAULT 'PAID',
-                MaGiaoDichNgoai  VARCHAR(128) UNIQUE,
-                NoiDungCK        TEXT,
-                NguonXacNhan     VARCHAR(32) NOT NULL DEFAULT 'POS_MANUAL',
-                KhoaIdem         VARCHAR(64) UNIQUE,
-                MaNV             TEXT,
-                ThoiGianTao      TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-            CREATE INDEX IF NOT EXISTS idx_order_payments_hd ON Order_Payments (MaHoaDon, TrangThai);
-            CREATE INDEX IF NOT EXISTS idx_order_payments_ca ON Order_Payments (MaCaThuNgan, TrangThai, PhuongThucTT);
-            CREATE INDEX IF NOT EXISTS idx_order_payments_thoigian ON Order_Payments (ThoiGianTao DESC);
-        `);
-        runtimeFlags.paymentsSanSang = true;
-    } catch (error) {
-        runtimeFlags.paymentsSanSang = await kiemTraBangTonTai('order_payments');
-        if (!runtimeFlags.paymentsSanSang) console.warn('⚠️ Không tạo được bảng Order_Payments:', error.message);
-    }
-
-    try {
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS VietQR_Webhook_Events (
-                Id               BIGSERIAL PRIMARY KEY,
-                NhaCungCap       VARCHAR(32) NOT NULL,
-                MaGiaoDichNgoai  VARCHAR(128) NOT NULL UNIQUE,
-                SoTien           NUMERIC(15, 2) NOT NULL,
-                NoiDungCK        TEXT,
-                MaHoaDonKhop     TEXT,
-                TrangThaiXuLy    VARCHAR(32) NOT NULL,
-                PayloadGoc       JSONB,
-                ThoiGianNhan     TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-            CREATE INDEX IF NOT EXISTS idx_vietqr_events_thoigian ON VietQR_Webhook_Events (ThoiGianNhan DESC);
-        `);
-        runtimeFlags.vietQrLogSanSang = true;
-    } catch (error) {
-        runtimeFlags.vietQrLogSanSang = await kiemTraBangTonTai('vietqr_webhook_events');
-        if (!runtimeFlags.vietQrLogSanSang) console.warn('⚠️ Không tạo được bảng VietQR_Webhook_Events:', error.message);
-    }
-
-    const alterStatements = [
-        'ALTER TABLE ChiTietHoaDon ADD COLUMN IF NOT EXISTS TenMonSnapshot TEXT',
-        'ALTER TABLE ChiTietHoaDon ADD COLUMN IF NOT EXISTS GiaVonSnapshot NUMERIC(15, 2) DEFAULT 0',
-        'ALTER TABLE ChiTietHoaDon ADD COLUMN IF NOT EXISTS LyDoHuy TEXT',
-        'ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS SoLanIn INT NOT NULL DEFAULT 0',
-        'ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS DaInTamTinh BOOLEAN NOT NULL DEFAULT FALSE',
-        'ALTER TABLE SanPham ADD COLUMN IF NOT EXISTS TamHet BOOLEAN NOT NULL DEFAULT FALSE',
-        'ALTER TABLE Topping ADD COLUMN IF NOT EXISTS TamHet BOOLEAN NOT NULL DEFAULT FALSE',
-        'ALTER TABLE CaThuNgan ADD COLUMN IF NOT EXISTS GhiChuChenhLech TEXT',
-        'ALTER TABLE NhanVien ADD COLUMN IF NOT EXISTS PinHash TEXT',
-        'ALTER TABLE Order_Payments ADD COLUMN IF NOT EXISTS TienChuyenThua NUMERIC(15, 2) NOT NULL DEFAULT 0',
-        'ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS SoThuTuNgay INT',
-        'ALTER TABLE ChiTietHoaDon ADD COLUMN IF NOT EXISTS ThoiGianXong TIMESTAMPTZ',
-        'ALTER TABLE CaThuNgan ADD COLUMN IF NOT EXISTS TongRutKet NUMERIC(15, 2) NOT NULL DEFAULT 0',
-        'ALTER TABLE CaThuNgan ADD COLUMN IF NOT EXISTS ChiTietMenhGia JSONB',
-        'ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS MaOfflineClient VARCHAR(64)',
-        "ALTER TABLE SanPham ADD COLUMN IF NOT EXISTS TramCheBien VARCHAR(20) NOT NULL DEFAULT 'BAR_CHINH'",
-        'ALTER TABLE PhieuThuChiLatVat ADD COLUMN IF NOT EXISTS AnhChungTuUrl TEXT',
-        'ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS SoTienHoan NUMERIC(15, 2) NOT NULL DEFAULT 0',
-        'ALTER TABLE ChiTietHoaDon ADD COLUMN IF NOT EXISTS DaHoanTien BOOLEAN NOT NULL DEFAULT FALSE',
-        'ALTER TABLE CaThuNgan ADD COLUMN IF NOT EXISTS SoZReport INT',
-        'ALTER TABLE ChiTietHoaDon_Topping ADD COLUMN IF NOT EXISTS TenToppingSnapshot VARCHAR(120)',
-        'ALTER TABLE ChiTietHoaDon_Topping ADD COLUMN IF NOT EXISTS GiaVonToppingSnapshot NUMERIC(15, 2) NOT NULL DEFAULT 0',
-        'ALTER TABLE NguyenLieu ADD COLUMN IF NOT EXISTS LaBanThanhPham BOOLEAN NOT NULL DEFAULT FALSE',
-        'ALTER TABLE NguyenLieu ADD COLUMN IF NOT EXISTS SanLuongMeMacDinh NUMERIC(15, 3) NOT NULL DEFAULT 1000',
-        'ALTER TABLE NguyenLieu ADD COLUMN IF NOT EXISTS HanSuDungGio INT',
-        'ALTER TABLE NguyenLieu ADD COLUMN IF NOT EXISTS IsKeyItem BOOLEAN NOT NULL DEFAULT FALSE',
-        "ALTER TABLE NhanVien ADD COLUMN IF NOT EXISTS PermissionsOverride JSONB NOT NULL DEFAULT '{}'::jsonb",
-    ];
-    for (const sql of alterStatements) {
-        try {
-            await pool.query(sql);
-        } catch (error) {
-            console.warn(`⚠️ Bỏ qua nâng cấp cột (${sql.slice(0, 55)}...):`, error.message);
-        }
-    }
-
-    // Nới lỏng CHECK constraint PhieuThuChiLatVat.LoaiPhieu để hỗ trợ loại 3 = RUT_KET (Safe Drop) & 4 = THOI_CK_DU
-    try {
-        await pool.query(`
-            DO $$
-            DECLARE
-                con_name text;
-            BEGIN
-                IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'phieuthuchilatvat') THEN
-                    FOR con_name IN
-                        SELECT c.conname
-                          FROM pg_constraint c
-                          JOIN pg_class t ON t.oid = c.conrelid
-                          JOIN pg_namespace n ON n.oid = t.relnamespace
-                         WHERE n.nspname = 'public'
-                           AND t.relname = 'phieuthuchilatvat'
-                           AND c.contype = 'c'
-                           AND pg_get_constraintdef(c.oid) ILIKE '%loaiphieu%'
-                    LOOP
-                        EXECUTE format('ALTER TABLE public.phieuthuchilatvat DROP CONSTRAINT IF EXISTS %I', con_name);
-                    END LOOP;
-                    ALTER TABLE public.phieuthuchilatvat
-                        ADD CONSTRAINT chk_phieuthuchi_loaiphieu CHECK (LoaiPhieu IN (1, 2, 3, 4));
-                END IF;
-            END $$;
-        `);
-    } catch (error) {
-        console.warn('⚠️ Bỏ qua nâng cấp constraint LoaiPhieu (Safe Drop):', error.message);
-    }
-
-    // Tạo bảng Quy đổi Đơn vị Kho (UoM), Công thức Topping & Bộ đếm Số thứ tự nguyên tử (Tenant_Daily_Counter)
-    try {
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS BanThanhPham_CongThuc (
-                TenantId          VARCHAR(64) NOT NULL DEFAULT 'DEFAULT',
-                MaNLThanhPham     VARCHAR(64) NOT NULL REFERENCES NguyenLieu(MaNL) ON DELETE CASCADE,
-                MaNLThanhPhan     VARCHAR(64) NOT NULL REFERENCES NguyenLieu(MaNL) ON DELETE CASCADE,
-                KhoiLuongTieuHao  NUMERIC(15, 3) NOT NULL CHECK (KhoiLuongTieuHao > 0),
-                PRIMARY KEY (TenantId, MaNLThanhPham, MaNLThanhPhan),
-                CHECK (MaNLThanhPham <> MaNLThanhPhan)
-            );
-        `).catch(() => {});
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS Tenant_Daily_Counter (
-                TenantId VARCHAR(64) NOT NULL DEFAULT 'DEFAULT',
-                NgayVN   DATE NOT NULL,
-                LastSeq  INT NOT NULL DEFAULT 0,
-                PRIMARY KEY (TenantId, NgayVN)
-            );
-
-            CREATE TABLE IF NOT EXISTS NguyenLieu_DonViQuyDoi (
-                Id          BIGSERIAL PRIMARY KEY,
-                TenantId    VARCHAR(64) NOT NULL DEFAULT 'DEFAULT',
-                MaNL        VARCHAR(64) NOT NULL,
-                TenDonVi    VARCHAR(32) NOT NULL,
-                HeSoQuyDoi  NUMERIC(15, 4) NOT NULL CHECK (HeSoQuyDoi > 0),
-                ThoiGianTao TIMESTAMPTZ NOT NULL DEFAULT now(),
-                UNIQUE (TenantId, MaNL, TenDonVi)
-            );
-            CREATE INDEX IF NOT EXISTS idx_nl_quydoi_tenant ON NguyenLieu_DonViQuyDoi (TenantId, MaNL);
-
-            CREATE TABLE IF NOT EXISTS Topping_CongThuc (
-                TenantId          VARCHAR(64) NOT NULL DEFAULT 'DEFAULT',
-                MaTopping         VARCHAR(64) NOT NULL,
-                MaNL              VARCHAR(64) NOT NULL,
-                KhoiLuongTieuHao  NUMERIC(15, 4) NOT NULL CHECK (KhoiLuongTieuHao > 0),
-                PRIMARY KEY (TenantId, MaTopping, MaNL)
-            );
-            CREATE INDEX IF NOT EXISTS idx_topping_ct_tenant ON Topping_CongThuc (TenantId, MaTopping);
-        `);
-    } catch (error) {
-        console.warn('⚠️ Bỏ qua tạo bảng UoM / Topping_CongThuc:', error.message);
+    // Auto-DDL di sản đã bị vô hiệu hóa (FS-053): chỉ kiểm tra sự tồn tại của các bảng từ migration
+    [runtimeFlags.auditSanSang, runtimeFlags.paymentsSanSang, runtimeFlags.vietQrLogSanSang] = await Promise.all([
+        kiemTraBangTonTai('audit_logs'),
+        kiemTraBangTonTai('order_payments'),
+        kiemTraBangTonTai('vietqr_webhook_events'),
+    ]);
+    if (!runtimeFlags.auditSanSang || !runtimeFlags.paymentsSanSang || !runtimeFlags.vietQrLogSanSang) {
+        console.warn('⚠️ Thiếu bảng mở rộng (Audit_Logs / Order_Payments / VietQR_Webhook_Events) — vui lòng chạy `npm run migrate`!');
     }
 }
 
 async function ghiAuditLog(
     db,
     {
-        tenantId = 'DEFAULT',
+        tenantId,
+        branchId = null,
         maNV,
         vaiTro = null,
         nguoiDuyet = null,
+        impersonatedBy = null,
+        impersonatedByAdminId = null,
         hanhDong,
         doiTuong,
         maDoiTuong = null,
@@ -416,41 +313,80 @@ async function ghiAuditLog(
         batBuoc = false,
     }
 ) {
-    if (!runtimeFlags.auditSanSang) return;
+    if (!runtimeFlags.auditSanSang) {
+        if (batBuoc) {
+            throw new Error('AUDIT_LOGS_NOT_READY: Bảng Audit_Logs chưa sẵn sàng!');
+        }
+        return;
+    }
+    const cleanTenant = String(tenantId || '').trim();
+    if (!cleanTenant) {
+        throw new Error('MISSING_TENANT_CONTEXT: ghiAuditLog yêu cầu tenantId hợp lệ');
+    }
+    const ctx = auditContextStorage.getStore() || {};
+    const effImpBy = impersonatedBy || ctx.impersonatedBy || null;
+    const effImpAdminId = impersonatedByAdminId || ctx.impersonatedByAdminId || null;
+    const effectiveApprover = effImpBy
+        ? `IMPERSONATE:${effImpBy}${effImpAdminId ? `#${effImpAdminId}` : ''}`
+        : nguoiDuyet
+        ? String(nguoiDuyet)
+        : null;
+    const enrichedNewValue = effImpBy
+        ? {
+              ...(giaTriMoi && typeof giaTriMoi === 'object' ? giaTriMoi : { value: giaTriMoi }),
+              _impersonatedBy: effImpBy,
+              _impersonatedByAdminId: effImpAdminId || null,
+          }
+        : giaTriMoi;
+    const rawBranch =
+        branchId ||
+        ctx.branchId ||
+        (giaTriMoi && typeof giaTriMoi === 'object' ? giaTriMoi.branchId : null) ||
+        (giaTriCu && typeof giaTriCu === 'object' ? giaTriCu.branchId : null) ||
+        null;
+    const cleanBranch = rawBranch ? String(rawBranch).trim().slice(0, 64) : null;
     try {
         await db.query(
-            `INSERT INTO Audit_Logs (TenantId, MaNV, VaiTro, NguoiDuyet, HanhDong, DoiTuong, MaDoiTuong, GiaTriCu, GiaTriMoi, LyDo, DiaChiIP)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11)`,
+            `INSERT INTO Audit_Logs (TenantId, BranchId, MaNV, VaiTro, NguoiDuyet, HanhDong, DoiTuong, MaDoiTuong, GiaTriCu, GiaTriMoi, LyDo, DiaChiIP)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12)`,
             [
-                String(tenantId || 'DEFAULT'),
+                cleanTenant,
+                cleanBranch,
                 String(maNV || 'SYSTEM'),
                 vaiTro !== null ? Number(vaiTro) : null,
-                nguoiDuyet ? String(nguoiDuyet) : null,
+                effectiveApprover,
                 hanhDong,
                 doiTuong,
                 maDoiTuong !== null ? String(maDoiTuong) : null,
                 giaTriCu !== null ? JSON.stringify(giaTriCu) : null,
-                giaTriMoi !== null ? JSON.stringify(giaTriMoi) : null,
+                enrichedNewValue !== null ? JSON.stringify(enrichedNewValue) : null,
                 lyDo ? String(lyDo).slice(0, 500) : null,
                 ip ? String(ip).slice(0, 64) : null,
             ]
         );
-        // [P1 Anti-Fraud] Bắn cảnh báo tức thời về Telegram / Webhook chủ quán (non-blocking, ngoài DB transaction)
-        setImmediate(() => {
-            void dispatchFraudAlertFromAudit(pool, {
-                tenantId: String(tenantId || 'DEFAULT'),
-                maNV: String(maNV || 'SYSTEM'),
-                vaiTro: vaiTro !== null ? Number(vaiTro) : null,
-                nguoiDuyet: nguoiDuyet ? String(nguoiDuyet) : null,
-                hanhDong,
-                doiTuong,
-                maDoiTuong: maDoiTuong !== null ? String(maDoiTuong) : null,
-                giaTriCu,
-                giaTriMoi,
-                lyDo: lyDo ? String(lyDo).slice(0, 500) : null,
-                ip: ip ? String(ip).slice(0, 64) : null,
+        // [P1 Anti-Fraud / FS-045] Chỉ bắn cảnh báo Telegram / Webhook SAU KHI giao dịch COMMIT thành công (tránh cảnh báo giả khi ROLLBACK)
+        const scheduleFraudAlert = () => {
+            setImmediate(() => {
+                void dispatchFraudAlertFromAudit(pool, {
+                    tenantId: cleanTenant,
+                    maNV: String(maNV || 'SYSTEM'),
+                    vaiTro: vaiTro !== null ? Number(vaiTro) : null,
+                    nguoiDuyet: effectiveApprover,
+                    hanhDong,
+                    doiTuong,
+                    maDoiTuong: maDoiTuong !== null ? String(maDoiTuong) : null,
+                    giaTriCu,
+                    giaTriMoi: enrichedNewValue,
+                    lyDo: lyDo ? String(lyDo).slice(0, 500) : null,
+                    ip: ip ? String(ip).slice(0, 64) : null,
+                });
             });
-        });
+        };
+        if (Array.isArray(db?._postCommitCallbacks)) {
+            db._postCommitCallbacks.push(scheduleFraudAlert);
+        } else {
+            scheduleFraudAlert();
+        }
     } catch (error) {
         console.warn('⚠️ Không ghi được Audit_Logs:', error.message);
         if (batBuoc) throw error;
@@ -471,59 +407,39 @@ async function donDepIdempotency() {
 }
 
 
-// Chống brute-force mã PIN Quản lý (4-6 chữ số): tối đa 5 lần nhập sai / 5 phút trên mỗi (tenant + IP)
-const PIN_FAIL_WINDOW_MS = 5 * 60 * 1000;
-const PIN_MAX_FAILS = 5;
-const pinFailMap = new Map(); // key -> { count, resetAt }
-
-function kiemTraGioiHanPin(tenantId, ip) {
-    const key = `${tenantId}|${ip || 'unknown'}`;
-    const entry = pinFailMap.get(key);
-    if (!entry) return null;
-    if (entry.resetAt <= Date.now()) {
-        pinFailMap.delete(key);
-        return null;
-    }
-    if (entry.count >= PIN_MAX_FAILS) {
-        const secs = Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000));
-        return `Nhập sai mã PIN Quản lý quá ${PIN_MAX_FAILS} lần! Vui lòng thử lại sau ${Math.ceil(secs / 60)} phút.`;
-    }
-    return null;
-}
-
-function ghiNhanPinSai(tenantId, ip) {
-    const key = `${tenantId}|${ip || 'unknown'}`;
-    const cur = pinFailMap.get(key);
-    if (cur && cur.resetAt > Date.now()) cur.count += 1;
-    else pinFailMap.set(key, { count: 1, resetAt: Date.now() + PIN_FAIL_WINDOW_MS });
-}
-
-function xoaDemPinSai(tenantId, ip) {
-    pinFailMap.delete(`${tenantId}|${ip || 'unknown'}`);
-}
-
-// Helper xác thực Manager / Shift Supervisor Override PIN (4-6 chữ số) — Tối ưu O(1) khi truyền maNVDuyet!
+// Helper xác thực Manager / Shift Supervisor Override PIN (4-6 chữ số) — lọc theo chi nhánh & không giới hạn LIMIT 3 (FS-045)
 async function xacThucPinQuanLy(
     db,
     tenantId,
     rawPin,
     ip = null,
     maNVDuyet = null,
-    requiredPerm = 'order.item.void_approve'
+    requiredPerm = 'order.item.void_approve',
+    branchId = null
 ) {
-    const blockedMsg = kiemTraGioiHanPin(tenantId, ip);
+    const cleanTenant = String(tenantId || '').trim();
+    if (!cleanTenant) {
+        throw new Error('MISSING_TENANT_CONTEXT: xacThucPinQuanLy yêu cầu tenantId hợp lệ');
+    }
+    const targetMaNV = typeof maNVDuyet === 'string' && maNVDuyet.trim() ? maNVDuyet.trim() : null;
+    const rawBranch = typeof branchId === 'string' ? branchId.trim() : '';
+    const cleanBranch =
+        rawBranch && !['DEFAULT', 'ALL'].includes(rawBranch.toUpperCase()) ? rawBranch : null;
+
+    const blockedMsg =
+        (await kiemTraGioiHanPin(cleanTenant, ip)) ||
+        (targetMaNV ? await kiemTraGioiHanPin(cleanTenant, `staff:${targetMaNV}`) : null);
     if (blockedMsg) {
-        throw new LoiNghiepVu(429, blockedMsg, { maLoi: 'PIN_RATE_LIMITED' });
+        throw new LoiNghiepVu(429, blockedMsg, { maLoi: 'PIN_RATE_LIMITED', code: 'PIN_RATE_LIMITED' });
     }
     const pin = String(rawPin || '').trim();
     if (!/^\d{4,6}$/.test(pin)) {
-        ghiNhanPinSai(tenantId, ip);
+        await ghiNhanPinSai(cleanTenant, ip);
+        if (targetMaNV) await ghiNhanPinSai(cleanTenant, `staff:${targetMaNV}`);
         return null;
     }
-    const targetMaNV = typeof maNVDuyet === 'string' && maNVDuyet.trim() ? maNVDuyet.trim() : null;
     try {
-        // [P1 O(1) Optimization] Khi POS gửi kèm maNVDuyet (chọn Quản lý / Ca trưởng từ danh sách) -> chỉ băm scrypt đúng 1 dòng O(1)!
-        // Nếu không truyền maNVDuyet, giới hạn tối đa LIMIT 3 để chống DoS CPU/RAM khi nhập sai PIN.
+        const limitClause = targetMaNV ? 'LIMIT 1' : '';
         const managers = await db.query(
             `SELECT MaNV, TenNV, VaiTro, PinHash,
                     COALESCE((to_jsonb(NhanVien)->'permissionsoverride')::jsonb, '{}'::jsonb) AS PermissionsOverride
@@ -533,25 +449,35 @@ async function xacThucPinQuanLy(
                 AND PinHash IS NOT NULL
                 AND ($2::text IS NULL OR MaNV = $2)
                 AND (
+                    $4::text IS NULL
+                    OR NULLIF(TRIM(COALESCE(to_jsonb(NhanVien)->>'branchid', '')), '') = $4
+                    OR (
+                        VaiTro = 1
+                        AND UPPER(COALESCE(NULLIF(TRIM(COALESCE(to_jsonb(NhanVien)->>'branchid', '')), ''), 'ALL')) IN ('ALL', 'DEFAULT')
+                    )
+                )
+                AND (
                     VaiTro = 1
                     OR COALESCE((to_jsonb(NhanVien)->'permissionsoverride'->>'isShiftSupervisor')::boolean, FALSE) = TRUE
                     OR COALESCE((to_jsonb(NhanVien)->'permissionsoverride'->>$3)::boolean, FALSE) = TRUE
                 )
               ORDER BY VaiTro ASC, MaNV ASC
-              LIMIT $4`,
-            [tenantId, targetMaNV, requiredPerm, targetMaNV ? 1 : 3]
+              ${limitClause}`,
+            [cleanTenant, targetMaNV, requiredPerm, cleanBranch]
         );
         for (const mgr of managers.rows) {
             const { ok } = await verifyPassword(pin, mgr.pinhash);
             if (ok) {
-                xoaDemPinSai(tenantId, ip);
+                await xoaDemPinSai(cleanTenant, ip);
+                if (targetMaNV) await xoaDemPinSai(cleanTenant, `staff:${targetMaNV}`);
                 return { maNV: mgr.manv, tenNV: mgr.tennv, vaiTro: Number(mgr.vaitro) };
             }
         }
     } catch {
         return null;
     }
-    ghiNhanPinSai(tenantId, ip);
+    await ghiNhanPinSai(cleanTenant, ip);
+    if (targetMaNV) await ghiNhanPinSai(cleanTenant, `staff:${targetMaNV}`);
     return null;
 }
 
@@ -599,5 +525,11 @@ module.exports = {
     lam3,
     docKhoaIdempotency,
     detectOfflineClockDrift,
+    taoOfflineSyncProof,
+    xacThucOfflineSyncProof,
+    kiemTraGioiHanPin,
+    ghiNhanPinSai,
+    xoaDemPinSai,
     createCoreRuntime,
+    auditContextStorage,
 };

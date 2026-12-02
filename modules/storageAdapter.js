@@ -1,7 +1,8 @@
 /**
- * Wave 3B (P1-04): Object Storage Adapter cho ảnh chứng từ phiếu chi
- * Hỗ trợ STORAGE_PROVIDER=s3|r2|supabase|local (mặc định local lưu nhị phân trong uploads/receipts/
- * thay vì nhồi chuỗi Base64 vào PostgreSQL).
+ * Wave 3B (P1-04) + Batch 3.1 (FS-048 / A1-016):
+ * Object Storage Adapter cho ảnh chứng từ phiếu chi
+ * Hỗ trợ STORAGE_PROVIDER=s3|r2|supabase|local.
+ * Bảo mật: kiểm tra Magic Bytes thực tế, AbortController timeout mạng, kiểm tra path.sep chống traversal.
  */
 
 const fs = require('fs');
@@ -9,12 +10,13 @@ const path = require('path');
 const crypto = require('crypto');
 
 const DEFAULT_LOCAL_ROOT = path.resolve(__dirname, '..', 'uploads', 'receipts');
+const DEFAULT_UPLOAD_TIMEOUT_MS = Math.max(1000, Number(process.env.STORAGE_UPLOAD_TIMEOUT_MS || 15000));
 
-const MIME_TO_EXT = {
-    'image/webp': 'webp',
-    'image/jpeg': 'jpg',
-    'image/jpg': 'jpg',
-    'image/png': 'png',
+const MIME_ALIASES = {
+    'image/webp': 'image/webp',
+    'image/jpeg': 'image/jpeg',
+    'image/jpg': 'image/jpeg',
+    'image/png': 'image/png',
 };
 
 function sanitizeSegment(str, fallback = 'DEFAULT') {
@@ -23,11 +25,47 @@ function sanitizeSegment(str, fallback = 'DEFAULT') {
 }
 
 /**
- * Giải mã dataUrl (`data:image/webp;base64,...` hoặc `base64:...`) thành Buffer nhị phân.
+ * Kiểm tra Magic Bytes nhị phân thực tế của ảnh (PNG / JPEG / WEBP).
+ */
+function detectImageMagic(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 3) {
+        throw new Error('INVALID_IMAGE_MAGIC_BYTES');
+    }
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+    ) {
+        return { mimeType: 'image/png', ext: 'png' };
+    }
+    // JPEG: FF D8 FF
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+        return { mimeType: 'image/jpeg', ext: 'jpg' };
+    }
+    // WEBP: "RIFF" + 4 bytes + "WEBP"
+    if (
+        buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+        return { mimeType: 'image/webp', ext: 'webp' };
+    }
+    throw new Error('INVALID_IMAGE_MAGIC_BYTES');
+}
+
+/**
+ * Giải mã dataUrl (`data:image/webp;base64,...` hoặc `base64:...`) thành Buffer nhị phân kèm xác thực Magic Bytes.
  */
 function decodeImagePayload(dataUrlOrBase64, fallbackMime = 'image/webp') {
     const raw = String(dataUrlOrBase64 || '').trim();
-    let mimeType = String(fallbackMime || 'image/webp').toLowerCase();
+    let declaredMime = null;
     let base64Body = '';
 
     if (raw.startsWith('data:')) {
@@ -35,25 +73,38 @@ function decodeImagePayload(dataUrlOrBase64, fallbackMime = 'image/webp') {
         if (!match) {
             throw new Error('INVALID_DATA_URL');
         }
-        mimeType = match[1].toLowerCase();
-        base64Body = match[2];
+        const rawMime = match[1].trim().toLowerCase();
+        if (!MIME_ALIASES[rawMime]) {
+            throw new Error('UNSUPPORTED_IMAGE_MIME');
+        }
+        declaredMime = MIME_ALIASES[rawMime];
+        base64Body = match[2].replace(/\s+/g, '');
     } else if (raw.startsWith('base64:')) {
-        base64Body = raw.slice(7);
+        base64Body = raw.slice(7).replace(/\s+/g, '');
+        const fb = String(fallbackMime || '').trim().toLowerCase();
+        declaredMime = MIME_ALIASES[fb] || null;
     } else {
         throw new Error('INVALID_IMAGE_ENCODING');
     }
 
-    if (!MIME_TO_EXT[mimeType]) {
-        mimeType = 'image/webp';
+    if (!base64Body || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64Body)) {
+        throw new Error('INVALID_BASE64_PAYLOAD');
     }
+
     const buffer = Buffer.from(base64Body, 'base64');
     if (buffer.length === 0) {
         throw new Error('EMPTY_IMAGE_BUFFER');
     }
+
+    const magic = detectImageMagic(buffer);
+    if (declaredMime && declaredMime !== magic.mimeType) {
+        throw new Error('MIME_MAGIC_MISMATCH');
+    }
+
     return {
         buffer,
-        mimeType,
-        ext: MIME_TO_EXT[mimeType] || 'webp',
+        mimeType: magic.mimeType,
+        ext: magic.ext,
     };
 }
 
@@ -63,7 +114,18 @@ function getConfiguredProvider() {
     return 'local';
 }
 
-async function uploadToSupabase({ storageKey, buffer, mimeType }) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`STORAGE_UPLOAD_TIMEOUT (${timeoutMs}ms)`)), timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function uploadToSupabase({ storageKey, buffer, mimeType, timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS }) {
     const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
     const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     const bucket = String(process.env.SUPABASE_STORAGE_BUCKET || 'receipts').trim();
@@ -71,16 +133,20 @@ async function uploadToSupabase({ storageKey, buffer, mimeType }) {
         return null;
     }
     const uploadEndpoint = `${supabaseUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${storageKey}`;
-    const res = await fetch(uploadEndpoint, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${serviceKey}`,
-            apikey: serviceKey,
-            'Content-Type': mimeType,
-            'x-upsert': 'true',
+    const res = await fetchWithTimeout(
+        uploadEndpoint,
+        {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${serviceKey}`,
+                apikey: serviceKey,
+                'Content-Type': mimeType,
+                'x-upsert': 'true',
+            },
+            body: buffer,
         },
-        body: buffer,
-    });
+        timeoutMs
+    );
     if (!res.ok) {
         const errText = await res.text().catch(() => '');
         throw new Error(`SUPABASE_STORAGE_UPLOAD_FAILED (${res.status}): ${errText.slice(0, 200)}`);
@@ -93,7 +159,7 @@ async function uploadToSupabase({ storageKey, buffer, mimeType }) {
     };
 }
 
-async function uploadToS3Compatible({ provider, storageKey, buffer, mimeType }) {
+async function uploadToS3Compatible({ provider, storageKey, buffer, mimeType, timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS }) {
     const endpoint = String(process.env.S3_ENDPOINT || process.env.R2_ENDPOINT || '').replace(/\/+$/, '');
     const bucket = String(process.env.S3_BUCKET || process.env.R2_BUCKET || '').trim();
     const accessKey = String(process.env.S3_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || '').trim();
@@ -133,16 +199,20 @@ async function uploadToS3Compatible({ provider, storageKey, buffer, mimeType }) 
     const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
 
     const authorization = `${algorithm} Credential=${accessKey}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
-    const res = await fetch(targetUrl.toString(), {
-        method: 'PUT',
-        headers: {
-            'Content-Type': mimeType,
-            'x-amz-content-sha256': payloadHash,
-            'x-amz-date': amzDate,
-            Authorization: authorization,
+    const res = await fetchWithTimeout(
+        targetUrl.toString(),
+        {
+            method: 'PUT',
+            headers: {
+                'Content-Type': mimeType,
+                'x-amz-content-sha256': payloadHash,
+                'x-amz-date': amzDate,
+                Authorization: authorization,
+            },
+            body: buffer,
         },
-        body: buffer,
-    });
+        timeoutMs
+    );
     if (!res.ok) {
         const errText = await res.text().catch(() => '');
         throw new Error(`${provider.toUpperCase()}_UPLOAD_FAILED (${res.status}): ${errText.slice(0, 200)}`);
@@ -156,9 +226,21 @@ async function uploadToS3Compatible({ provider, storageKey, buffer, mimeType }) 
     };
 }
 
+function resolveSafeLocalPath(localRoot, storageKey) {
+    const cleanKey = String(storageKey || '');
+    if (!cleanKey || cleanKey.includes('\0')) return null;
+    const resolvedRoot = path.resolve(localRoot);
+    const absPath = path.resolve(resolvedRoot, cleanKey);
+    const rootWithSep = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+    if (!absPath.startsWith(rootWithSep)) {
+        return null;
+    }
+    return absPath;
+}
+
 async function uploadToLocal({ storageKey, buffer, idChungTu, localRoot = DEFAULT_LOCAL_ROOT }) {
-    const absPath = path.resolve(localRoot, storageKey);
-    if (!absPath.startsWith(path.resolve(localRoot))) {
+    const absPath = resolveSafeLocalPath(localRoot, storageKey);
+    if (!absPath) {
         throw new Error('INVALID_STORAGE_KEY');
     }
     await fs.promises.mkdir(path.dirname(absPath), { recursive: true });
@@ -175,19 +257,38 @@ async function uploadToLocal({ storageKey, buffer, idChungTu, localRoot = DEFAUL
  * Upload ảnh chứng từ ra Object Storage (S3/R2/Supabase) hoặc fallback Local binary file.
  * Không nhồi chuỗi Base64 vào PostgreSQL.
  */
-async function uploadReceiptPhoto({ tenantId, idChungTu, dataUrl, mimeType = 'image/webp', localRoot = DEFAULT_LOCAL_ROOT }) {
+async function uploadReceiptPhoto({
+    tenantId,
+    idChungTu,
+    dataUrl,
+    mimeType = 'image/webp',
+    localRoot = DEFAULT_LOCAL_ROOT,
+    timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+}) {
     const decoded = decodeImagePayload(dataUrl, mimeType);
     const safeTenant = sanitizeSegment(tenantId, 'DEFAULT');
     const safeId = sanitizeSegment(idChungTu, `RCP_${Date.now()}`);
-    const storageKey = `${safeTenant}/${safeId}.${decoded.ext}`;
+    const randomSuffix = crypto.randomBytes(6).toString('hex');
+    const storageKey = `${safeTenant}/${safeId}_${randomSuffix}.${decoded.ext}`;
 
     const provider = getConfiguredProvider();
     let uploaded = null;
 
     if (provider === 'supabase') {
-        uploaded = await uploadToSupabase({ storageKey, buffer: decoded.buffer, mimeType: decoded.mimeType });
+        uploaded = await uploadToSupabase({
+            storageKey,
+            buffer: decoded.buffer,
+            mimeType: decoded.mimeType,
+            timeoutMs,
+        });
     } else if (provider === 's3' || provider === 'r2') {
-        uploaded = await uploadToS3Compatible({ provider, storageKey, buffer: decoded.buffer, mimeType: decoded.mimeType });
+        uploaded = await uploadToS3Compatible({
+            provider,
+            storageKey,
+            buffer: decoded.buffer,
+            mimeType: decoded.mimeType,
+            timeoutMs,
+        });
     }
 
     if (!uploaded) {
@@ -205,9 +306,8 @@ async function uploadReceiptPhoto({ tenantId, idChungTu, dataUrl, mimeType = 'im
  * Đọc lại tệp ảnh nhị phân từ Local storage (khi xem lại qua API).
  */
 async function readLocalReceiptPhoto(storageKey, localRoot = DEFAULT_LOCAL_ROOT) {
-    if (!storageKey) return null;
-    const absPath = path.resolve(localRoot, String(storageKey));
-    if (!absPath.startsWith(path.resolve(localRoot))) return null;
+    const absPath = resolveSafeLocalPath(localRoot, storageKey);
+    if (!absPath) return null;
     try {
         return await fs.promises.readFile(absPath);
     } catch {
@@ -217,7 +317,10 @@ async function readLocalReceiptPhoto(storageKey, localRoot = DEFAULT_LOCAL_ROOT)
 
 module.exports = {
     DEFAULT_LOCAL_ROOT,
+    DEFAULT_UPLOAD_TIMEOUT_MS,
+    detectImageMagic,
     decodeImagePayload,
+    resolveSafeLocalPath,
     getConfiguredProvider,
     uploadReceiptPhoto,
     readLocalReceiptPhoto,

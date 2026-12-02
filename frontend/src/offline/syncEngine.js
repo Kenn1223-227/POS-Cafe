@@ -1,4 +1,5 @@
 import axiosClient from '../api/axiosClient'
+import { getOfflineSyncProof } from '../store/authStore'
 import {
   getAllOutboxJobs,
   updateOutboxJob,
@@ -241,8 +242,15 @@ export async function checkServerClockDrift() {
   try {
     const res = await fetch(resolveBackendReadyUrl(), { method: 'GET', cache: 'no-store' })
     const serverDateHeader = res?.headers?.get('date')
-    if (!serverDateHeader) return { drifted: false, driftMs: 0, warning: null }
-    const serverMs = Date.parse(serverDateHeader)
+    let serverMs = serverDateHeader ? Date.parse(serverDateHeader) : NaN
+    if (!Number.isFinite(serverMs) && typeof res?.json === 'function') {
+      const body = await res.json().catch(() => null)
+      if (Number.isFinite(Number(body?.serverNowMs))) {
+        serverMs = Number(body.serverNowMs)
+      } else if (body?.serverTime) {
+        serverMs = Date.parse(body.serverTime)
+      }
+    }
     if (!Number.isFinite(serverMs)) return { drifted: false, driftMs: 0, warning: null }
     const driftMs = Math.abs(Date.now() - serverMs)
     const driftMinutes = Math.round((driftMs / 60000) * 10) / 10
@@ -291,19 +299,21 @@ export async function flushOutboxQueue({ tenantId = null, includeFailed = false,
       if (onUpdate) onUpdate(await getAllOutboxJobs(tenantId))
 
       try {
+        const offlineProof = getOfflineSyncProof()
         const res = await axiosClient.post(job.endpoint, job.payload, {
           silent: true,
           headers: {
             'Idempotency-Key': job.idempotencyKey,
             'X-Offline-Sync': '1',
+            ...(offlineProof ? { 'X-Offline-Proof': offlineProof } : {}),
           },
         })
         if (res?.canhBaoLechCa) {
           shiftWarnings.push(`${job.payload?.offlineClientId || job.id}: ${res.canhBaoLechCa}`)
         }
         // Thông báo LAN Hub đã đồng bộ lên Cloud để dọn vé trùng trên màn hình Barista LAN
-        if (job.payload?.offlineClientId) {
-          void markLanOrderSynced(job.payload.offlineClientId)
+        if (job.payload?.offlineClientId && job.tenantId) {
+          void markLanOrderSynced(job.payload.offlineClientId, job.tenantId)
         }
         // 201 mới tạo hoặc 200 trùng Idempotency-Key => đều đã có trên Server an toàn
         await deleteOutboxJob(job.id)
@@ -343,11 +353,33 @@ export async function flushOutboxQueue({ tenantId = null, includeFailed = false,
           break
         }
 
-        // Lỗi nghiệp vụ 4xx thực sự (vd món bị xóa, không đủ quyền) => đánh dấu FAILED để nhân viên kiểm tra
+        // Phân loại rõ xung đột nghiệp vụ khi Replay Offline (khuyến mãi hết lượt, điểm loyalty, version mismatch)
+        const cleanCode = String(maLoi || '').toUpperCase()
+        let conflictType = null
+        let friendlyError = msg
+        if (cleanCode.includes('PROMO') || cleanCode.includes('KHUYEN_MAI') || cleanCode.includes('VOUCHER')) {
+          conflictType = 'PROMO_CONFLICT'
+          friendlyError = `[Xung đột Khuyến mãi] ${msg}`
+        } else if (cleanCode.includes('LOYALTY') || cleanCode.includes('DIEM')) {
+          conflictType = 'LOYALTY_CONFLICT'
+          friendlyError = `[Xung đột Điểm Loyalty] ${msg}`
+        } else if (
+          status === 409 ||
+          status === 428 ||
+          cleanCode.includes('VERSION') ||
+          cleanCode.includes('ALREADY_PAID')
+        ) {
+          conflictType = 'VERSION_CONFLICT'
+          friendlyError = `[Xung đột Phiên bản/Trạng thái] ${msg}`
+        }
+
+        // Lỗi nghiệp vụ 4xx thực sự (vd món bị xóa, không đủ quyền, xung đột KM/Loyalty/Version) => đánh dấu FAILED để nhân viên kiểm tra
         await updateOutboxJob(job.id, {
           status: 'FAILED',
           retryCount: (job.retryCount || 0) + 1,
-          lastError: msg,
+          conflictCode: cleanCode || null,
+          conflictType,
+          lastError: friendlyError,
         })
         failed += 1
       }

@@ -1,7 +1,35 @@
 import { io } from 'socket.io-client'
-import { useAuthStore } from '../store/authStore'
+import { useAuthStore, getActiveBranchId } from '../store/authStore'
 
 let socket = null
+let lastKdsSeq = 0
+
+export const getLastKdsSeq = () => lastKdsSeq
+export const updateLastKdsSeq = (seq) => {
+  const n = Number(seq)
+  if (Number.isFinite(n) && n > lastKdsSeq) lastKdsSeq = n
+  return lastKdsSeq
+}
+export const resetLastKdsSeq = () => {
+  lastKdsSeq = 0
+}
+
+const DEFAULT_ROLE_BY_VAITRO = { 1: 'POS', 2: 'KDS', 3: 'WAITER', 4: 'POS' }
+
+export const emitRoomSubscribe = (opts = {}) => {
+  if (!socket) return false
+  const user = useAuthStore.getState().user
+  const branchId = opts.branchId || getActiveBranchId(user)
+  const role = opts.role || DEFAULT_ROLE_BY_VAITRO[Number(user?.vaiTro)] || undefined
+  const payload = {
+    ...(branchId ? { branchId } : {}),
+    ...(role ? { role } : {}),
+    ...(opts.station ? { station: opts.station } : {}),
+    lastSeq: Number.isFinite(Number(opts.lastSeq)) ? Number(opts.lastSeq) : lastKdsSeq,
+  }
+  socket.emit('room:subscribe', payload)
+  return true
+}
 
 export const getSocket = () => {
   if (!socket) {

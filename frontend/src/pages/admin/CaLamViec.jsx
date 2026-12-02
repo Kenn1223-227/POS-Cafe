@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { caService } from '../../services/caService'
 import { useAuthStore } from '../../store/authStore'
@@ -83,6 +83,11 @@ export default function CaLamViec() {
   const [edcInput, setEdcInput] = useState('')
   const [loadingAction, setLoadingAction] = useState(false)
 
+  const selectedCaRef = useRef(null)
+  useEffect(() => {
+    selectedCaRef.current = selectedCa
+  }, [selectedCa])
+
   // [Phân hệ 3 - Blind Drop Tuyệt đối] Chỉ Quản lý / tài khoản có quyền shift.view_x_report mới thấy nút Kiểm tra quỹ (X-Report)
   const canViewXReport =
     Number(user?.vaiTro) === 1 || Boolean(user?.permissionsOverride?.['shift.view_x_report'])
@@ -103,23 +108,25 @@ export default function CaLamViec() {
     }
   }, [])
 
+  const caSeqRef = useRef(0)
+
   const loadCaData = useCallback(async () => {
+    const reqId = ++caSeqRef.current
     try {
       const [list, logs, vqrLogs] = await Promise.all([
         caService.getDanhSachCa(tuNgay, denNgay),
         allowAuditLogs ? caService.getAuditLogs(60).catch(() => []) : Promise.resolve([]),
         allowVietQrWebhook ? caService.getVietQrLogs(50).catch(() => []) : Promise.resolve([]),
       ])
+      if (reqId !== caSeqRef.current) return
       setDanhSachCa(list)
       setAuditLogs(Array.isArray(logs) ? logs : [])
       setVietQrLogs(Array.isArray(vqrLogs) ? vqrLogs : [])
       if (list.length > 0) {
-        setSelectedCa((prev) => {
-          const target = prev ? list.find((c) => c.maCaThuNgan === prev.maCaThuNgan) || list[0] : list[0]
-          // Gọi tải thu/chi cho ca được chọn mặc định (sửa bug trống bảng thu/chi ban đầu)
-          handleSelectCa(target)
-          return target
-        })
+        // [FS-103] Đưa side-effect handleSelectCa ra khỏi state updater để tránh chạy lặp / StrictMode bug
+        const prev = selectedCaRef.current
+        const target = prev ? list.find((c) => c.maCaThuNgan === prev.maCaThuNgan) || list[0] : list[0]
+        await handleSelectCa(target)
       } else {
         setSelectedCa(null)
         setThuChiList([])
@@ -211,8 +218,18 @@ export default function CaLamViec() {
   }
 
   const handleCheckEodReconciliation = async () => {
+    if (edcInput !== '' && Number(edcInput) < 0) {
+      toast.error('Tổng chốt lô EDC không được âm.')
+      return
+    }
     setLoadingAction(true)
     try {
+      if (selectedCa && edcInput !== '') {
+        await caService.settleEdcBatch({
+          maCaThuNgan: selectedCa.maCaThuNgan,
+          tongChotLoEDC: Number(edcInput),
+        })
+      }
       const res = await caService.getEodReconciliation({
         tuNgay,
         denNgay,
@@ -220,12 +237,6 @@ export default function CaLamViec() {
         ...(edcInput !== '' ? { tongChotLoEDC: Number(edcInput) } : {}),
       })
       setEodRecon(res)
-      if (selectedCa && edcInput !== '') {
-        await caService.settleEdcBatch({
-          maCaThuNgan: selectedCa.maCaThuNgan,
-          tongChotLoEDC: Number(edcInput),
-        })
-      }
       toast.success('Đã hoàn tất đối soát 3 chiều Ngân hàng & Chốt lô EDC!')
     } catch {
       // Interceptor xử lý

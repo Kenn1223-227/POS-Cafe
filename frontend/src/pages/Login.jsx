@@ -60,7 +60,7 @@ export default function Login() {
 
     setLoading(true)
     try {
-      const { token: jwt, user: nguoiDung } = await authService.login(tenDangNhap, form.matKhau, {
+      const { token: jwt, user: nguoiDung, offlineSyncProof } = await authService.login(tenDangNhap, form.matKhau, {
         maQuan: form.maQuan.trim(),
         rememberDevice,
       })
@@ -72,7 +72,7 @@ export default function Login() {
         return
       }
 
-      setAuth(jwt, { ...nguoiDung, vaiTro })
+      setAuth(jwt, { ...nguoiDung, vaiTro }, offlineSyncProof || null)
       toast.success(`Xin chào, ${nguoiDung.tenNV}!`)
       navigate(trangChu, { replace: true })
     } catch (err) {
@@ -101,7 +101,7 @@ export default function Login() {
       const res = await authService.pinSwitch(selectedPinStaff, pinCode)
       const vaiTro = Number(res?.user?.vaiTro)
       const trangChu = ROLE_HOME[vaiTro] || '/pos'
-      setAuth(res.token, { ...res.user, vaiTro })
+      setAuth(res.token, { ...res.user, vaiTro }, res.offlineSyncProof || null)
       toast.success(res.message || `Chào mừng trở lại, ${res.user.tenNV}!`)
       navigate(trangChu, { replace: true })
     } catch {

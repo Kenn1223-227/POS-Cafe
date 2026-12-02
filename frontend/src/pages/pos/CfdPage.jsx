@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { formatVND } from '../../utils/format'
+import { computeFrontendInvoiceTotals } from '../../utils/invoiceTotals'
 
 // [P1] Customer Facing Display (Màn hình phụ khách hàng — tự hiển thị số tiền còn lại & xác nhận VietQR tự động)
 export default function CfdPage() {
@@ -42,7 +43,28 @@ export default function CfdPage() {
     ? (state.activeInvoice.danhSachMon || []).filter((m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy')
     : state.cart || []
 
-  const amountDue = state.remainingAmount ?? state.total
+  const computedTotals = computeFrontendInvoiceTotals({
+    activeInvoice: state.activeInvoice,
+    cart: state.cart,
+    orderType: state.orderType,
+    promoPreview: state.promoPreview,
+    feeConfig: state.feeConfig,
+  })
+  const subtotal = state.subtotal ?? computedTotals.tamTinhMon
+  const discountAmount = Number(state.discountAmount ?? state.promoPreview?.tongGiamGia ?? computedTotals.tongGiamGia ?? 0)
+  const phiPhucVuPhanTram = Number(state.phiPhucVuPhanTram ?? computedTotals.phiPhucVuPhanTram ?? 0)
+  const tienPhiPhucVu = Number(state.tienPhiPhucVu ?? computedTotals.tienPhiPhucVu ?? 0)
+  const phiDongGoi = Number(state.phiDongGoi ?? computedTotals.phiDongGoi ?? 0)
+  const cachTinhThue = String(state.cachTinhThue ?? computedTotals.cachTinhThue ?? 'INCLUDED').toUpperCase()
+  const thueVATPhanTram = Number(state.thueVATPhanTram ?? computedTotals.thueVATPhanTram ?? 0)
+  const tienThueVAT = Number(state.tienThueVAT ?? computedTotals.tienThueVAT ?? 0)
+  const tienLamTron = Number(state.tienLamTron ?? computedTotals.tienLamTron ?? 0)
+  const totalAmount = state.total !== undefined && state.total !== null ? Number(state.total) : computedTotals.tongPhaiTra
+  const paidAmount = Number(state.paidAmount ?? computedTotals.daThanhToan ?? 0)
+  const amountDue =
+    state.remainingAmount !== undefined && state.remainingAmount !== null
+      ? Number(state.remainingAmount)
+      : totalAmount
 
   return (
     <div className="min-h-screen bg-stone-950 text-white flex flex-col relative">
@@ -129,29 +151,63 @@ export default function CfdPage() {
           )}
 
           <div className="border-t border-stone-800 pt-4 mt-4 space-y-1.5">
-            {Number(state.discountAmount || state.promoPreview?.tongGiamGia || 0) > 0 && (
-              <div className="flex justify-between text-sm text-amber-300 font-bold">
-                <span>🎁 Giảm giá khuyến mãi / điểm:</span>
-                <span>-{formatVND(Number(state.discountAmount || state.promoPreview?.tongGiamGia || 0))}</span>
+            {items.length > 0 && (tienPhiPhucVu > 0 || phiDongGoi > 0 || tienThueVAT > 0 || discountAmount > 0) && (
+              <div className="flex justify-between text-sm text-stone-400">
+                <span>Tạm tính:</span>
+                <span>{formatVND(subtotal)}</span>
               </div>
             )}
-            {state.paidAmount > 0 && (
+            {discountAmount > 0 && (
+              <div className="flex justify-between text-sm text-amber-300 font-bold">
+                <span>🎁 Giảm giá khuyến mãi / điểm:</span>
+                <span>-{formatVND(discountAmount)}</span>
+              </div>
+            )}
+            {tienPhiPhucVu > 0 && (
+              <div className="flex justify-between text-sm text-stone-300">
+                <span>Phí phục vụ ({phiPhucVuPhanTram}%):</span>
+                <span>+{formatVND(tienPhiPhucVu)}</span>
+              </div>
+            )}
+            {phiDongGoi > 0 && (
+              <div className="flex justify-between text-sm text-stone-300">
+                <span>Phí đóng gói:</span>
+                <span>+{formatVND(phiDongGoi)}</span>
+              </div>
+            )}
+            {tienThueVAT > 0 && (
+              <div className="flex justify-between text-sm text-stone-300">
+                <span>
+                  Thuế VAT ({thueVATPhanTram}% • {cachTinhThue === 'EXCLUDED' ? '+VAT' : 'Đã gồm VAT'}):
+                </span>
+                <span>{cachTinhThue === 'EXCLUDED' ? `+${formatVND(tienThueVAT)}` : formatVND(tienThueVAT)}</span>
+              </div>
+            )}
+            {tienLamTron !== 0 && (
+              <div className="flex justify-between text-sm text-stone-400">
+                <span>Làm tròn:</span>
+                <span>{tienLamTron > 0 ? `+${formatVND(tienLamTron)}` : formatVND(tienLamTron)}</span>
+              </div>
+            )}
+            {paidAmount > 0 && (
               <>
                 <div className="flex justify-between text-sm text-stone-400">
                   <span>Tổng hóa đơn:</span>
-                  <span>{formatVND(state.total)}</span>
+                  <span>{formatVND(totalAmount)}</span>
                 </div>
                 <div className="flex justify-between text-sm text-emerald-400 font-bold">
                   <span>Đã thanh toán trước:</span>
-                  <span>-{formatVND(state.paidAmount)}</span>
+                  <span>-{formatVND(paidAmount)}</span>
                 </div>
               </>
             )}
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pt-1">
               <span className="text-lg font-bold text-stone-300">
-                {state.paidAmount > 0 ? 'CÒN LẠI CẦN THANH TOÁN' : 'TỔNG THANH TOÁN'}
+                {paidAmount > 0 ? 'CÒN LẠI CẦN THANH TOÁN' : 'TỔNG THANH TOÁN'}
               </span>
-              <span className="text-3xl font-black text-amber-400">{formatVND(amountDue)}</span>
+              <span className="text-3xl font-black text-amber-400" data-testid="cfd-amount-due">
+                {formatVND(amountDue)}
+              </span>
             </div>
           </div>
         </div>

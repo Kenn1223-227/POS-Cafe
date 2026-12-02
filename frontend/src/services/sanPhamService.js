@@ -9,15 +9,15 @@ export const sanPhamService = {
 
   create: (body) => axiosClient.post('/sanpham', body),
 
-  update: (maMon, body) => axiosClient.put(`/sanpham/${maMon}`, body),
+  update: (maMon, body) => axiosClient.put(`/sanpham/${encodeURIComponent(maMon)}`, body),
 
-  remove: (maMon) => axiosClient.delete(`/sanpham/${maMon}`),
+  remove: (maMon) => axiosClient.delete(`/sanpham/${encodeURIComponent(maMon)}`),
 
   // [P1] Barista / Quản lý bật-tắt nhanh trạng thái Tạm hết (86'ing)
-  setTamHet: (maMon, tamHet) => axiosClient.put(`/sanpham/${maMon}/tamhet`, { tamHet }),
+  setTamHet: (maMon, tamHet) => axiosClient.put(`/sanpham/${encodeURIComponent(maMon)}/tamhet`, { tamHet }),
 
   // Quản lý: Tra cứu công thức định lượng của 1 món
-  getCongThuc: (maMon) => axiosClient.get(`/congthuc/${maMon}`),
+  getCongThuc: (maMon) => axiosClient.get(`/congthuc/${encodeURIComponent(maMon)}`),
 
   // Quản lý: Lưu công thức định lượng nguyên liệu cho món (size S, M, L)
   saveCongThuc: (body) => axiosClient.post('/congthuc', body),

@@ -1,7 +1,9 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { ROUTE_ROLES, ROLE_HOME } from '../constants/roles'
 import { useAuthStore } from '../store/authStore'
 import ProtectedRoute from './ProtectedRoute'
+import PlatformProtectedRoute from './PlatformProtectedRoute'
 import Login from '../pages/Login'
 import OnboardingPage from '../pages/OnboardingPage'
 import LiveSandboxPage from '../pages/LiveSandboxPage'
@@ -16,13 +18,30 @@ import QrOrderPage from '../pages/public/QrOrderPage'
 
 export default function AppRouter() {
   const { token, user } = useAuthStore()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const onAuthExpired = () => {
+      navigate('/login', { replace: true })
+    }
+    window.addEventListener('pos:auth-expired', onAuthExpired)
+    return () => window.removeEventListener('pos:auth-expired', onAuthExpired)
+  }, [navigate])
 
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/onboarding" element={<OnboardingPage />} />
       <Route path="/sandbox" element={<LiveSandboxPage />} />
-      <Route path="/super-admin" element={<SuperAdminPage />} />
+      <Route path="/super-admin/login" element={<SuperAdminPage mode="login" />} />
+      <Route
+        path="/super-admin"
+        element={
+          <PlatformProtectedRoute>
+            <SuperAdminPage />
+          </PlatformProtectedRoute>
+        }
+      />
       <Route path="/cfd" element={<CfdPage />} />
       <Route path="/m/:tenantSlug/:tableToken" element={<QrOrderPage />} />
 

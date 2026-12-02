@@ -5,15 +5,26 @@ const jwt = require('jsonwebtoken');
 const {
     TEN_VAI_TRO,
     guiLoi,
+    taoOfflineSyncProof,
 } = require('../../core/auditAndSecurity');
 const {
     logger,
     captureException,
 } = require('../../../modules/observability');
+const { createRateLimitStore } = require('../../../modules/redisCluster');
+
+const SHOP_LOOKUP_WINDOW_MS = 60 * 1000;
+const SHOP_LOOKUP_MAX_PER_IP = 20;
+const shopLookupRateStore = createRateLimitStore('shop_lookup', { maxEntries: 5000 });
+setInterval(() => {
+    shopLookupRateStore.cleanup();
+}, 5 * 60 * 1000).unref();
 
 function registerAuthDomain(app, deps) {
     const {
         pool,
+        io,
+        xoaCacheTrangThaiNV,
         hashPassword,
         verifyPassword,
         gioiHanDangNhap,
@@ -40,18 +51,27 @@ function kyAccessToken({
     maNV,
     vaiTro,
     permissionsOverride = {},
-    tenantId = 'DEFAULT',
+    tenantId,
+    branchId = null,
+    tokenVersion = 1,
+    tenantTokenVersion = 1,
     maTienTo = 'DEF',
     tenQuan = 'Quán Cà Phê POS',
     goiCuoc = 'PRO',
     trangThaiGoi = 'ACTIVE',
 }) {
+    const cleanTenant = String(tenantId || '').trim();
+    if (!cleanTenant) throw new Error('MISSING_TENANT_CONTEXT: kyAccessToken yêu cầu tenantId');
+    const resolvedBranchId = String(branchId || `${cleanTenant}_MAIN`).trim();
     return jwt.sign(
         {
             maNV,
             vaiTro: Number(vaiTro),
             permissionsOverride,
-            tenantId,
+            tenantId: cleanTenant,
+            branchId: resolvedBranchId,
+            tokenVersion: Number(tokenVersion || 1),
+            tenantTokenVersion: Number(tenantTokenVersion || 1),
             maTienTo,
             tenQuan,
             goiCuoc,
@@ -146,39 +166,38 @@ function phanTichDangNhapVaMaQuan(tenDangNhapRaw, maQuanRaw = '') {
     return { username, tenantSlug: tenantSlug || null };
 }
 
-// [PHÂN HỆ 9] Tra cứu công khai thông tin quán cho trang đăng nhập riêng (/login?shop=<slug-hoac-ma-quan>)
+// [PHÂN HỆ 9 + FS-057] Tra cứu công khai tối thiểu cho trang đăng nhập riêng (có rate limit, ẩn tenantId/goiCuoc/trangThai)
 app.get('/api/auth/shop/:shopCode', async (req, res) => {
     const shopCode = String(req.params.shopCode || '').trim().slice(0, 100);
     if (!shopCode) {
         return res.status(400).json({ message: 'Vui lòng cung cấp mã quán hoặc đường dẫn quán!' });
     }
     try {
+        const ipKey = `ip:${req.ip || 'unknown'}`;
+        const rate = await shopLookupRateStore.increment(ipKey, SHOP_LOOKUP_WINDOW_MS);
+        if (rate && rate.dem > SHOP_LOOKUP_MAX_PER_IP) {
+            const retrySec = Math.max(1, Math.ceil((rate.hetHan - Date.now()) / 1000));
+            res.set('Retry-After', String(retrySec));
+            return res.status(429).json({
+                code: 'SHOP_LOOKUP_RATE_LIMITED',
+                message: `Tra cứu quán quá nhiều lần. Vui lòng thử lại sau ${retrySec} giây.`,
+            });
+        }
+
         let row = null;
         try {
             const r = await pool.query('SELECT * FROM public.fn_lookup_tenant_public($1)', [shopCode]);
             row = r.rows[0] || null;
         } catch {
-            const r = await pool.query(
-                `SELECT TenantId, MaTienTo, TenQuan, Slug, GoiCuoc, TrangThai
-                   FROM Tenants
-                  WHERE LOWER(COALESCE(Slug, '')) = LOWER($1)
-                     OR UPPER(COALESCE(MaTienTo, '')) = UPPER($1)
-                     OR UPPER(TenantId) = UPPER($1)
-                  LIMIT 1`,
-                [shopCode]
-            );
-            row = r.rows[0] || null;
+            row = null;
         }
-        if (!row) {
-            return res.status(404).json({ message: `Không tìm thấy quán với mã "${shopCode}"!` });
+        if (!row || ['SUSPENDED', 'LOCKED', 'CANCELLED'].includes(String(row.trangthai || '').toUpperCase())) {
+            return res.status(404).json({ message: 'Không tìm thấy quán phù hợp!' });
         }
         res.json({
-            tenantId: row.tenantid,
             maTienTo: row.matiento || 'DEF',
             tenQuan: row.tenquan,
             slug: row.slug || shopCode.toLowerCase(),
-            goiCuoc: row.goicuoc || 'PRO',
-            trangThai: row.trangthai || 'ACTIVE',
         });
     } catch (error) {
         guiLoi(res, error, 'Lỗi API Tra cứu quán:');
@@ -251,20 +270,47 @@ app.post('/api/auth/login', gioiHanDangNhap, async (req, res) => {
             }
         }
 
-        // Nếu có từ 2 quán trở lên dùng chung tên đăng nhập (vd: thungan) mà người dùng chưa nhập Mã quán -> yêu cầu nhập Mã quán / link riêng
-        if (result.rows.length > 1 && !tenantSlug) {
-            return res.status(409).json({
-                code: 'AMBIGUOUS_TENANT_LOGIN',
-                message: `Tên đăng nhập "${username}" tồn tại ở nhiều quán. Nhân viên vui lòng mở đường dẫn riêng (/login?shop=ma-quan) hoặc nhập thêm Mã quán; Chủ quán có thể đăng nhập bằng Email / SĐT!`,
-            });
-        }
+        // [FS-057] Loại bỏ oracle 409 AMBIGUOUS_TENANT_LOGIN trước khi xác thực mật khẩu:
+        // Chỉ trả 409 sau khi mật khẩu khớp >= 2 tài khoản cùng username giữa nhiều quán.
+        let user = null;
+        let canBamLai = false;
+        const rows = Array.isArray(result.rows) ? result.rows : [];
 
-        const user = result.rows[0];
-        const { ok, canBamLai } = await verifyPassword(matKhau, user ? user.matkhauhash : null);
-
-        if (!user || !ok) {
+        if (rows.length === 0) {
+            await verifyPassword(matKhau, null);
             ghiNhanDangNhapSai(req, tenDangNhap);
             return res.status(401).json({ message: 'Sai tài khoản, mật khẩu hoặc tài khoản đã bị khóa!' });
+        }
+
+        if (rows.length > 1 && !tenantSlug) {
+            const matched = [];
+            for (const candidate of rows) {
+                const vr = await verifyPassword(matKhau, candidate?.matkhauhash || null);
+                if (vr.ok) {
+                    matched.push({ candidate, canBamLai: vr.canBamLai });
+                }
+            }
+            if (matched.length === 0) {
+                ghiNhanDangNhapSai(req, tenDangNhap);
+                return res.status(401).json({ message: 'Sai tài khoản, mật khẩu hoặc tài khoản đã bị khóa!' });
+            }
+            if (matched.length > 1) {
+                return res.status(409).json({
+                    code: 'AMBIGUOUS_TENANT_LOGIN',
+                    message: 'Tài khoản trùng khớp ở nhiều quán. Vui lòng nhập thêm Mã quán hoặc mở đường dẫn riêng (/login?shop=ma-quan)!',
+                });
+            }
+            user = matched[0].candidate;
+            canBamLai = matched[0].canBamLai;
+        } else {
+            const candidate = rows[0];
+            const vr = await verifyPassword(matKhau, candidate ? candidate.matkhauhash : null);
+            if (!candidate || !vr.ok) {
+                ghiNhanDangNhapSai(req, tenDangNhap);
+                return res.status(401).json({ message: 'Sai tài khoản, mật khẩu hoặc tài khoản đã bị khóa!' });
+            }
+            user = candidate;
+            canBamLai = vr.canBamLai;
         }
         xoaDangNhapSai(req, tenDangNhap);
 
@@ -280,22 +326,56 @@ app.post('/api/auth/login', gioiHanDangNhap, async (req, res) => {
             }
         }
 
-        const tenantId = user.tenantid || 'DEFAULT';
+        const tenantId = user.tenantid;
+        if (!tenantId) {
+            return res.status(401).json({ message: 'Tài khoản thiếu ngữ cảnh quán (TenantId)!' });
+        }
+        if (['SUSPENDED', 'LOCKED'].includes(String(user.trangthaigoi || '').toUpperCase())) {
+            return res.status(403).json({
+                code: 'TENANT_SUSPENDED',
+                message: 'Tài khoản quán đang bị tạm khóa! Vui lòng liên hệ hỗ trợ nền tảng.',
+            });
+        }
+
         let permissionsOverride = {};
+        let userBranchId = `${tenantId}_MAIN`;
         try {
             const permRes = await pool.withTenant(tenantId, (client) =>
                 client.query(
-                    `SELECT COALESCE((to_jsonb(NhanVien)->'permissionsoverride')::jsonb, '{}'::jsonb) AS Perms
+                    `SELECT COALESCE((to_jsonb(NhanVien)->'permissionsoverride')::jsonb, '{}'::jsonb) AS Perms,
+                            COALESCE(NULLIF(BranchId, ''), $2) AS BranchId
                        FROM NhanVien WHERE MaNV = $1 LIMIT 1`,
-                    [user.manv]
+                    [user.manv, `${tenantId}_MAIN`]
                 )
             );
             if (permRes.rows[0]?.perms && typeof permRes.rows[0].perms === 'object') {
                 permissionsOverride = permRes.rows[0].perms;
             }
+            if (permRes.rows[0]?.branchid) {
+                userBranchId = permRes.rows[0].branchid;
+            }
         } catch {
             // ignore if column not yet migrated
         }
+
+        let staffTokenVersion = 1;
+        let tenantTokenVersion = 1;
+        try {
+            const verRes = await pool.query('SELECT * FROM public.fn_check_session_valid($1, $2)', [user.manv, tenantId]);
+            if (verRes.rows[0]) {
+                if (['SUSPENDED', 'LOCKED'].includes(String(verRes.rows[0].tenant_status || '').toUpperCase())) {
+                    return res.status(403).json({
+                        code: 'TENANT_SUSPENDED',
+                        message: 'Tài khoản quán đang bị tạm khóa!',
+                    });
+                }
+                staffTokenVersion = Number(verRes.rows[0].staff_token_version || 1);
+                tenantTokenVersion = Number(verRes.rows[0].tenant_token_version || 1);
+            }
+        } catch {
+            // ignore if Migration 045 not yet applied
+        }
+
         const ent = await layEntitlementTenant(pool, tenantId);
         const subscription = danhGiaTrangThaiGoi({
             tenantId,
@@ -306,6 +386,28 @@ app.post('/api/auth/login', gioiHanDangNhap, async (req, res) => {
         });
         const resolvedSlug = user.slug || user.tenantslug || null;
 
+        // [FS-094] Thực thi giới hạn số thiết bị đồng thời (maxDevices) của gói cước
+        const maxDevices = Number(ent.flags?.maxDevices ?? -1);
+        if (Number.isFinite(maxDevices) && maxDevices > 0) {
+            const cleanDevId = String(deviceId || req.headers['x-device-id'] || '').trim().slice(0, 64) || null;
+            const devRes = await pool.query(
+                `SELECT active_devices, current_device_active
+                   FROM public.fn_count_active_tenant_devices($1, $2)`,
+                [tenantId, cleanDevId]
+            );
+            const activeDevices = Number(devRes.rows[0]?.active_devices || 0);
+            const currentDeviceActive = Boolean(devRes.rows[0]?.current_device_active);
+            if (!currentDeviceActive && activeDevices >= maxDevices) {
+                return res.status(403).json({
+                    code: 'MAX_DEVICES_EXCEEDED',
+                    maxDevices,
+                    activeDevices,
+                    currentPlan: ent.goiCuoc || 'FREE',
+                    message: `Gói ${ent.goiCuoc || 'FREE'} chỉ cho phép tối đa ${maxDevices} thiết bị đăng nhập đồng thời (đang có ${activeDevices} thiết bị hoạt động). Vui lòng đăng xuất bớt thiết bị hoặc nâng cấp gói!`,
+                });
+            }
+        }
+
         // Cập nhật LastLoginAt (không chặn luồng đăng nhập nếu Migration 020 chưa chạy)
         pool.query('SELECT public.fn_touch_login_activity($1, $2)', [user.manv, tenantId]).catch(() => {});
 
@@ -314,6 +416,9 @@ app.post('/api/auth/login', gioiHanDangNhap, async (req, res) => {
             vaiTro: user.vaitro,
             permissionsOverride,
             tenantId,
+            branchId: userBranchId,
+            tokenVersion: staffTokenVersion,
+            tenantTokenVersion,
             maTienTo: user.matiento || 'DEF',
             slug: resolvedSlug,
             tenQuan: user.tenquan || 'Quán Cà Phê POS',
@@ -332,9 +437,16 @@ app.post('/api/auth/login', gioiHanDangNhap, async (req, res) => {
             rememberDevice: Boolean(rememberDevice),
         });
 
+        const offlineSyncProof = taoOfflineSyncProof({
+            maNV: user.manv,
+            tenantId,
+            branchId: userBranchId,
+        });
+
         res.json({
             message: 'Đăng nhập thành công',
             token,
+            offlineSyncProof,
             accessTokenExpiresIn: ACCESS_TOKEN_TTL,
             deviceSession: refreshMeta,
             user: {
@@ -417,7 +529,40 @@ app.post('/api/auth/refresh', async (req, res) => {
             return res.status(401).json({ code: 'REFRESH_ROTATION_FAILED', message: 'Không thể gia hạn phiên, vui lòng đăng nhập lại!' });
         }
 
-        const tenantId = row.tenantid || 'DEFAULT';
+        const tenantId = row.tenantid;
+        if (!tenantId) {
+            clearRefreshCookie(res, req);
+            return res.status(401).json({ code: 'MISSING_TENANT_CONTEXT', message: 'Thiếu ngữ cảnh quán!' });
+        }
+        if (['SUSPENDED', 'LOCKED'].includes(String(row.trangthaigoi || '').toUpperCase())) {
+            await pool.query('SELECT public.fn_revoke_refresh_family($1)', [row.familyid]).catch(() => {});
+            clearRefreshCookie(res, req);
+            return res.status(403).json({ code: 'TENANT_SUSPENDED', message: 'Tài khoản quán đã bị tạm khóa!' });
+        }
+
+        let userBranchId = `${tenantId}_MAIN`;
+        let staffTokenVersion = 1;
+        let tenantTokenVersion = 1;
+        try {
+            const [brRes, verRes] = await Promise.all([
+                pool.withTenant(tenantId, (client) =>
+                    client.query('SELECT BranchId FROM NhanVien WHERE MaNV = $1 LIMIT 1', [row.manv])
+                ),
+                pool.query('SELECT * FROM public.fn_check_session_valid($1, $2)', [row.manv, tenantId]),
+            ]);
+            if (brRes.rows[0]?.branchid) userBranchId = brRes.rows[0].branchid;
+            if (verRes.rows[0]) {
+                if (['SUSPENDED', 'LOCKED'].includes(String(verRes.rows[0].tenant_status || '').toUpperCase())) {
+                    clearRefreshCookie(res, req);
+                    return res.status(403).json({ code: 'TENANT_SUSPENDED', message: 'Tài khoản quán đã bị tạm khóa!' });
+                }
+                staffTokenVersion = Number(verRes.rows[0].staff_token_version || 1);
+                tenantTokenVersion = Number(verRes.rows[0].tenant_token_version || 1);
+            }
+        } catch {
+            // ignore
+        }
+
         const perms = row.permissionsoverride && typeof row.permissionsoverride === 'object' ? row.permissionsoverride : {};
         const subscription = danhGiaTrangThaiGoi({
             tenantId,
@@ -431,15 +576,25 @@ app.post('/api/auth/refresh', async (req, res) => {
             vaiTro: row.vaitro,
             permissionsOverride: perms,
             tenantId,
+            branchId: userBranchId,
+            tokenVersion: staffTokenVersion,
+            tenantTokenVersion,
             maTienTo: row.matiento || 'DEF',
             tenQuan: row.tenquan || 'Quán Cà Phê POS',
             goiCuoc: ent.goiCuoc || row.goicuoc || 'PRO',
             trangThaiGoi: subscription.trangThai,
         });
 
+        const offlineSyncProof = taoOfflineSyncProof({
+            maNV: row.manv,
+            tenantId,
+            branchId: userBranchId,
+        });
+
         res.json({
             message: 'Gia hạn phiên thành công',
             token,
+            offlineSyncProof,
             accessTokenExpiresIn: ACCESS_TOKEN_TTL,
             deviceSession: {
                 active: true,
@@ -467,16 +622,56 @@ app.post('/api/auth/refresh', async (req, res) => {
     }
 });
 
-// [Phân hệ 7] Đăng xuất chuẩn: Thu hồi Refresh Token trên DB + Xóa HttpOnly Cookie
+// [Phân hệ 7] Đăng xuất chuẩn: Thu hồi Refresh Token + tăng token_version + xóa cache + ngắt Socket.IO
 app.post('/api/auth/logout', async (req, res) => {
+    let targetMaNV = null;
+    let targetTenantId = null;
+
+    const authHeader = req.headers['authorization'];
+    const bearerToken = authHeader && authHeader.split(' ')[1];
+    if (bearerToken) {
+        try {
+            const decoded = jwt.verify(bearerToken, process.env.JWT_SECRET, JWT_VERIFY_OPTIONS);
+            if (decoded?.maNV && decoded?.tenantId) {
+                targetMaNV = String(decoded.maNV);
+                targetTenantId = String(decoded.tenantId);
+            }
+        } catch {
+            // ignore expired/invalid access token on logout
+        }
+    }
+
     const rawRefresh = getRefreshCookie(req);
     if (rawRefresh) {
+        const refreshHash = hashRefreshToken(rawRefresh);
+        if (!targetMaNV || !targetTenantId) {
+            try {
+                const lookupRes = await pool.query('SELECT * FROM public.fn_lookup_refresh_token($1)', [refreshHash]);
+                if (lookupRes.rows[0]?.manv && lookupRes.rows[0]?.tenantid) {
+                    targetMaNV = String(lookupRes.rows[0].manv);
+                    targetTenantId = String(lookupRes.rows[0].tenantid);
+                }
+            } catch {
+                // ignore
+            }
+        }
         try {
-            await pool.query('SELECT public.fn_revoke_refresh_token($1)', [hashRefreshToken(rawRefresh)]);
+            await pool.query('SELECT public.fn_revoke_refresh_token($1)', [refreshHash]);
         } catch {
             // ignore if table not migrated yet
         }
     }
+
+    if (targetMaNV && targetTenantId) {
+        await pool.query('SELECT public.fn_bump_staff_token_version($1, $2)', [targetTenantId, targetMaNV]).catch(() => {});
+        if (typeof xoaCacheTrangThaiNV === 'function') {
+            await Promise.resolve(xoaCacheTrangThaiNV(targetMaNV, targetTenantId)).catch(() => {});
+        }
+        if (io) {
+            io.in(`t:${targetTenantId}:user:${targetMaNV}`).disconnectSockets(true);
+        }
+    }
+
     clearRefreshCookie(res, req);
     res.json({ message: 'Đã đăng xuất an toàn!' });
 });
@@ -490,10 +685,19 @@ app.get('/api/auth/device-session', async (req, res) => {
     try {
         const lookupRes = await pool.query('SELECT * FROM public.fn_lookup_refresh_token($1)', [hashRefreshToken(rawRefresh)]);
         const row = lookupRes.rows[0];
-        if (!row || row.revokedat || new Date(row.expiresat).getTime() <= Date.now()) {
+        if (
+            !row ||
+            row.revokedat ||
+            new Date(row.expiresat).getTime() <= Date.now() ||
+            row.trangthailamviec === false ||
+            ['SUSPENDED', 'LOCKED'].includes(String(row.trangthaigoi || '').toUpperCase())
+        ) {
             return res.json({ active: false, staff: [] });
         }
-        const tenantId = row.tenantid || 'DEFAULT';
+        const tenantId = row.tenantid;
+        if (!tenantId) {
+            return res.json({ active: false, staff: [] });
+        }
         const staffRows = await pool.withTenant(tenantId, async (client) => {
             const r = await client.query(
                 `SELECT MaNV, TenNV, VaiTro, (PinHash IS NOT NULL AND PinHash <> '') AS DaDatPin

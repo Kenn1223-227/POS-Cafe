@@ -128,6 +128,25 @@ export const usePosStore = create((set, get) => ({
 
   setCurrentShift: (shift) => set({ currentShift: shift }),
 
+  resetSessionState: () => {
+    try {
+      localStorage.removeItem(getCartStorageKey(get().tenantScope))
+    } catch {
+      // ignore
+    }
+    set({
+      selectedTable: null,
+      orderType: 'MANG_DI',
+      tenKhachVangLai: '',
+      diaChiGiao: '',
+      soKhach: 1,
+      activeInvoice: null,
+      customer: null,
+      cart: [],
+      currentShift: null,
+    })
+  },
+
   setOrderType: (orderType) =>
     set((state) => ({
       orderType,

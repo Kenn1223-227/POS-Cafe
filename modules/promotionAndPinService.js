@@ -1,36 +1,33 @@
 // Module: Đổi điểm Loyalty + Promotion Engine (Happy Hour / Mã giảm giá) + Chuyển đổi nhân viên nhanh bằng mã PIN
+const { taoOfflineSyncProof } = require('../src/core/auditAndSecurity');
+const { isValidIsoDate } = require('../src/core/dateValidation');
+const { kiemTraVaTangVersionHoaDon, recalculateInvoiceTotals } = require('./fohEngineService');
+const { createRateLimitStore } = require('./redisCluster');
 const VND_MOI_DIEM_DOI = 1000; // 1 điểm tích lũy = 1.000đ khi đổi trừ trực tiếp hóa đơn
 const PIN_SWITCH_MAX_FAIL = 5;
 const PIN_SWITCH_WINDOW_MS = 5 * 60 * 1000;
 
-const pinSwitchFailMap = new Map(); // key: `${tenantId}:${maNV}:${ip}` -> { count, resetAt }
+const pinSwitchRateStore = createRateLimitStore('pin_switch_fail', { maxEntries: 5000 });
+setInterval(() => {
+    pinSwitchRateStore.cleanup();
+}, 5 * 60 * 1000).unref();
 
-function kiemTraGioiHanPinSwitch(key) {
-    const rec = pinSwitchFailMap.get(key);
+async function kiemTraGioiHanPinSwitch(key) {
+    const rec = await pinSwitchRateStore.get(key);
     if (!rec) return { blocked: false };
-    if (Date.now() > rec.resetAt) {
-        pinSwitchFailMap.delete(key);
-        return { blocked: false };
-    }
-    if (rec.count >= PIN_SWITCH_MAX_FAIL) {
-        const mins = Math.max(1, Math.ceil((rec.resetAt - Date.now()) / 60000));
+    if (rec.dem >= PIN_SWITCH_MAX_FAIL) {
+        const mins = Math.max(1, Math.ceil((rec.hetHan - Date.now()) / 60000));
         return { blocked: true, mins };
     }
     return { blocked: false };
 }
 
-function ghiNhanSaiPinSwitch(key) {
-    const now = Date.now();
-    const rec = pinSwitchFailMap.get(key);
-    if (!rec || now > rec.resetAt) {
-        pinSwitchFailMap.set(key, { count: 1, resetAt: now + PIN_SWITCH_WINDOW_MS });
-    } else {
-        rec.count += 1;
-    }
+async function ghiNhanSaiPinSwitch(key) {
+    await pinSwitchRateStore.increment(key, PIN_SWITCH_WINDOW_MS);
 }
 
-function xoaSaiPinSwitch(key) {
-    pinSwitchFailMap.delete(key);
+async function xoaSaiPinSwitch(key) {
+    await pinSwitchRateStore.reset(key);
 }
 
 // Lấy ngày giờ Việt Nam (Asia/Ho_Chi_Minh) chuẩn để so khung giờ Happy Hour
@@ -65,9 +62,14 @@ function namTrongKhungGio(hhmm, tu, den) {
 
 function dinhDangNgaySql(val) {
     if (!val) return null;
-    if (typeof val === 'string') return val.slice(0, 10);
+    if (typeof val === 'string') return val.trim().slice(0, 10);
     if (val instanceof Date && !Number.isNaN(val.getTime())) {
-        return val.toISOString().slice(0, 10);
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(val);
     }
     return null;
 }
@@ -485,6 +487,18 @@ function registerPromotionAndPinRoutes(
             return res.status(400).json({ message: 'Happy Hour cần chọn đầy đủ khung giờ (HH:MM — VD: 14:00 đến 17:00)!' });
         }
 
+        const cleanTuNgay = tuNgay ? dinhDangNgaySql(tuNgay) : null;
+        const cleanDenNgay = denNgay ? dinhDangNgaySql(denNgay) : null;
+        if (cleanTuNgay && !isValidIsoDate(cleanTuNgay)) {
+            return res.status(400).json({ message: 'tuNgay phải có định dạng YYYY-MM-DD hợp lệ!' });
+        }
+        if (cleanDenNgay && !isValidIsoDate(cleanDenNgay)) {
+            return res.status(400).json({ message: 'denNgay phải có định dạng YYYY-MM-DD hợp lệ!' });
+        }
+        if (cleanTuNgay && cleanDenNgay && cleanTuNgay > cleanDenNgay) {
+            return res.status(400).json({ message: 'Ngày bắt đầu (tuNgay) không được lớn hơn ngày kết thúc (denNgay)!' });
+        }
+
         try {
             const created = await pool.withTenant(tenantId, async (client) => {
                 const r = await client.query(
@@ -505,8 +519,8 @@ function registerPromotionAndPinRoutes(
                         khungGioTu ? String(khungGioTu).slice(0, 5) : null,
                         khungGioDen ? String(khungGioDen).slice(0, 5) : null,
                         ngayTrongTuan ? String(ngayTrongTuan).trim().slice(0, 32) : null,
-                        tuNgay || null,
-                        denNgay || null,
+                        cleanTuNgay,
+                        cleanDenNgay,
                         gioiHanLuotDung !== null && gioiHanLuotDung !== '' && Number(gioiHanLuotDung) > 0
                             ? Math.floor(Number(gioiHanLuotDung))
                             : null,
@@ -541,11 +555,30 @@ function registerPromotionAndPinRoutes(
         if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'ID khuyến mãi không hợp lệ!' });
         try {
             const updated = await pool.withTenant(tenantId, async (client) => {
+                const prevRes = await client.query(
+                    `SELECT DangHoatDong, MaCode, TenChuongTrinh FROM KhuyenMai WHERE Id = $1 AND TenantId = $2 FOR UPDATE`,
+                    [id, tenantId]
+                );
+                if (prevRes.rows.length === 0) return null;
                 const r = await client.query(
                     `UPDATE KhuyenMai SET DangHoatDong = $3 WHERE Id = $1 AND TenantId = $2 RETURNING *`,
                     [id, tenantId, dangHoatDong]
                 );
-                return r.rows[0] ? mapKhuyenMaiRow(r.rows[0]) : null;
+                if (typeof ghiAuditLog === 'function') {
+                    await ghiAuditLog(client, {
+                        tenantId,
+                        maNV: req.user.maNV,
+                        vaiTro: req.user.vaiTro,
+                        hanhDong: 'PROMOTION_STATUS_CHANGED',
+                        doiTuong: 'KHUYENMAI',
+                        maDoiTuong: String(id),
+                        giaTriCu: { dangHoatDong: Boolean(prevRes.rows[0].danghoatdong), maCode: prevRes.rows[0].macode },
+                        giaTriMoi: { dangHoatDong, maCode: r.rows[0].macode, tenChuongTrinh: r.rows[0].tenchuongtrinh },
+                        ip: req.ip,
+                        batBuoc: true,
+                    });
+                }
+                return mapKhuyenMaiRow(r.rows[0]);
             });
             if (!updated) return res.status(404).json({ message: 'Không tìm thấy chương trình khuyến mãi!' });
             res.json({
@@ -564,8 +597,27 @@ function registerPromotionAndPinRoutes(
         if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'ID khuyến mãi không hợp lệ!' });
         try {
             const ok = await pool.withTenant(tenantId, async (client) => {
-                const r = await client.query(`DELETE FROM KhuyenMai WHERE Id = $1 AND TenantId = $2 RETURNING Id`, [id, tenantId]);
-                return r.rows.length > 0;
+                const r = await client.query(`DELETE FROM KhuyenMai WHERE Id = $1 AND TenantId = $2 RETURNING *`, [id, tenantId]);
+                if (r.rows.length === 0) return false;
+                if (typeof ghiAuditLog === 'function') {
+                    await ghiAuditLog(client, {
+                        tenantId,
+                        maNV: req.user.maNV,
+                        vaiTro: req.user.vaiTro,
+                        hanhDong: 'PROMOTION_DELETED',
+                        doiTuong: 'KHUYENMAI',
+                        maDoiTuong: String(id),
+                        giaTriCu: {
+                            id,
+                            maCode: r.rows[0].macode,
+                            tenChuongTrinh: r.rows[0].tenchuongtrinh,
+                            loaiKM: r.rows[0].loaikm,
+                        },
+                        ip: req.ip,
+                        batBuoc: true,
+                    });
+                }
+                return true;
             });
             if (!ok) return res.status(404).json({ message: 'Không tìm thấy chương trình khuyến mãi!' });
             res.json({ message: 'Đã xóa chương trình khuyến mãi!' });
@@ -610,6 +662,7 @@ function registerPromotionAndPinRoutes(
             managerPin = null,
             maNVDuyet = null,
             lyDo = null,
+            expectedVersion = null,
         } = req.body || {};
         const tenantId = layTenantId(req);
 
@@ -620,6 +673,8 @@ function registerPromotionAndPinRoutes(
                 try {
                     const r = await client.query(
                         `SELECT MaHoaDon, TrangThaiTT, MaKH, MaKhuyenMai, TenKhuyenMai,
+                                COALESCE((to_jsonb(HoaDon)->>'khuyenmaiid')::bigint, NULL) AS KhuyenMaiId,
+                                COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), '') AS BranchId,
                                 COALESCE(DaInTamTinh, FALSE) AS DaInTamTinh,
                                 COALESCE(TienGiamKM, 0) AS TienGiamKM,
                                 COALESCE(DiemSuDung, 0) AS DiemSuDung,
@@ -648,6 +703,16 @@ function registerPromotionAndPinRoutes(
                     throw new LoiNghiepVu(409, 'Hóa đơn đã ghi nhận thanh toán 1 phần, không thể thay đổi ưu đãi!');
                 }
 
+                // Kiểm & tăng Version (bắt buộc expectedVersion nếu client gửi lên; vẫn luôn tăng Version để chống race)
+                await kiemTraVaTangVersionHoaDon(client, {
+                    maHoaDon,
+                    tenantId,
+                    expectedVersion,
+                    mandatory: expectedVersion !== undefined && expectedVersion !== null && String(expectedVersion).trim() !== '',
+                    layHoaDonChiTiet,
+                    LoiNghiepVu,
+                });
+
                 // [P0-3] Chặn lách Pre-bill: nếu đã in tạm tính (DaInTamTinh = TRUE), bắt buộc quyền Quản lý hoặc managerPin
                 const daInTamTinh = Boolean(hdRow.daintamtinh);
                 let prebillApprover = null;
@@ -660,7 +725,15 @@ function registerPromotionAndPinRoutes(
                     } else {
                         const mgr =
                             managerPin && typeof xacThucPinQuanLy === 'function'
-                                ? await xacThucPinQuanLy(client, tenantId, managerPin, req.ip, maNVDuyet, 'order.discount.apply')
+                                ? await xacThucPinQuanLy(
+                                      client,
+                                      tenantId,
+                                      managerPin,
+                                      req.ip,
+                                      maNVDuyet,
+                                      'order.discount.apply',
+                                      hdRow.branchid || req.user?.branchId || null
+                                  )
                                 : null;
                         if (!mgr) {
                             throw new LoiNghiepVu(
@@ -673,9 +746,10 @@ function registerPromotionAndPinRoutes(
                     }
                 }
 
-                // 1. Hoàn tác ưu đãi cũ (nếu hóa đơn đã từng lưu trước đó) trước khi áp mới hoặc gỡ bỏ
+                // 1. Hoàn tác ưu đãi cũ (bao gồm cả HAPPY_HOUR theo KhuyenMaiId) trước khi áp mới hoặc gỡ bỏ
                 const oldDiem = Math.max(0, Number(hdRow.diemsudung || 0));
                 const oldCode = hdRow.makhuyenmai || null;
+                const oldPromoId = hdRow.khuyenmaiid ? Number(hdRow.khuyenmaiid) : null;
                 if (oldDiem > 0 && hdRow.makh) {
                     await client.query(
                         `UPDATE KhachHang
@@ -684,7 +758,14 @@ function registerPromotionAndPinRoutes(
                         [oldDiem, hdRow.makh, tenantId]
                     );
                 }
-                if (oldCode) {
+                if (oldPromoId) {
+                    await client.query(
+                        `UPDATE KhuyenMai
+                            SET SoLuotDaDung = GREATEST(0, COALESCE(SoLuotDaDung, 0) - 1)
+                          WHERE TenantId = $1 AND Id = $2`,
+                        [tenantId, oldPromoId]
+                    ).catch(() => {});
+                } else if (oldCode && oldCode !== 'HAPPY_HOUR') {
                     await client.query(
                         `UPDATE KhuyenMai
                             SET SoLuotDaDung = GREATEST(0, COALESCE(SoLuotDaDung, 0) - 1)
@@ -696,10 +777,17 @@ function registerPromotionAndPinRoutes(
                 if (goBo) {
                     await client.query(
                         `UPDATE HoaDon
-                            SET MaKhuyenMai = NULL, TenKhuyenMai = NULL, TienGiamKM = 0, DiemSuDung = 0, TienGiamDiem = 0
+                            SET MaKhuyenMai = NULL, TenKhuyenMai = NULL, KhuyenMaiId = NULL,
+                                TienGiamKM = 0, DiemSuDung = 0, TienGiamDiem = 0
                           WHERE MaHoaDon = $1`,
                         [maHoaDon]
                     );
+                    await recalculateInvoiceTotals(client, {
+                        tenantId,
+                        maHoaDon,
+                        kiemTraHopLeKhuyenMai,
+                        VND_MOI_DIEM_DOI,
+                    });
                     if (daInTamTinh && typeof ghiAuditLog === 'function') {
                         await ghiAuditLog(client, {
                             tenantId,
@@ -726,7 +814,7 @@ function registerPromotionAndPinRoutes(
                 let khFinal = hdRow.makh || null;
                 if (maKH && maKH !== hdRow.makh) {
                     const khCheck = await client.query(
-                        `SELECT 1 FROM KhachHang WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
+                        `SELECT 1 FROM KhachHang WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2 AND anonymized_at IS NULL`,
                         [maKH, tenantId]
                     );
                     if (khCheck.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy khách hàng!');
@@ -748,7 +836,8 @@ function registerPromotionAndPinRoutes(
 
                 await client.query(
                     `UPDATE HoaDon
-                        SET MaKhuyenMai = $2, TenKhuyenMai = $3, TienGiamKM = $4, DiemSuDung = $5, TienGiamDiem = $6
+                        SET MaKhuyenMai = $2, TenKhuyenMai = $3, KhuyenMaiId = $7,
+                            TienGiamKM = $4, DiemSuDung = $5, TienGiamDiem = $6
                       WHERE MaHoaDon = $1`,
                     [
                         maHoaDon,
@@ -757,8 +846,17 @@ function registerPromotionAndPinRoutes(
                         uuDai.tienGiamKM,
                         uuDai.diemSuDung,
                         uuDai.tienGiamDiem,
+                        uuDai.kmApDung?.id || null,
                     ]
                 );
+
+                // Đồng bộ lại VAT, Tổng thanh toán & Tax Breakdown sau khi áp ưu đãi
+                await recalculateInvoiceTotals(client, {
+                    tenantId,
+                    maHoaDon,
+                    kiemTraHopLeKhuyenMai,
+                    VND_MOI_DIEM_DOI,
+                });
 
                 if (daInTamTinh && typeof ghiAuditLog === 'function') {
                     await ghiAuditLog(client, {
@@ -771,6 +869,7 @@ function registerPromotionAndPinRoutes(
                         maDoiTuong: maHoaDon,
                         giaTriMoi: {
                             maKhuyenMai: uuDai.maKhuyenMai,
+                            khuyenMaiId: uuDai.kmApDung?.id || null,
                             tienGiamKM: uuDai.tienGiamKM,
                             diemSuDung: uuDai.diemSuDung,
                             tienGiamDiem: uuDai.tienGiamDiem,
@@ -895,7 +994,7 @@ function registerPromotionAndPinRoutes(
         }
 
         const rateKey = `${tenantId}:${maNVMucTieu}:${req.ip}`;
-        const limitCheck = kiemTraGioiHanPinSwitch(rateKey);
+        const limitCheck = await kiemTraGioiHanPinSwitch(rateKey);
         if (limitCheck.blocked) {
             return res.status(429).json({
                 message: `Bạn đã nhập sai mã PIN quá ${PIN_SWITCH_MAX_FAIL} lần! Vui lòng thử lại sau ${limitCheck.mins} phút.`,
@@ -937,10 +1036,10 @@ function registerPromotionAndPinRoutes(
 
             const { ok } = await verifyPassword(pin, nv.pinhash);
             if (!ok) {
-                ghiNhanSaiPinSwitch(rateKey);
+                await ghiNhanSaiPinSwitch(rateKey);
                 return res.status(401).json({ message: 'Mã PIN không chính xác!' });
             }
-            xoaSaiPinSwitch(rateKey);
+            await xoaSaiPinSwitch(rateKey);
 
             const subscription = danhGiaTrangThaiGoi({
                 tenantId,
@@ -1001,9 +1100,16 @@ function registerPromotionAndPinRoutes(
                 })
             );
 
+            const offlineSyncProof = taoOfflineSyncProof({
+                maNV: nv.manv,
+                tenantId,
+                branchId: `${tenantId}_MAIN`,
+            });
+
             res.json({
                 message: `Đã chuyển sang nhân viên ${nv.tennv}!`,
                 token,
+                offlineSyncProof,
                 accessTokenExpiresIn: ACCESS_TOKEN_TTL,
                 user: {
                     maNV: nv.manv,
@@ -1030,6 +1136,7 @@ function registerPromotionAndPinRoutes(
 module.exports = {
     VND_MOI_DIEM_DOI,
     layGioHienTaiVN,
+    dinhDangNgaySql,
     kiemTraHopLeKhuyenMai,
     khoiTaoKhuyenMaiSchema,
     tinhUuDaiVaDiemTrongGiaoDich,

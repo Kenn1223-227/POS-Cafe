@@ -43,6 +43,42 @@ export function base64ToUint8(base64) {
   return out
 }
 
+export function validateEscPosGsV0Bytes(rasterBytes) {
+  const payload = rasterBytes instanceof Uint8Array ? rasterBytes : new Uint8Array(rasterBytes || [])
+  if (payload.length < 9) {
+    throw new Error('INVALID_ESCPOS_RASTER: Dữ liệu ảnh raster rỗng hoặc bị cắt cụt!')
+  }
+  let offset = 0
+  let bands = 0
+  while (offset < payload.length) {
+    if (offset + 8 > payload.length) {
+      throw new Error(`INVALID_ESCPOS_RASTER: Header GS v 0 không đầy đủ tại offset ${offset}!`)
+    }
+    if (payload[offset] !== 0x1d || payload[offset + 1] !== 0x76 || payload[offset + 2] !== 0x30) {
+      throw new Error(`INVALID_ESCPOS_RASTER: Phát hiện lệnh nhị phân không phải GS v 0 tại offset ${offset}!`)
+    }
+    const m = payload[offset + 3]
+    if (m < 0x00 || m > 0x03) {
+      throw new Error(`INVALID_ESCPOS_RASTER: Mode GS v 0 không hợp lệ (${m})!`)
+    }
+    const widthBytes = payload[offset + 4] + (payload[offset + 5] << 8)
+    const bandHeight = payload[offset + 6] + (payload[offset + 7] << 8)
+    if (widthBytes < 1 || widthBytes > 128 || bandHeight < 1 || bandHeight > 512) {
+      throw new Error('INVALID_ESCPOS_RASTER: Kích thước băng GS v 0 vượt biên phần cứng!')
+    }
+    const dataLen = widthBytes * bandHeight
+    if (offset + 8 + dataLen > payload.length) {
+      throw new Error('INVALID_ESCPOS_RASTER: Thiếu dữ liệu bitmap trong băng GS v 0!')
+    }
+    offset += 8 + dataLen
+    bands += 1
+  }
+  if (bands < 1 || offset !== payload.length) {
+    throw new Error('INVALID_ESCPOS_RASTER: Cấu trúc raster GS v 0 không hợp lệ!')
+  }
+  return payload
+}
+
 /**
  * Đóng gói mảng byte GS v 0 thành gói ESC/POS hoàn chỉnh cho WebSerial / WebUSB / WebBluetooth / RawBT
  * (ESC @ Init + [tùy chọn RJ11 Kick] + ESC a 1 Center + GS v 0 Raster + Feed + [tùy chọn GS V 66 Auto-Cut])
@@ -51,7 +87,7 @@ export function wrapEscPosRasterReceiptBytes(
   rasterBytes,
   { kickDrawer = false, autoCut = true } = {}
 ) {
-  const payload = rasterBytes instanceof Uint8Array ? rasterBytes : new Uint8Array(rasterBytes || [])
+  const payload = validateEscPosGsV0Bytes(rasterBytes)
   const prefix = kickDrawer
     ? [0x1b, 0x40, 0x1b, 0x70, 0x00, 0x19, 0xfa, 0x1b, 0x61, 0x01]
     : [0x1b, 0x40, 0x1b, 0x61, 0x01]

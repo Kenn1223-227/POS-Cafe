@@ -168,7 +168,9 @@ export default function BlindStocktakePage() {
             : { maNL: r.maNL, soLuong: Number(r.soLuong), heSoQuyDoi: 1 }
         }),
       })
-      toast.success(res.message || 'Đã nộp phiếu kiểm kê mù!')
+      toast[res?.trangThaiDuyet === 'PENDING_APPROVAL' ? 'error' : 'success'](
+        res.message || 'Đã nộp phiếu kiểm kê mù!'
+      )
       setLastResult(res)
       setSession(null)
     } catch (err) {
@@ -295,13 +297,29 @@ export default function BlindStocktakePage() {
         )}
 
         {lastResult && (
-          <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 space-y-2">
-            <p className="text-sm font-extrabold text-emerald-900">
+          <div
+            className={`border rounded-2xl p-4 space-y-2 ${
+              lastResult.trangThaiDuyet === 'PENDING_APPROVAL'
+                ? 'bg-amber-50 border-amber-300'
+                : 'bg-emerald-50 border-emerald-300'
+            }`}
+          >
+            <p
+              className={`text-sm font-extrabold ${
+                lastResult.trangThaiDuyet === 'PENDING_APPROVAL' ? 'text-amber-900' : 'text-emerald-900'
+              }`}
+            >
               {lastResult.message || `✅ Đã ghi nhận phiếu kiểm kê #${lastResult.maGiaoDich}`}
             </p>
-            <p className="text-xs text-emerald-800">
+            <p
+              className={`text-xs ${
+                lastResult.trangThaiDuyet === 'PENDING_APPROVAL' ? 'text-amber-800' : 'text-emerald-800'
+              }`}
+            >
               Trạng thái: <strong>{lastResult.trangThaiDuyet}</strong> • Mã phiếu:{' '}
               <strong>#{lastResult.maGiaoDich}</strong>
+              {lastResult.trangThaiDuyet === 'PENDING_APPROVAL' &&
+                ' • Đang chờ Quản lý duyệt trước khi cập nhật tồn kho.'}
             </p>
             <div className="flex gap-2 pt-1">
               <button

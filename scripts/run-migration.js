@@ -87,10 +87,10 @@ async function main() {
         process.exit(1);
     }
 
-    const isLocal = connStr.includes('localhost') || connStr.includes('127.0.0.1');
+    const { buildSslConfig } = require('../src/core/dbSslConfig');
     const pool = new Pool({
         connectionString: connStr,
-        ssl: isLocal ? false : { rejectUnauthorized: false },
+        ssl: buildSslConfig(connStr),
     });
 
     try {
@@ -117,15 +117,30 @@ async function main() {
                 continue;
             }
             const fullPath = path.join(migrationsDir, file);
-            const sql = fs.readFileSync(fullPath, 'utf8');
+            const rawSql = fs.readFileSync(fullPath, 'utf8');
+            // Chuẩn hóa transaction: gỡ BEGIN;/COMMIT; ngoài cùng (nếu có) để bọc toàn bộ SQL + schema_migrations trong 1 transaction nguyên tử
+            const sqlBody = rawSql
+                .replace(/^(\s*(?:--[^\r\n]*[\r\n]+)*)BEGIN\s*;\s*/i, '$1')
+                .replace(/\s*COMMIT\s*;\s*((?:--[^\r\n]*[\r\n]*)*)$/i, '\n$1');
+
             console.log(`⏳ Đang chạy migration [${version}]: ${file}...`);
-            await pool.query(sql);
-            await pool.query(
-                `INSERT INTO public.schema_migrations (version, filename)
-                 VALUES ($1, $2)
-                 ON CONFLICT (version) DO UPDATE SET filename = EXCLUDED.filename, applied_at = now()`,
-                [version, file]
-            );
+            const client = await pool.connect();
+            try {
+                await client.query('BEGIN');
+                await client.query(sqlBody);
+                await client.query(
+                    `INSERT INTO public.schema_migrations (version, filename)
+                     VALUES ($1, $2)
+                     ON CONFLICT (version) DO UPDATE SET filename = EXCLUDED.filename, applied_at = now()`,
+                    [version, file]
+                );
+                await client.query('COMMIT');
+            } catch (migErr) {
+                await client.query('ROLLBACK').catch(() => {});
+                throw migErr;
+            } finally {
+                client.release();
+            }
             executed += 1;
             console.log(`✅ Hoàn tất migration [${version}]: ${file}`);
         }

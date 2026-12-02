@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS public.HoaDon_Ban (
 
 CREATE TABLE IF NOT EXISTS public.ChiTietHoaDon (
     MaCTHD           BIGSERIAL PRIMARY KEY,
-    MaHoaDon         VARCHAR(64) NOT NULL REFERENCES public.HoaDon(MaHoaDon) ON DELETE CASCADE,
+    MaHoaDon         VARCHAR(64) NOT NULL REFERENCES public.HoaDon(MaHoaDon) ON DELETE RESTRICT,
     MaMon            VARCHAR(64) NOT NULL,
     KichThuoc        VARCHAR(20) NOT NULL DEFAULT 'M',
     SoLuong          INT NOT NULL DEFAULT 1,
@@ -158,7 +158,7 @@ CREATE TABLE IF NOT EXISTS public.PhieuGiaoDichKho (
 
 CREATE TABLE IF NOT EXISTS public.ChiTietGiaoDichKho (
     Id           BIGSERIAL PRIMARY KEY,
-    MaGiaoDich   VARCHAR(64) NOT NULL REFERENCES public.PhieuGiaoDichKho(MaGiaoDich) ON DELETE CASCADE,
+    MaGiaoDich   VARCHAR(64) NOT NULL REFERENCES public.PhieuGiaoDichKho(MaGiaoDich) ON DELETE RESTRICT,
     MaNL         VARCHAR(64) NOT NULL,
     SoLuong      NUMERIC(15, 3) NOT NULL DEFAULT 0,
     DonGiaNhap   NUMERIC(15, 4) NOT NULL DEFAULT 0,
@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS public.PhanCa (
 
 CREATE TABLE IF NOT EXISTS public.ChamCong (
     MaChamCong        BIGSERIAL PRIMARY KEY,
-    MaPhanCa          BIGINT REFERENCES public.PhanCa(MaPhanCa) ON DELETE CASCADE,
+    MaPhanCa          BIGINT REFERENCES public.PhanCa(MaPhanCa) ON DELETE SET NULL,
     MaNV              VARCHAR(64),
     ThoiGianCheckIn   TIMESTAMPTZ,
     ThoiGianCheckOut  TIMESTAMPTZ,

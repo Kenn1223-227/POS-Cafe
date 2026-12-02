@@ -1,11 +1,14 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { ecosystemService } from '../../services/ecosystemService'
 import { formatVND } from '../../utils/format'
+import { newIdempotencyKey } from '../../utils/idempotency'
+import { calcModifiersPriceWithFreeSlots, countGroupSelectedQty } from '../../utils/modifierPricing'
 
 export default function QrOrderPage() {
   const { tenantSlug, tableToken } = useParams()
+  const qrOrderKeyRef = useRef(null)
   const [loading, setLoading] = useState(true)
   const [errorState, setErrorState] = useState(null)
   const [data, setData] = useState(null)
@@ -95,9 +98,17 @@ export default function QrOrderPage() {
 
   const toggleModifierOption = (grp, opt) => {
     if (opt.tamHet) return
+    const isSingle = grp.loai === 'SINGLE' || grp.chonToiDa === 1
+    const maxGroup = Math.max(1, Number(grp.chonToiDa || 1))
+    if (!isSingle && !pickModifiers[opt.id]) {
+      const selectedQtyInGroup = countGroupSelectedQty(pickModifiers, grp.id)
+      if (selectedQtyInGroup + 1 > maxGroup) {
+        toast.error(`Nhóm "${grp.tenGroup}" chỉ được chọn tối đa ${maxGroup} tùy chọn!`)
+        return
+      }
+    }
     setPickModifiers((prev) => {
       const next = { ...prev }
-      const isSingle = grp.loai === 'SINGLE' || grp.chonToiDa === 1
       if (isSingle) {
         for (const o of grp.options || []) {
           delete next[o.id]
@@ -109,9 +120,7 @@ export default function QrOrderPage() {
         delete next[opt.id]
         return next
       }
-      const selectedInGroup = Object.values(next).filter((x) => x.groupId === grp.id).length
-      if (selectedInGroup >= (grp.chonToiDa || 1)) {
-        toast.error(`Nhóm "${grp.tenGroup}" chỉ được chọn tối đa ${grp.chonToiDa} tùy chọn!`)
+      if (countGroupSelectedQty(next, grp.id) + 1 > maxGroup) {
         return prev
       }
       next[opt.id] = { ...opt, groupId: grp.id, tenGroup: grp.tenGroup, qty: 1 }
@@ -119,17 +128,35 @@ export default function QrOrderPage() {
     })
   }
 
-  const adjustModifierQty = (opt, delta) => {
+  const adjustModifierQty = (grp, opt, delta) => {
+    const cur = pickModifiers[opt.id]
+    if (!cur) return
+    const curQty = cur.qty || 1
+    const nextQty = curQty + delta
+    const maxOpt = Math.max(1, Number(opt.toiDaSoLuong || 1))
+    const maxGroup = Math.max(1, Number(grp?.chonToiDa || 1))
+    if (delta > 0) {
+      if (curQty >= maxOpt) {
+        toast.error(`"${opt.tenOption}" chỉ cho phép chọn tối đa ${maxOpt} mỗi ly!`)
+        return
+      }
+      const groupQty = countGroupSelectedQty(pickModifiers, grp?.id ?? cur.groupId)
+      if (groupQty + delta > maxGroup) {
+        toast.error(`Nhóm "${grp?.tenGroup || cur.tenGroup}" chỉ được chọn tối đa ${maxGroup} tùy chọn!`)
+        return
+      }
+    }
     setPickModifiers((prev) => {
-      const cur = prev[opt.id]
-      if (!cur) return prev
-      const nextQty = (cur.qty || 1) + delta
-      const maxQty = Math.max(1, Number(opt.toiDaSoLuong || 1))
+      const curItem = prev[opt.id]
+      if (!curItem) return prev
+      const nextVal = (curItem.qty || 1) + delta
       const next = { ...prev }
-      if (nextQty <= 0) {
+      if (nextVal <= 0) {
         delete next[opt.id]
       } else {
-        next[opt.id] = { ...cur, qty: Math.min(maxQty, nextQty) }
+        const gQty = countGroupSelectedQty(prev, grp?.id ?? curItem.groupId)
+        if (delta > 0 && gQty + delta > maxGroup) return prev
+        next[opt.id] = { ...curItem, qty: Math.min(maxOpt, nextVal) }
       }
       return next
     })
@@ -159,16 +186,19 @@ export default function QrOrderPage() {
     if (!picking) return
     const selectedMods = Object.values(pickModifiers)
     for (const grp of picking.modifierGroups || []) {
+      const count = countGroupSelectedQty(pickModifiers, grp.id)
       const minRequired = grp.batBuoc ? Math.max(1, Number(grp.chonToiThieu || 1)) : Number(grp.chonToiThieu || 0)
-      if (minRequired > 0) {
-        const count = selectedMods.filter((m) => m.groupId === grp.id).length
-        if (count < minRequired) {
-          toast.error(`Vui lòng chọn ít nhất ${minRequired} tùy chọn cho "${grp.tenGroup}"!`)
-          return
-        }
+      if (minRequired > 0 && count < minRequired) {
+        toast.error(`Vui lòng chọn ít nhất ${minRequired} tùy chọn cho "${grp.tenGroup}"!`)
+        return
+      }
+      const maxAllowed = Math.max(1, Number(grp.chonToiDa || 1))
+      if (count > maxAllowed) {
+        toast.error(`Nhóm "${grp.tenGroup}" chỉ được chọn tối đa ${maxAllowed} tùy chọn!`)
+        return
       }
     }
-    const giaModifiers = selectedMods.reduce((s, m) => s + Number(m.giaThem || 0) * Number(m.qty || 1), 0)
+    const { giaModifiers } = calcModifiersPriceWithFreeSlots(picking.modifierGroups || [], pickModifiers)
     const sz = picking.sizes.find((s) => s.kichThuoc === pickSize) || picking.sizes[0]
     setCart((prev) => [
       ...prev,
@@ -182,6 +212,7 @@ export default function QrOrderPage() {
         soLuong: 1,
         toppings: pickToppings.map((t) => ({ ...t, soLuong: 1 })),
         modifiers: selectedMods.map((m) => ({
+          groupId: m.groupId,
           optionId: m.id,
           tenOption: m.tenOption,
           giaThem: Number(m.giaThem || 0),
@@ -205,26 +236,40 @@ export default function QrOrderPage() {
   const handleSubmitQrOrder = async (e) => {
     e.preventDefault()
     if (cart.length === 0) return
+    if (data?.antiSpamPolicy?.canOrderImmediately === false) {
+      toast.error(data.antiSpamPolicy.notice || 'Bàn chưa được mở trên POS!')
+      return
+    }
     setSubmitting(true)
+    const body = {
+      tenKhach: tenKhach.trim(),
+      soDienThoai: soDienThoai.trim(),
+      ghiChu: ghiChuChung.trim(),
+      danhSachMon: cart.map((c) => ({
+        maMon: c.maMon,
+        kichThuoc: c.kichThuoc,
+        soLuong: c.soLuong,
+        ghiChu: c.ghiChu,
+        toppings: c.toppings.map((t) => ({ maTopping: t.maTopping, soLuong: t.soLuong })),
+        modifiers: (c.modifiers || []).map((m) => ({ optionId: m.optionId, qty: m.qty })),
+      })),
+    }
+    const dauVanTay = JSON.stringify({ tenantSlug, tableToken, ...body })
+    if (!qrOrderKeyRef.current || qrOrderKeyRef.current.dauVanTay !== dauVanTay) {
+      qrOrderKeyRef.current = { dauVanTay, key: newIdempotencyKey() }
+    }
+    const idemKey = qrOrderKeyRef.current.key
     try {
-      const res = await ecosystemService.submitPublicQrOrder(tenantSlug, tableToken, {
-        tenKhach: tenKhach.trim(),
-        soDienThoai: soDienThoai.trim(),
-        ghiChu: ghiChuChung.trim(),
-        danhSachMon: cart.map((c) => ({
-          maMon: c.maMon,
-          kichThuoc: c.kichThuoc,
-          soLuong: c.soLuong,
-          ghiChu: c.ghiChu,
-          toppings: c.toppings.map((t) => ({ maTopping: t.maTopping, soLuong: t.soLuong })),
-          modifiers: (c.modifiers || []).map((m) => ({ optionId: m.optionId, qty: m.qty })),
-        })),
-      })
+      const res = await ecosystemService.submitPublicQrOrder(tenantSlug, tableToken, body, idemKey)
+      qrOrderKeyRef.current = null
       setSubmittedOrder(res.order)
       setCart([])
       setShowCheckout(false)
       toast.success(res.message || 'Đã gửi đơn thành công!')
     } catch (err) {
+      if (err?.response?.status === 422) {
+        qrOrderKeyRef.current = null
+      }
       toast.error(err?.response?.data?.message || 'Gửi đơn thất bại, vui lòng thử lại!')
     } finally {
       setSubmitting(false)
@@ -481,6 +526,7 @@ export default function QrOrderPage() {
                         )}
                       </span>
                       <span className="text-[10px] text-stone-400">
+                        {Number(grp.soLuongMienPhi || 0) > 0 ? `Miễn phí ${grp.soLuongMienPhi} đầu • ` : ''}
                         Tối đa {grp.chonToiDa || 1}
                       </span>
                     </div>
@@ -508,7 +554,7 @@ export default function QrOrderPage() {
                               <div className="inline-flex items-center border border-amber-300 rounded-lg bg-amber-50 text-xs font-extrabold">
                                 <button
                                   type="button"
-                                  onClick={() => adjustModifierQty(opt, -1)}
+                                  onClick={() => adjustModifierQty(grp, opt, -1)}
                                   className="px-2 py-1 text-amber-900 cursor-pointer"
                                 >
                                   -
@@ -516,7 +562,7 @@ export default function QrOrderPage() {
                                 <span className="px-1.5 text-amber-950">{sel.qty}</span>
                                 <button
                                   type="button"
-                                  onClick={() => adjustModifierQty(opt, 1)}
+                                  onClick={() => adjustModifierQty(grp, opt, 1)}
                                   className="px-2 py-1 text-amber-900 cursor-pointer"
                                 >
                                   +

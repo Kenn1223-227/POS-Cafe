@@ -36,6 +36,9 @@ function registerChainFinanceOpsRoutes(app, deps) {
         yeuCauTinhNang,
         layTenantId,
         layChiNhanhHienTai,
+        resolveAuthorizedBranchId = null,
+        layCaDangMo = null,
+        tinhDoiSoatCa = null,
         ghiAuditLog,
     } = deps;
     const gate = (flag) => (typeof yeuCauTinhNang === 'function' ? yeuCauTinhNang(flag) : (_req, _res, next) => next());
@@ -86,6 +89,9 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         maHoaDon: req.body?.maHoaDon,
                         note: req.body?.note,
                         createdBy: req.user?.maNV || null,
+                        vaiTro: req.user?.vaiTro || 4,
+                        ip: req.ip || null,
+                        ghiAuditLog,
                     }),
                 tenantId
             );
@@ -97,15 +103,26 @@ function registerChainFinanceOpsRoutes(app, deps) {
 
     app.post('/api/finance/house-accounts/:id/repayment', kiemTraToken, choPhepVaiTro(1, 4), gateHouseAccount, async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = resolveAuthorizedBranchId
+            ? resolveAuthorizedBranchId(req)
+            : layChiNhanhHienTai
+            ? layChiNhanhHienTai(req)
+            : req.user?.branchId || null;
         try {
             const result = await chayGiaoDich(
                 (client) =>
                     repayHouseAccount(client, {
                         tenantId,
+                        branchId,
                         houseAccountId: req.params.id,
                         amount: req.body?.amount,
+                        paymentMethod: req.body?.paymentMethod || req.body?.phuongThucTT || 'TIEN_MAT',
                         note: req.body?.note,
                         createdBy: req.user?.maNV || null,
+                        vaiTro: req.user?.vaiTro || 4,
+                        ip: req.ip || null,
+                        layCaDangMo,
+                        ghiAuditLog,
                     }),
                 tenantId
             );
@@ -135,17 +152,19 @@ function registerChainFinanceOpsRoutes(app, deps) {
     });
 
     // -------------------------------------------------------------------------
-    // 2. VIETQR PAYMENT ATTEMPTS (TTL 5 PHÚT)
+    // 2. VIETQR PAYMENT ATTEMPTS (TTL 5 PHÚT) — chỉ Quản lý / Thu ngân (1, 4)
     // -------------------------------------------------------------------------
-    app.post('/api/finance/vietqr-attempts', kiemTraToken, choPhepVaiTro(1, 2, 4), gateVietQr, async (req, res) => {
+    app.post('/api/finance/vietqr-attempts', kiemTraToken, choPhepVaiTro(1, 4), gateVietQr, async (req, res) => {
         const tenantId = layTenantId(req);
-        const branchId = layChiNhanhHienTai ? layChiNhanhHienTai(req) : null;
         try {
+            const branchId = resolveAuthorizedBranchId
+                ? resolveAuthorizedBranchId(req)
+                : layChiNhanhHienTai ? layChiNhanhHienTai(req) : null;
             const attempt = await chayGiaoDich(
                 (client) =>
                     createVietQrPaymentAttempt(client, {
                         tenantId,
-                        branchId: req.body?.branchId || branchId,
+                        branchId,
                         maHoaDon: req.body?.maHoaDon,
                         amount: req.body?.amount,
                         ttlMinutes: req.body?.ttlMinutes || 5,
@@ -159,7 +178,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
         }
     });
 
-    app.get('/api/finance/vietqr-attempts/:transferCode/resolve', kiemTraToken, choPhepVaiTro(1, 2, 4), gateVietQr, async (req, res) => {
+    app.get('/api/finance/vietqr-attempts/:transferCode/resolve', kiemTraToken, choPhepVaiTro(1, 4), gateVietQr, async (req, res) => {
         const tenantId = layTenantId(req);
         try {
             const result = await chayGiaoDich(
@@ -167,6 +186,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
                     resolveActiveVietQrAttempt(client, {
                         tenantId,
                         transferCode: req.params.transferCode,
+                        mutateExpired: false,
                     }),
                 tenantId
             );
@@ -176,18 +196,40 @@ function registerChainFinanceOpsRoutes(app, deps) {
         }
     });
 
+    app.post('/api/finance/vietqr-attempts/:transferCode/resolve', kiemTraToken, choPhepVaiTro(1, 4), gateVietQr, async (req, res) => {
+        const tenantId = layTenantId(req);
+        try {
+            const result = await chayGiaoDich(
+                (client) =>
+                    resolveActiveVietQrAttempt(client, {
+                        tenantId,
+                        transferCode: req.params.transferCode,
+                        mutateExpired: true,
+                    }),
+                tenantId
+            );
+            return res.status(result.status).json(result);
+        } catch (err) {
+            return sendFinanceError(res, err, 'Lỗi xác nhận trạng thái VietQR Attempt');
+        }
+    });
+
     // -------------------------------------------------------------------------
     // 3. DUAL-PIN SHIFT HANDOVER
     // -------------------------------------------------------------------------
     app.post('/api/shifts/:maCa/handover', kiemTraToken, choPhepVaiTro(1, 4), async (req, res) => {
         const tenantId = layTenantId(req);
-        const branchId = layChiNhanhHienTai ? layChiNhanhHienTai(req) : null;
+        const branchId = resolveAuthorizedBranchId
+            ? resolveAuthorizedBranchId(req)
+            : layChiNhanhHienTai
+            ? layChiNhanhHienTai(req)
+            : null;
         try {
             const result = await chayGiaoDich(
                 (client) =>
                     performDualPinShiftHandover(client, {
                         tenantId,
-                        branchId: req.body?.branchId || branchId,
+                        branchId,
                         maCaThuNgan: req.params.maCa,
                         outgoingStaffId: req.body?.outgoingStaffId,
                         outgoingPin: req.body?.outgoingPin,
@@ -198,6 +240,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         note: req.body?.note,
                         ip: req.ip || null,
                         ghiAuditLog,
+                        tinhDoiSoatCa,
                     }),
                 tenantId
             );
@@ -289,6 +332,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         tenantId,
                         branchId: req.body?.branchId || branchId,
                         createdBy: req.user?.maNV || null,
+                        ip: req.ip,
                     }),
                 tenantId
             );
@@ -300,6 +344,7 @@ function registerChainFinanceOpsRoutes(app, deps) {
 
     app.post('/api/finance/supplier-ap/:id/payments', kiemTraToken, choPhepVaiTro(1), gateSupplierAp, async (req, res) => {
         const tenantId = layTenantId(req);
+        const idempotencyKey = req.get('Idempotency-Key') || req.body?.idempotencyKey || null;
         try {
             const result = await chayGiaoDich(
                 (client) =>
@@ -311,10 +356,17 @@ function registerChainFinanceOpsRoutes(app, deps) {
                         referenceNo: req.body?.referenceNo,
                         note: req.body?.note,
                         paidBy: req.user?.maNV || null,
+                        idempotencyKey,
+                        ip: req.ip,
                     }),
                 tenantId
             );
-            return res.status(201).json({ message: 'Ghi nhận thanh toán công nợ NCC thành công!', ...result });
+            return res.status(result.idempotent ? 200 : 201).json({
+                message: result.idempotent
+                    ? 'Yêu cầu đã được xử lý trước đó (Idempotent)!'
+                    : 'Ghi nhận thanh toán công nợ NCC thành công!',
+                ...result,
+            });
         } catch (err) {
             return sendFinanceError(res, err, 'Lỗi thanh toán công nợ NCC');
         }

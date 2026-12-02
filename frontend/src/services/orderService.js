@@ -1,5 +1,7 @@
 import axiosClient from '../api/axiosClient'
+import { useAuthStore, getActiveBranchId } from '../store/authStore'
 import { buildCreateOrderBody } from '../utils/orderPayload'
+import { sanPhamService } from './sanPhamService'
 
 export { buildCreateOrderBody }
 
@@ -75,33 +77,39 @@ export const orderService = {
     managerPin = null,
     maNVDuyet = null,
     dsMaCTHDHoan = null,
+    idempotencyKey = null,
   }) =>
-    axiosClient.post(`/order/${encodeURIComponent(maHoaDon)}/hoan-tien`, {
-      lyDo,
-      phuongThucHoan,
-      hoanKho,
-      managerPin,
-      ...(maNVDuyet ? { maNVDuyet } : {}),
-      ...(Array.isArray(dsMaCTHDHoan) && dsMaCTHDHoan.length > 0 ? { dsMaCTHDHoan } : {}),
-    }),
+    axiosClient.post(
+      `/order/${encodeURIComponent(maHoaDon)}/hoan-tien`,
+      {
+        lyDo,
+        phuongThucHoan,
+        hoanKho,
+        managerPin,
+        ...(maNVDuyet ? { maNVDuyet } : {}),
+        ...(Array.isArray(dsMaCTHDHoan) && dsMaCTHDHoan.length > 0 ? { dsMaCTHDHoan } : {}),
+      },
+      idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined
+    ),
 
   // [P0 FIX] Khóa / Gỡ trực tiếp Khuyến mãi & Đổi điểm Loyalty xuống HoaDon trên DB trước khi sinh VietQR
-  apUuDai: (maHoaDon, { maKhuyenMai = null, diemSuDung = 0, maKH = null, tuDongHappyHour = true, goBo = false } = {}) =>
+  apUuDai: (maHoaDon, { maKhuyenMai = null, diemSuDung = 0, maKH = null, tuDongHappyHour = true, goBo = false, expectedVersion = null } = {}) =>
     axiosClient.post(`/order/${encodeURIComponent(maHoaDon)}/ap-uu-dai`, {
       maKhuyenMai,
       diemSuDung: Number(diemSuDung || 0),
       maKH,
       tuDongHappyHour,
       goBo,
+      ...(expectedVersion !== null && expectedVersion !== undefined ? { expectedVersion } : {}),
     }),
 
-  getByTable: async (maBan) => {
-    const res = await axiosClient.get(`/ban/${maBan}/hoadon`)
+  getByTable: async (maBan, { signal } = {}) => {
+    const res = await axiosClient.get(`/ban/${encodeURIComponent(maBan)}/hoadon`, signal ? { signal } : undefined)
     return res.hoaDon
   },
 
   getById: async (maHoaDon) => {
-    const res = await axiosClient.get(`/hoadon/${maHoaDon}`)
+    const res = await axiosClient.get(`/hoadon/${encodeURIComponent(maHoaDon)}`)
     return res.hoaDon
   },
 
@@ -248,16 +256,16 @@ export const orderService = {
   xoaLuuTam: (maHoaDon) => axiosClient.delete(`/order/${encodeURIComponent(maHoaDon)}/luu-tam`),
 
   // Modifiers, Combos & Physical Buzzers
-  getModifierGroups: () => axiosClient.get('/modifiers/groups'),
+  getModifierGroups: ({ branchId = null } = {}) => {
+    const resolvedBranchId = branchId || getActiveBranchId(useAuthStore.getState().user)
+    return axiosClient.get('/modifiers/groups', {
+      params: resolvedBranchId ? { branchId: resolvedBranchId } : undefined,
+    })
+  },
   getCombosActive: () => axiosClient.get('/combos/active'),
   getTheRung: () => axiosClient.get('/pos/the-rung'),
 
-  ghiNhanIn: (maHoaDon, { managerPin = null, maNVDuyet = null, lyDo = null } = {}) =>
-    axiosClient.post(`/order/${encodeURIComponent(maHoaDon)}/print-token`, {
-      ...(managerPin ? { managerPin } : {}),
-      ...(maNVDuyet ? { maNVDuyet } : {}),
-      ...(lyDo ? { lyDo } : {}),
-    }),
+  ghiNhanIn: (maHoaDon, opts) => orderService.issuePrintToken(maHoaDon, opts),
 
   ghiNhanMoKetKhongBan: (lyDo) => axiosClient.post('/pos/drawer-kick', { lyDo }),
 
@@ -272,8 +280,7 @@ export const orderService = {
 
   getToppings: () => axiosClient.get('/topping'),
 
-  setToppingTamHet: (maTopping, tamHet) =>
-    axiosClient.put(`/topping/${encodeURIComponent(maTopping)}/tamhet`, { tamHet }),
+  setToppingTamHet: (maTopping, tamHet) => sanPhamService.setToppingTamHet(maTopping, tamHet),
 
   getDangCho: (config) => axiosClient.get('/order/dangcho', config),
   getVuaTra: (config) => axiosClient.get('/order/vua-tra', config),
@@ -284,8 +291,13 @@ export const orderService = {
   xacNhanPhucVu: (maCTHD) => axiosClient.put('/order/phucvu', { maCTHD }),
 
   // [Phân hệ 2 - 100/100] KDS Sync Replay, Batch, Expo, Recall, Remake, Telemetry, Print Token, Item Swap, 86'ing 5 lớp
-  syncKds: ({ branchId = 'DEFAULT', station = 'ALL', lastSeq = 0 } = {}, config = {}) =>
-    axiosClient.get('/kds/sync', { params: { branchId, station, lastSeq }, ...config }),
+  syncKds: ({ branchId = null, station = 'ALL', lastSeq = 0 } = {}, config = {}) => {
+    const resolvedBranchId = branchId || getActiveBranchId(useAuthStore.getState().user)
+    return axiosClient.get('/kds/sync', {
+      params: { ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}), station, lastSeq },
+      ...config,
+    })
+  },
   getKdsBatchSummary: ({ branchId = null, station = 'ALL' } = {}, config = {}) =>
     axiosClient.get('/kds/batch-summary', { params: { ...(branchId ? { branchId } : {}), station }, ...config }),
   runKdsBatchAction: ({ action = 'START_ALL', maMon, kichThuoc = 'M', branchId = null, station = 'ALL' }) =>
@@ -293,8 +305,14 @@ export const orderService = {
   getKdsExpo: ({ branchId = null } = {}, config = {}) =>
     axiosClient.get('/kds/expo', { params: branchId ? { branchId } : undefined, ...config }),
   recallKdsItem: (maCTHD) => axiosClient.post(`/kds/recall/${encodeURIComponent(maCTHD)}`),
-  remakeKdsItem: ({ maCTHD, lyDo, soLuong = null }) =>
-    axiosClient.post('/kds/remake', { maCTHD, lyDo, ...(soLuong ? { soLuong } : {}) }),
+  remakeKdsItem: ({ maCTHD, lyDo, soLuong = null, managerPin = null, maNVDuyet = null }) =>
+    axiosClient.post('/kds/remake', {
+      maCTHD,
+      lyDo,
+      ...(soLuong ? { soLuong } : {}),
+      ...(managerPin ? { managerPin } : {}),
+      ...(maNVDuyet ? { maNVDuyet } : {}),
+    }),
   getKdsTelemetry: ({ branchId = null, station = 'ALL', hours = 24 } = {}) =>
     axiosClient.get('/kds/telemetry', { params: { ...(branchId ? { branchId } : {}), station, hours } }),
   issuePrintToken: (maHoaDon, { managerPin = null, maNVDuyet = null, lyDo = null } = {}) =>
@@ -323,10 +341,21 @@ export const orderService = {
     }),
   lookupOrderByClientUid: (uid, config = {}) =>
     axiosClient.get(`/order/by-client-uid/${encodeURIComponent(uid)}`, config),
-  cascadeIngredient86: ({ maNL, action = 'LOCK', branchId = 'DEFAULT' }) =>
-    axiosClient.post('/kho/ingredient-86', { maNL, action, branchId }),
-  setProductCountdown: (maMon, soLuongGioiHan86) =>
-    axiosClient.put(`/sanpham/${encodeURIComponent(maMon)}/countdown`, { soLuongGioiHan86 }),
+  cascadeIngredient86: ({ maNL, action = 'LOCK', branchId = null }) => {
+    const resolvedBranchId = branchId || getActiveBranchId(useAuthStore.getState().user)
+    return axiosClient.post('/kho/ingredient-86', {
+      maNL,
+      action,
+      ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
+    })
+  },
+  setProductCountdown: (maMon, soLuongGioiHan86, branchId = null) => {
+    const resolvedBranchId = branchId || getActiveBranchId(useAuthStore.getState().user)
+    return axiosClient.put(`/sanpham/${encodeURIComponent(maMon)}/countdown`, {
+      soLuongGioiHan86,
+      ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
+    })
+  },
   parkOrderV2: (body) => axiosClient.post('/order/park', body),
   resumeParkOrderV2: (maHoaDon) => axiosClient.post(`/order/${encodeURIComponent(maHoaDon)}/resume`),
   setOrderRush: (maHoaDon, { rush = true, priority = 2, lyDo = '' } = {}) =>

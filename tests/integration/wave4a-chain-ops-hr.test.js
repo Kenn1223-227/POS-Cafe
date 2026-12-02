@@ -53,6 +53,7 @@ describe(
         const pinIn = '445566';
         let tokenA;
         let tokenB;
+        let openShiftId;
 
         before(async () => {
             runtimePool = createRuntimePool();
@@ -60,7 +61,7 @@ describe(
             await assertAppRuntimeNoBypassRls(runtimePool);
 
             // 1. Xác nhận migrations 035, 036, 037 đã có trong schema_migrations
-            const migRes = await runtimePool.query(
+            const migRes = await migrationPool.query(
                 `SELECT version FROM public.schema_migrations WHERE version IN ('035', '036', '037') ORDER BY version ASC`
             );
             assert.deepEqual(
@@ -91,6 +92,14 @@ describe(
                      ON CONFLICT (manv) DO NOTHING`,
                     [staffOut, `out_${suffix}`, hashOut, staffIn, `in_${suffix}`, hashIn, tenantA]
                 );
+                const caIns = await client.query(
+                    `INSERT INTO public.cathungan
+                        (manv, tienmatdauca, trangthaica, tenantid, branchid, terminalid)
+                     VALUES ($1, 1000000, 1, $2, $3, 'POS_01')
+                     RETURNING macathungan`,
+                    [staffOut, tenantA, branchId]
+                );
+                openShiftId = caIns.rows[0].macathungan;
             });
             await withTenantTx(runtimePool, tenantB, async (client) => {
                 await client.query(
@@ -185,7 +194,7 @@ describe(
             const rep = await fetch(`${baseUrl}/api/finance/house-accounts/${account.id}/repayment`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
-                body: JSON.stringify({ amount: 200000, note: 'Chuyển khoản đợt 1' }),
+                body: JSON.stringify({ amount: 200000, paymentMethod: 'CHUYEN_KHOAN', note: 'Chuyển khoản đợt 1' }),
             });
             assert.equal(rep.status, 201);
             const repBody = await rep.json();
@@ -243,7 +252,7 @@ describe(
             assert.ok(ttlDiffMs >= 4.5 * 60 * 1000 && ttlDiffMs <= 5.5 * 60 * 1000, 'TTL phải xấp xỉ 5 phút');
 
             // Dual-PIN Handover: cùng 1 người -> 400
-            const sameRes = await fetch(`${baseUrl}/api/shifts/101/handover`, {
+            const sameRes = await fetch(`${baseUrl}/api/shifts/${openShiftId}/handover`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
                 body: JSON.stringify({
@@ -258,7 +267,7 @@ describe(
             assert.equal(sameRes.status, 400);
 
             // Sai PIN người nhận -> 403
-            const badPinRes = await fetch(`${baseUrl}/api/shifts/101/handover`, {
+            const badPinRes = await fetch(`${baseUrl}/api/shifts/${openShiftId}/handover`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
                 body: JSON.stringify({
@@ -273,7 +282,7 @@ describe(
             assert.equal(badPinRes.status, 403);
 
             // Đúng 2 PIN hợp lệ -> 201 + ghi shift_handovers + Audit_Logs
-            const okRes = await fetch(`${baseUrl}/api/shifts/101/handover`, {
+            const okRes = await fetch(`${baseUrl}/api/shifts/${openShiftId}/handover`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
                 body: JSON.stringify({
@@ -293,8 +302,8 @@ describe(
             const auditCnt = await withTenantTx(runtimePool, tenantA, async (client) => {
                 const r = await client.query(
                     `SELECT COUNT(*)::int AS cnt FROM public.audit_logs
-                      WHERE tenantid = $1 AND hanhdong = 'SHIFT_DUAL_PIN_HANDOVER' AND madoituong = '101'`,
-                    [tenantA]
+                      WHERE tenantid = $1 AND hanhdong = 'SHIFT_DUAL_PIN_HANDOVER' AND madoituong = $2`,
+                    [tenantA, String(openShiftId)]
                 );
                 return r.rows[0].cnt;
             });
@@ -407,7 +416,7 @@ describe(
             const procRes = await fetch(`${baseUrl}/api/zns/outbox/process`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
-                body: JSON.stringify({ limit: 10, providerMode: 'mock' }),
+                body: JSON.stringify({ limit: 10 }),
             });
             assert.equal(procRes.status, 200);
             const procBody = await procRes.json();

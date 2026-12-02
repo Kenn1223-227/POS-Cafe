@@ -2,30 +2,45 @@ import { formatVND } from '../utils/format'
 
 const DENOMS = [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000]
 
+export function calcDenominationTotal(counts = {}) {
+  const safe = counts && typeof counts === 'object' ? counts : {}
+  return DENOMS.reduce((sum, d) => sum + d * Math.max(0, Math.floor(Number(safe[d] || 0))), 0)
+}
+
+export function buildDenominationMap(counts = {}) {
+  const safe = counts && typeof counts === 'object' ? counts : {}
+  return Object.fromEntries(
+    DENOMS.map((mg) => [String(mg), Math.max(0, Math.floor(Number(safe[mg] || 0)))]).filter(([, sl]) => sl > 0)
+  )
+}
+
 export default function DenominationCounterGrid({
-  value = {},
+  value,
+  counts,
   onChange,
   disabled = false,
-  title = '💵 Kiểm đếm theo mệnh giá (Blind Drop)',
+  title,
+  totalLabel = 'Tổng đếm:',
 }) {
-  const safeMap = value && typeof value === 'object' ? value : {}
-  const total = DENOMS.reduce((sum, d) => sum + d * Math.max(0, Math.floor(Number(safeMap[d] || 0))), 0)
+  const safeMap = (value ?? counts) && typeof (value ?? counts) === 'object' ? (value ?? counts) : {}
+  const total = calcDenominationTotal(safeMap)
+  const heading = title ?? '💵 Kiểm đếm theo mệnh giá (Blind Drop)'
 
   const handleQtyChange = (denom, raw) => {
     const qty = Math.max(0, Math.floor(Number(raw || 0)))
     const next = { ...safeMap }
     if (qty > 0) next[denom] = qty
     else delete next[denom]
-    const nextTotal = DENOMS.reduce((sum, d) => sum + d * Math.max(0, Math.floor(Number(next[d] || 0))), 0)
+    const nextTotal = calcDenominationTotal(next)
     onChange?.(next, nextTotal)
   }
 
   return (
     <div className="bg-white rounded-xl border border-stone-200 p-3 space-y-2.5">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-extrabold text-stone-700">{title}</p>
+        <p className="text-xs font-extrabold text-stone-700">{heading}</p>
         <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-          Tổng đếm: {formatVND(total)}
+          {totalLabel} {formatVND(total)}
         </span>
       </div>
       <div className="grid grid-cols-3 gap-2">

@@ -71,6 +71,7 @@ export function buildOrderPayloadFromCart({
   soTheRung = '',
   orderType = 'MANG_DI',
   tenKhachVangLai = '',
+  feeConfig = null,
 } = {}) {
   const cleanBuzzer = String(soTheRung || '').trim()
   const danhSachMon = []
@@ -122,6 +123,25 @@ export function buildOrderPayloadFromCart({
     }
   }
 
+  const feeFields = {}
+  if (feeConfig && typeof feeConfig === 'object') {
+    if (feeConfig.phiDongGoi !== undefined && feeConfig.phiDongGoi !== null) {
+      feeFields.phiDongGoi = Math.max(0, Number(feeConfig.phiDongGoi))
+    }
+    if (feeConfig.phiDongGoiMoiLy !== undefined && feeConfig.phiDongGoiMoiLy !== null) {
+      feeFields.phiDongGoiMoiLy = Math.max(0, Number(feeConfig.phiDongGoiMoiLy))
+    }
+    if (feeConfig.cachTinhThue) {
+      feeFields.cachTinhThue = String(feeConfig.cachTinhThue).toUpperCase()
+    }
+    if (feeConfig.thueVATPhanTram !== undefined && feeConfig.thueVATPhanTram !== null) {
+      feeFields.thueVATPhanTram = Math.max(0, Number(feeConfig.thueVATPhanTram))
+    }
+    if (feeConfig.phiPhucVuPhanTram !== undefined && feeConfig.phiPhucVuPhanTram !== null) {
+      feeFields.phiPhucVuPhanTram = Math.max(0, Number(feeConfig.phiPhucVuPhanTram))
+    }
+  }
+
   return {
     maBan: selectedTable?.maBan || null,
     maHoaDon: !selectedTable && activeInvoice ? activeInvoice.maHoaDon : null,
@@ -130,6 +150,7 @@ export function buildOrderPayloadFromCart({
     ...(tenKhachVangLai?.trim() ? { tenKhachVangLai: tenKhachVangLai.trim() } : {}),
     ...(cleanBuzzer ? { soTheRung: cleanBuzzer } : {}),
     ...(activeInvoice?.version ? { expectedVersion: activeInvoice.version } : {}),
+    ...feeFields,
     danhSachMon,
     ...(combos.length > 0 ? { combos } : {}),
   }

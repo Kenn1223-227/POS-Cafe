@@ -1,3 +1,4 @@
+import QRCode from 'qrcode'
 import { escapeHtml, formatDateTime, formatVND } from './format'
 import {
   getBridgeClientSettings,
@@ -356,17 +357,21 @@ export async function printReceiptK80(
     new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   )
 
+  let plgQrDataUrl = ''
+  if (plgMeta.showPlgWatermark && plgMeta.plgReferralUrl) {
+    try {
+      plgQrDataUrl = await QRCode.toDataURL(plgMeta.plgReferralUrl, { width: 110, margin: 1 })
+    } catch {
+      plgQrDataUrl = ''
+    }
+  }
+
   const plgFooterHtml = plgMeta.showPlgWatermark
     ? `<hr/>
        <div style="text-align:center;font-size:9.5px;margin-top:4px;padding:4px;border:1px dashed #000">
          <div style="font-weight:bold">🚀 Dùng CafePOS MIỄN PHÍ 350 đơn/tháng</div>
          <div>Chủ quán? Quét QR mở quán trong 30 giây!</div>
-         <img
-           src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&margin=2&data=${encodeURIComponent(plgMeta.plgReferralUrl)}"
-           alt="QR đăng ký CafePOS"
-           style="width:92px;height:92px;margin:4px auto;display:block"
-           onerror="this.style.display='none'"
-         />
+         ${plgQrDataUrl ? `<img src="${plgQrDataUrl}" alt="QR đăng ký CafePOS" style="width:92px;height:92px;margin:4px auto;display:block" />` : ''}
          <div style="font-size:8.5px;word-break:break-all">${escapeHtml(plgMeta.plgReferralUrl.replace(/^https?:\/\//i, ''))}</div>
        </div>`
     : ''

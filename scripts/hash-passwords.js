@@ -4,6 +4,7 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
 const { Pool } = require('pg');
 const { hashPassword } = require('../password');
+const { buildSslConfig } = require('../src/core/dbSslConfig');
 
 // 1. Lấy và kiểm tra biến môi trường
 const connectionString = process.env.DATABASE_URL;
@@ -14,12 +15,11 @@ if (!connectionString || !connectionString.startsWith('postgres')) {
     process.exit(1);
 }
 
-// 2. Khởi tạo Pool với SSL tắt xác thực để triệt tiêu cảnh báo
+// 2. Khởi tạo Pool với SSL xác thực chứng chỉ an toàn (không dùng rejectUnauthorized: false)
+const cleanConnStr = connectionString.trim();
 const pool = new Pool({
-    connectionString: connectionString.trim(),
-    ssl: {
-        rejectUnauthorized: false 
-    }
+    connectionString: cleanConnStr,
+    ssl: buildSslConfig(cleanConnStr),
 });
 
 (async () => {

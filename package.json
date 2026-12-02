@@ -30,7 +30,9 @@
     "test:phanhe3": "node scripts/test-phanhe3-payment-shift.js",
     "test:phanhe4": "node scripts/test-phanhe4-inventory-cogs.js",
     "test:security": "node scripts/test-tenant-isolation.js",
-    "test": "node scripts/test-tenant-isolation.js"
+    "test:kill-chains": "node --test tests/security/kill-chains.test.js",
+    "test:e2e:pw": "node --test tests/e2e/*.spec.js",
+    "test": "npm run test:unit && npm run test:kill-chains && npm run test:integration"
   },
   "keywords": [
     "pos",
@@ -42,7 +44,6 @@
   "license": "ISC",
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",
-    "@supabase/server": "^1.9.2",
     "cors": "^2.8.6",
     "dotenv": "^18.0.8",
     "express": "^5.3.0",

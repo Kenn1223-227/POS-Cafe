@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { ecosystemService } from '../../../services/ecosystemService'
 import { formatVND, formatDateTime } from '../../../utils/format'
@@ -34,6 +34,20 @@ export default function EcosystemPosDrawer({
   const [timerBan, setTimerBan] = useState('')
   const [timerService, setTimerService] = useState('BIDA')
   const [timerRate, setTimerRate] = useState('65000')
+  const [busyKey, setBusyKey] = useState('')
+  const actionLockRef = useRef(false)
+
+  const runLocked = async (key, fn) => {
+    if (actionLockRef.current) return
+    actionLockRef.current = true
+    setBusyKey(key)
+    try {
+      await fn()
+    } finally {
+      actionLockRef.current = false
+      setBusyKey('')
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) return undefined
@@ -81,58 +95,63 @@ export default function EcosystemPosDrawer({
   const newAgg = aggData.orders.filter((a) => a.trangThai === 'NEW')
   const runningTimers = timeSessions.filter((t) => t.trangThai === 'RUNNING')
 
-  const handleApproveQr = async (maDonQr) => {
-    try {
-      const res = await ecosystemService.approveQrOrder(maDonQr, { daXacNhanVietQr: true })
-      toast.success(res.message || 'Đã duyệt đơn QR!')
-      await loadAll()
-      await onRefreshPos?.()
-    } catch {
-      // Interceptor báo lỗi
-    }
-  }
+  const handleApproveQr = (maDonQr) =>
+    runLocked(`approve:${maDonQr}`, async () => {
+      try {
+        const res = await ecosystemService.approveQrOrder(maDonQr, { daXacNhanVietQr: true })
+        toast.success(res.message || 'Đã duyệt đơn QR!')
+        await loadAll()
+        await onRefreshPos?.()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
 
-  const handleRejectQr = async (maDonQr) => {
-    try {
-      const res = await ecosystemService.rejectQrOrder(maDonQr, 'Thu ngân từ chối đơn nghi spam')
-      toast.success(res.message || 'Đã từ chối đơn QR!')
-      await loadAll()
-    } catch {
-      // Interceptor báo lỗi
-    }
-  }
+  const handleRejectQr = (maDonQr) =>
+    runLocked(`reject:${maDonQr}`, async () => {
+      try {
+        const res = await ecosystemService.rejectQrOrder(maDonQr, 'Thu ngân từ chối đơn nghi spam')
+        toast.success(res.message || 'Đã từ chối đơn QR!')
+        await loadAll()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
 
-  const handleRotateTableQr = async (maBan) => {
-    try {
-      const res = await ecosystemService.rotateTableQr(maBan, { rotateToken: true })
-      setTableQrLink(res.tableQr)
-      toast.success(res.message)
-      await onRefreshPos?.()
-    } catch {
-      // Interceptor báo lỗi
-    }
-  }
+  const handleRotateTableQr = (maBan) =>
+    runLocked(`rotate:${maBan}`, async () => {
+      try {
+        const res = await ecosystemService.rotateTableQr(maBan, { rotateToken: true })
+        setTableQrLink(res.tableQr)
+        toast.success(res.message)
+        await onRefreshPos?.()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
 
-  const handleSimulateAgg = async (pf) => {
-    try {
-      const res = await ecosystemService.simulateAggregatorOrder(pf)
-      toast.success(res.message)
-      await loadAll()
-    } catch {
-      // Interceptor báo lỗi
-    }
-  }
+  const handleSimulateAgg = (pf) =>
+    runLocked(`sim:${pf}`, async () => {
+      try {
+        const res = await ecosystemService.simulateAggregatorOrder(pf)
+        toast.success(res.message)
+        await loadAll()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
 
-  const handleAcceptAgg = async (maDonSan) => {
-    try {
-      const res = await ecosystemService.acceptAggregatorOrder(maDonSan)
-      toast.success(res.message)
-      await loadAll()
-      await onRefreshPos?.()
-    } catch {
-      // Interceptor báo lỗi
-    }
-  }
+  const handleAcceptAgg = (maDonSan) =>
+    runLocked(`accept:${maDonSan}`, async () => {
+      try {
+        const res = await ecosystemService.acceptAggregatorOrder(maDonSan)
+        toast.success(res.message)
+        await loadAll()
+        await onRefreshPos?.()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
 
   const handleStartTimer = async (e) => {
     e.preventDefault()
@@ -140,30 +159,38 @@ export default function EcosystemPosDrawer({
       toast.error('Vui lòng chọn bàn để bấm giờ!')
       return
     }
-    try {
-      const res = await ecosystemService.startTimeBilling({
-        maBan: timerBan,
-        loaiDichVu: timerService,
-        donGiaTheoGio: Number(timerRate || 60000),
-      })
-      toast.success(res.message)
-      await loadAll()
-      await onRefreshPos?.()
-    } catch {
-      // Interceptor báo lỗi
+    const rate = Number(timerRate)
+    if (!Number.isFinite(rate) || rate < 0) {
+      toast.error('Đơn giá giờ không được âm!')
+      return
     }
+    await runLocked('timer:start', async () => {
+      try {
+        const res = await ecosystemService.startTimeBilling({
+          maBan: timerBan,
+          loaiDichVu: timerService,
+          donGiaTheoGio: rate > 0 ? rate : 60000,
+        })
+        toast.success(res.message)
+        await loadAll()
+        await onRefreshPos?.()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
   }
 
-  const handleStopTimer = async (maPhien) => {
-    try {
-      const res = await ecosystemService.stopTimeBilling(maPhien)
-      toast.success(res.message)
-      await loadAll()
-      await onRefreshPos?.()
-    } catch {
-      // Interceptor báo lỗi
-    }
-  }
+  const handleStopTimer = (maPhien) =>
+    runLocked(`timer:stop:${maPhien}`, async () => {
+      try {
+        const res = await ecosystemService.stopTimeBilling(maPhien)
+        toast.success(res.message)
+        await loadAll()
+        await onRefreshPos?.()
+      } catch {
+        // Interceptor báo lỗi
+      }
+    })
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex justify-end">
@@ -310,17 +337,19 @@ export default function EcosystemPosDrawer({
                             <div className="flex gap-2">
                               <button
                                 type="button"
+                                disabled={Boolean(busyKey)}
                                 onClick={() => handleRejectQr(q.maDonQr)}
-                                className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 font-bold cursor-pointer"
+                                className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                               >
-                                🚫 Từ chối
+                                {busyKey === `reject:${q.maDonQr}` ? 'Đang xử lý...' : '🚫 Từ chối'}
                               </button>
                               <button
                                 type="button"
+                                disabled={Boolean(busyKey)}
                                 onClick={() => handleApproveQr(q.maDonQr)}
-                                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer shadow"
+                                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed"
                               >
-                                ✅ Duyệt đơn QR → Bar
+                                {busyKey === `approve:${q.maDonQr}` ? 'Đang duyệt...' : '✅ Duyệt đơn QR → Bar'}
                               </button>
                             </div>
                           )}
@@ -340,8 +369,9 @@ export default function EcosystemPosDrawer({
                     <button
                       key={b.maBan}
                       type="button"
+                      disabled={Boolean(busyKey)}
                       onClick={() => handleRotateTableQr(b.maBan)}
-                      className="p-2.5 rounded-xl border bg-white hover:border-amber-500 text-left text-xs cursor-pointer"
+                      className="p-2.5 rounded-xl border bg-white hover:border-amber-500 text-left text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <p className="font-extrabold text-stone-800">{b.tenBan}</p>
                       <p className="text-[10px] text-amber-700 font-semibold">🔄 Tạo/Xoay link QR</p>
@@ -360,8 +390,9 @@ export default function EcosystemPosDrawer({
                   <button
                     key={pf}
                     type="button"
+                    disabled={Boolean(busyKey)}
                     onClick={() => handleSimulateAgg(pf)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shadow ${PLATFORM_BADGE[pf]}`}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed ${PLATFORM_BADGE[pf]}`}
                   >
                     + Giả lập đơn {pf}
                   </button>
@@ -404,10 +435,11 @@ export default function EcosystemPosDrawer({
                         {o.trangThai === 'NEW' ? (
                           <button
                             type="button"
+                            disabled={Boolean(busyKey)}
                             onClick={() => handleAcceptAgg(o.maDonSan)}
-                            className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+                            className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            ✅ Nhận đơn vào POS → Bar
+                            {busyKey === `accept:${o.maDonSan}` ? 'Đang nhận...' : '✅ Nhận đơn vào POS → Bar'}
                           </button>
                         ) : (
                           <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold">
@@ -469,9 +501,10 @@ export default function EcosystemPosDrawer({
                 </div>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold cursor-pointer"
+                  disabled={Boolean(busyKey)}
+                  className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  ▶ Bấm giờ ngay (Tự cộng phụ thu giờ cao điểm 18h–23h x1.25)
+                  {busyKey === 'timer:start' ? 'Đang bắt đầu...' : '▶ Bấm giờ ngay (Tự cộng phụ thu giờ cao điểm 18h–23h x1.25)'}
                 </button>
               </form>
 
@@ -495,10 +528,11 @@ export default function EcosystemPosDrawer({
                     {s.trangThai === 'RUNNING' ? (
                       <button
                         type="button"
+                        disabled={Boolean(busyKey)}
                         onClick={() => handleStopTimer(s.maPhien)}
-                        className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold cursor-pointer"
+                        className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        ⏹️ Dừng & Cộng vào Bill
+                        {busyKey === `timer:stop:${s.maPhien}` ? 'Đang chốt...' : '⏹️ Dừng & Cộng vào Bill'}
                       </button>
                     ) : (
                       <span className="px-2.5 py-1 rounded-lg bg-stone-200 text-stone-700 font-bold">

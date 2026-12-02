@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { sanPhamService } from '../../services/sanPhamService'
 import { khoService } from '../../services/khoService'
@@ -42,6 +42,8 @@ export default function ThucDon() {
   const [toppingList, setToppingList] = useState([])
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(DEFAULT_FORM)
+  const [savingMenu, setSavingMenu] = useState(false)
+  const saveMenuLockRef = useRef(false)
 
   // Modal Định lượng Công thức (BOM) theo Size S/M/L
   const [bomProduct, setBomProduct] = useState(null)
@@ -80,19 +82,30 @@ export default function ThucDon() {
 
   const handleSave = async (e) => {
     e.preventDefault()
+    if (saveMenuLockRef.current) return
+    const giaGoc = Number(form.giaGoc)
+    const giaS = Number(form.giaS)
+    const giaM = Number(form.giaM)
+    const giaL = Number(form.giaL)
+    if ([giaGoc, giaS, giaM, giaL].some((v) => !Number.isFinite(v) || v < 0)) {
+      toast.error('Giá bán và giá gốc không được âm!')
+      return
+    }
     const payload = {
       maMon: form.maMon.trim(),
       tenMon: form.tenMon.trim(),
       nhomMon: form.nhomMon.trim(),
       tramCheBien: form.tramCheBien || 'BAR_CHINH',
-      giaGoc: Number(form.giaGoc),
+      giaGoc,
       sizes: [
-        { kichThuoc: 'S', giaBan: Number(form.giaS) },
-        { kichThuoc: 'M', giaBan: Number(form.giaM) },
-        { kichThuoc: 'L', giaBan: Number(form.giaL) },
+        { kichThuoc: 'S', giaBan: giaS },
+        { kichThuoc: 'M', giaBan: giaM },
+        { kichThuoc: 'L', giaBan: giaL },
       ],
     }
 
+    saveMenuLockRef.current = true
+    setSavingMenu(true)
     try {
       if (editing) {
         await sanPhamService.update(editing, payload)
@@ -106,6 +119,9 @@ export default function ThucDon() {
       loadMenu()
     } catch {
       // Interceptor xử lý
+    } finally {
+      saveMenuLockRef.current = false
+      setSavingMenu(false)
     }
   }
 
@@ -436,6 +452,7 @@ export default function ThucDon() {
           />
           <input
             type="number"
+            min={0}
             placeholder="Giá Size S"
             value={form.giaS}
             onChange={(e) => setForm({ ...form, giaS: e.target.value })}
@@ -443,6 +460,7 @@ export default function ThucDon() {
           />
           <input
             type="number"
+            min={0}
             placeholder="Giá Size M"
             value={form.giaM}
             onChange={(e) => setForm({ ...form, giaM: e.target.value })}
@@ -455,6 +473,7 @@ export default function ThucDon() {
               <label className="text-xs font-semibold text-gray-600">Giá Size L:</label>
               <input
                 type="number"
+                min={0}
                 value={form.giaL}
                 onChange={(e) => setForm({ ...form, giaL: e.target.value })}
                 className="px-3 py-1.5 border rounded-xl text-sm w-28"
@@ -464,6 +483,7 @@ export default function ThucDon() {
               <label className="text-xs font-semibold text-gray-600">Giá gốc:</label>
               <input
                 type="number"
+                min={0}
                 value={form.giaGoc}
                 onChange={(e) => setForm({ ...form, giaGoc: e.target.value })}
                 className="px-3 py-1.5 border rounded-xl text-sm w-28"
@@ -499,9 +519,10 @@ export default function ThucDon() {
             )}
             <button
               type="submit"
-              className="px-5 py-2 bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-xl text-sm cursor-pointer"
+              disabled={savingMenu}
+              className="px-5 py-2 bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-xl text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {editing ? 'Cập nhật món' : '+ Thêm món'}
+              {savingMenu ? 'Đang lưu...' : editing ? 'Cập nhật món' : '+ Thêm món'}
             </button>
           </div>
         </div>

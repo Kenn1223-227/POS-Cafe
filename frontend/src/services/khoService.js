@@ -41,7 +41,7 @@ export const khoService = {
 
   saveQuyDoi: (body) => axiosClient.post('/kho/quydoi', body),
 
-  deleteQuyDoi: (id) => axiosClient.delete(`/kho/quydoi/${id}`),
+  deleteQuyDoi: (id) => axiosClient.delete(`/kho/quydoi/${encodeURIComponent(id)}`),
 
   lookupBarcode: (code) => axiosClient.get(`/kho/barcode/${encodeURIComponent(code)}`),
 
@@ -70,7 +70,7 @@ export const khoService = {
 
   // [Phân hệ 4] Lô FEFO & Hủy mẻ hết hạn 1 chạm
   getLoTonKho: (params = {}) => axiosClient.get('/kho/lo-tonkho', { params }),
-  disposeLoTonKho: (id, body = {}) => axiosClient.post(`/kho/lo-tonkho/${id}/dispose`, body),
+  disposeLoTonKho: (id, body = {}) => axiosClient.post(`/kho/lo-tonkho/${encodeURIComponent(id)}/dispose`, body),
 
   // [Phân hệ 4] AvT Theo Ca & 6 mã lý do Hao hụt
   getWastageTaxonomy: () => axiosClient.get('/kho/wastage-taxonomy'),

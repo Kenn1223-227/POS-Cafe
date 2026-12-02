@@ -67,7 +67,7 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
       const res = await authService.pinSwitch(selectedMaNV, pin)
       // Ngắt socket cũ để mở lại kết nối bằng JWT nhân viên mới
       disconnectSocket()
-      setAuth(res.token, res.user)
+      setAuth(res.token, res.user, res.offlineSyncProof || null)
       toast.success(res.message || `Đã chuyển sang ${res.user.tenNV}!`)
       setPin('')
       onClose()

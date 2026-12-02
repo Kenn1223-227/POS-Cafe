@@ -5,6 +5,7 @@ const {
     TRAM_CHE_BIEN_HOP_LE,
     roomTen,
 } = require('./auditAndSecurity');
+const { createDistributedLockStore } = require('../../modules/redisCluster');
 const {
     VALID_STATIONS,
     normalizeBranchId,
@@ -15,6 +16,12 @@ const {
     roomBranchWaiter,
     roomBranchQr,
 } = require('../../modules/kdsPhase2Engine');
+
+const TABLE_LOCK_TTL_MS = 45 * 1000;
+const tableCheckoutLockStore = createDistributedLockStore('table_checkout_lock', {
+    ttlMs: TABLE_LOCK_TTL_MS,
+    maxEntries: 5000,
+});
 
 const SOCKET_ROLE_ALIASES = {
     POS: 'POS',
@@ -231,8 +238,11 @@ io.use((socket, next) => {
         if (user?.type === 'PLATFORM_ADMIN') {
             return next(new Error('Từ chối kết nối: Token Platform Admin không dùng cho Socket quán!'));
         }
-        // [P0 FIX] Kiểm tra trạng thái hoạt động của nhân viên ngay tại Socket handshake (chặn NV bị khóa kết nối lại!)
-        const conHoatDong = await kiemTraNhanVienConHoatDong(user.maNV);
+        if (!user?.tenantId) {
+            return next(new Error('Từ chối kết nối: Token thiếu ngữ cảnh quán (TenantId)!'));
+        }
+        // [P0 FIX + FS-046] Truyền đúng user.tenantId khi kiểm tra nhân viên & trạng thái Tenant
+        const conHoatDong = await kiemTraNhanVienConHoatDong(user.maNV, user.tenantId);
         if (!conHoatDong) {
             return next(new Error('Từ chối kết nối: Tài khoản nhân viên đã bị khóa hoặc ngừng làm việc!'));
         }
@@ -295,76 +305,82 @@ io.on('connection', (socket) => {
     };
     const DEFAULT_SOCKET_ROLE = { 1: 'KDS', 2: 'KDS', 3: 'WAITER', 4: 'POS' };
 
-    // [Wave 1 — P0-01] Soft-Lock bàn đang mở modal thanh toán qua Socket (TTL 45s)
-    if (!io._tableCheckoutLocks) io._tableCheckoutLocks = new Map();
-    const broadcastTableLocks = () => {
-        const now = Date.now();
-        const active = [];
-        for (const [key, entry] of io._tableCheckoutLocks.entries()) {
-            if (entry.expiresAt <= now) {
-                io._tableCheckoutLocks.delete(key);
-                continue;
-            }
-            if (entry.tenantId === tenantId) active.push(entry);
-        }
+    // [Wave 1 — P0-01 + FS-046] Soft-Lock bàn đang mở modal thanh toán qua Redis + phân tách theo branchId (TTL 45s)
+    const resolveSocketBranchId = () =>
+        normalizeBranchId(socket.activeBranchId || socket.user.branchId || `${tenantId}_MAIN`);
+    const makeLockBucket = (brId) => `${tenantId}:${brId}`;
+
+    const broadcastTableLocks = async (targetBranchId = null) => {
+        const brId = normalizeBranchId(targetBranchId || resolveSocketBranchId());
+        const active = await tableCheckoutLockStore.listBucket(makeLockBucket(brId));
         emitToBranch(io, {
             tenantId,
-            branchId: socket.activeBranchId || socket.user.branchId || 'DEFAULT',
+            branchId: brId,
             roles: ['POS', 'WAITER'],
             event: 'table:checkout_locks',
             payload: active,
         });
     };
 
-    socket.on('table:checkout_lock', (payload = {}, ack) => {
+    socket.on('table:checkout_lock', async (payload = {}, ack) => {
         const maBan = String(payload?.maBan || '').trim();
         if (!maBan) return typeof ack === 'function' ? ack({ ok: false, message: 'Thiếu maBan' }) : undefined;
-        const lockKey = `${tenantId}:${maBan}`;
+        const brId = normalizeBranchId(payload?.branchId || resolveSocketBranchId());
+        const bucket = makeLockBucket(brId);
         const now = Date.now();
-        const existing = io._tableCheckoutLocks.get(lockKey);
-        if (existing && existing.expiresAt > now && existing.socketId !== socket.id && existing.maNV !== socket.user.maNV) {
-            const reply = {
-                ok: false,
-                code: 'TABLE_CHECKOUT_LOCKED',
-                lockedBy: existing.tenNV || existing.maNV,
-                expiresAt: existing.expiresAt,
-            };
-            if (typeof ack === 'function') ack(reply);
-            return;
-        }
         const entry = {
             tenantId,
+            branchId: brId,
             maBan,
             maNV: socket.user.maNV,
             tenNV: socket.user.tenNV || socket.user.maNV,
             socketId: socket.id,
-            expiresAt: now + 45 * 1000,
+            expiresAt: now + TABLE_LOCK_TTL_MS,
         };
-        io._tableCheckoutLocks.set(lockKey, entry);
-        broadcastTableLocks();
-        if (typeof ack === 'function') ack({ ok: true, lock: entry });
+        const res = await tableCheckoutLockStore.acquire({
+            bucket,
+            key: maBan,
+            maNV: socket.user.maNV,
+            socketId: socket.id,
+            entry,
+            ttlMs: TABLE_LOCK_TTL_MS,
+        });
+        if (!res.ok) {
+            const reply = {
+                ok: false,
+                code: 'TABLE_CHECKOUT_LOCKED',
+                lockedBy: res.existing?.tenNV || res.existing?.maNV,
+                expiresAt: res.existing?.expiresAt,
+            };
+            if (typeof ack === 'function') ack(reply);
+            return;
+        }
+        await broadcastTableLocks(brId);
+        if (typeof ack === 'function') ack({ ok: true, lock: res.entry });
     });
 
-    socket.on('table:checkout_unlock', (payload = {}) => {
+    socket.on('table:checkout_unlock', async (payload = {}) => {
         const maBan = String(payload?.maBan || '').trim();
         if (!maBan) return;
-        const lockKey = `${tenantId}:${maBan}`;
-        const existing = io._tableCheckoutLocks.get(lockKey);
-        if (existing && (existing.socketId === socket.id || existing.maNV === socket.user.maNV)) {
-            io._tableCheckoutLocks.delete(lockKey);
-            broadcastTableLocks();
+        const brId = normalizeBranchId(payload?.branchId || resolveSocketBranchId());
+        const released = await tableCheckoutLockStore.release({
+            bucket: makeLockBucket(brId),
+            key: maBan,
+            maNV: socket.user.maNV,
+            socketId: socket.id,
+        });
+        if (released) {
+            await broadcastTableLocks(brId);
         }
     });
 
-    socket.on('disconnect', () => {
-        let changed = false;
-        for (const [k, entry] of io._tableCheckoutLocks.entries()) {
-            if (entry.socketId === socket.id) {
-                io._tableCheckoutLocks.delete(k);
-                changed = true;
-            }
+    socket.on('disconnect', async () => {
+        const touchedBuckets = await tableCheckoutLockStore.releaseBySocketId(socket.id);
+        for (const bucket of touchedBuckets) {
+            const sepIdx = bucket.indexOf(':');
+            const brId = sepIdx >= 0 ? bucket.slice(sepIdx + 1) : resolveSocketBranchId();
+            await broadcastTableLocks(brId);
         }
-        if (changed) broadcastTableLocks();
     });
 
     socket.on('room:subscribe', (opts = {}, ack) => {
@@ -456,22 +472,6 @@ io.on('connection', (socket) => {
         };
         socket.emit('room:subscribed', reply);
         if (typeof ack === 'function') ack(reply);
-    });
-
-    // Cho phép màn hình KDS Barista đăng ký nhận thông báo theo Trạm pha chế / Bếp (legacy)
-    socket.on('CHON_TRAM_KDS', (tram) => {
-        if (vaiTro !== 1 && vaiTro !== 2) return;
-        for (const tr of TRAM_CHE_BIEN_HOP_LE) {
-            socket.leave(`t:${tenantId}:station:${tr}`);
-        }
-        const cleanTram = String(tram || '').trim().toUpperCase();
-        if (TRAM_CHE_BIEN_HOP_LE.includes(cleanTram)) {
-            socket.join(`t:${tenantId}:station:${cleanTram}`);
-        } else {
-            for (const tr of TRAM_CHE_BIEN_HOP_LE) {
-                socket.join(`t:${tenantId}:station:${tr}`);
-            }
-        }
     });
 });
 

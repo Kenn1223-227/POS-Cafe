@@ -6,6 +6,7 @@ frontend/.vite/
 .env
 .env.*
 !.env.example
+!.env.test.example
 .git/
 .gitignore
 *.zip
@@ -15,5 +16,8 @@ npm-debug.log*
 backend-codebase.xml
 local-print-bridge/bridge-config.json
 local-print-bridge/lan-orders.json
+local-print-bridge/spool-queue.json
+*.env*
+!.env.example
 .DS_Store
 Thumbs.db

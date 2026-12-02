@@ -1,12 +1,19 @@
 const crypto = require('crypto');
+const dns = require('dns');
+const net = require('net');
+const http = require('http');
+const https = require('https');
 const { maskPhoneForRole } = require('./vnTaxAndEInvoiceService');
 
 const CACHE_TTL_MS = 30 * 1000;
 const HTTP_TIMEOUT_MS = 4500;
 const MAX_HISTORY_PER_TENANT = 20;
 
+const { setBoundedMap } = require('../src/core/dateValidation');
+
 const configCache = new Map(); // tenantId -> { expiresAt, tenQuan, config }
 const deliveryHistory = new Map(); // tenantId -> Array<{ at, eventKey, channels }>
+const MAX_FRAUD_CACHE_TENANTS = 2000;
 
 const ALERT_EVENT_META = [
     {
@@ -189,48 +196,211 @@ function formatVnd(n) {
     return `${num.toLocaleString('vi-VN')}đ`;
 }
 
-// Chống SSRF: chỉ cho phép Webhook ra Internet công cộng (https:// hoặc http:// non-private), chặn loopback/metadata/LAN
+function parseIpv4Bytes(ip) {
+    const m = String(ip || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return null;
+    const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    if (octets.some((o) => o < 0 || o > 255)) return null;
+    return octets;
+}
+
+function isPrivateOrReservedIpv4Bytes([a, b, c]) {
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 10) return true; // 10.0.0.0/8 RFC1918
+    if (a === 0) return true; // 0.0.0.0/8 current network
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol / TEST-NET-1
+    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
+    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+    if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
+    return false;
+}
+
+function expandIpv6ToWords(ipRaw) {
+    let ip = String(ipRaw || '').trim().toLowerCase();
+    const zoneIdx = ip.indexOf('%');
+    if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
+    if (!net.isIPv6(ip)) return null;
+
+    // Handle embedded IPv4 suffix (e.g. ::ffff:127.0.0.1)
+    const lastColon = ip.lastIndexOf(':');
+    let ipv4SuffixWords = null;
+    if (lastColon >= 0 && ip.slice(lastColon + 1).includes('.')) {
+        const octets = parseIpv4Bytes(ip.slice(lastColon + 1));
+        if (!octets) return null;
+        ipv4SuffixWords = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]];
+        ip = ip.slice(0, lastColon);
+        if (!ip) ip = '::';
+        else if (!ip.includes('::') && ip.split(':').length < 6) return null;
+    }
+
+    const totalTargetWords = ipv4SuffixWords ? 6 : 8;
+    const doubleColonParts = ip.split('::');
+    if (doubleColonParts.length > 2) return null;
+
+    let left = doubleColonParts[0] ? doubleColonParts[0].split(':').filter(Boolean) : [];
+    let right = doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(':').filter(Boolean) : [];
+    const missing = totalTargetWords - (left.length + right.length);
+    if (doubleColonParts.length === 1 && missing !== 0) return null;
+    if (missing < 0) return null;
+
+    const fullHex = [...left, ...Array(missing).fill('0'), ...right];
+    const words = fullHex.map((h) => parseInt(h, 16));
+    if (words.some((w) => !Number.isInteger(w) || w < 0 || w > 0xffff)) return null;
+    if (ipv4SuffixWords) words.push(...ipv4SuffixWords);
+    return words.length === 8 ? words : null;
+}
+
+function isPrivateOrReservedIp(ipRaw) {
+    const ip = String(ipRaw || '').trim().replace(/^\[|\]$/g, '');
+    const zoneStripped = ip.includes('%') ? ip.slice(0, ip.indexOf('%')) : ip;
+    if (!zoneStripped) return true;
+
+    const v4 = parseIpv4Bytes(zoneStripped);
+    if (v4) return isPrivateOrReservedIpv4Bytes(v4);
+
+    const words = expandIpv6ToWords(zoneStripped);
+    if (!words) return true;
+
+    const allZeroExceptLast = words.slice(0, 7).every((w) => w === 0);
+    // :: and ::1
+    if (allZeroExceptLast && (words[7] === 0 || words[7] === 1)) return true;
+    // fc00::/7 Unique Local Address
+    if ((words[0] & 0xfe00) === 0xfc00) return true;
+    // fe80::/10 Link-local
+    if ((words[0] & 0xffc0) === 0xfe80) return true;
+    // fec0::/10 Deprecated site-local
+    if ((words[0] & 0xffc0) === 0xfec0) return true;
+    // ff00::/8 Multicast
+    if ((words[0] & 0xff00) === 0xff00) return true;
+
+    // IPv4-mapped (::ffff:0:0/96) & IPv4-compatible (::/96)
+    const isMappedV4 = words.slice(0, 5).every((w) => w === 0) && (words[5] === 0xffff || words[5] === 0);
+    if (isMappedV4) {
+        const mappedBytes = [(words[6] >> 8) & 0xff, words[6] & 0xff, (words[7] >> 8) & 0xff, words[7] & 0xff];
+        return isPrivateOrReservedIpv4Bytes(mappedBytes);
+    }
+
+    // NAT64 well-known prefix 64:ff9b::/96
+    if (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0) {
+        const natBytes = [(words[6] >> 8) & 0xff, words[6] & 0xff, (words[7] >> 8) & 0xff, words[7] & 0xff];
+        return isPrivateOrReservedIpv4Bytes(natBytes);
+    }
+
+    // 6to4 (2002::/16)
+    if (words[0] === 0x2002) {
+        const v4_6to4 = [(words[1] >> 8) & 0xff, words[1] & 0xff, (words[2] >> 8) & 0xff, words[2] & 0xff];
+        return isPrivateOrReservedIpv4Bytes(v4_6to4);
+    }
+
+    // Teredo (2001:0000::/32) — chặn vì có thể tunnel IP nội bộ
+    if (words[0] === 0x2001 && words[1] === 0x0000) return true;
+
+    return false;
+}
+
+// Chống SSRF đồng bộ trên cú pháp URL + host + biểu diễn IP đặc biệt (::ffff:127.0.0.1, decimal, hex, octal)
 function kiemTraUrlWebhookAnToan(rawUrl) {
     if (!rawUrl || !String(rawUrl).trim()) return { ok: true, url: '' };
+    const trimmed = String(rawUrl).trim();
     let parsed;
     try {
-        parsed = new URL(String(rawUrl).trim());
+        parsed = new URL(trimmed);
     } catch {
         return { ok: false, message: 'URL Webhook không hợp lệ!' };
     }
     if (!['https:', 'http:'].includes(parsed.protocol)) {
         return { ok: false, message: 'URL Webhook chỉ hỗ trợ giao thức https:// hoặc http://!' };
     }
+    if (parsed.username || parsed.password) {
+        return { ok: false, message: 'URL Webhook không được phép chứa username/password nhúng!' };
+    }
+
+    // Kiểm tra cả hostname thô trước khi WHATWG URL tự chuẩn hóa decimal/hex/octal
+    const rawHostMatch = trimmed.match(/^[a-z]+:\/\/(?:\[([^\]]+)\]|([^/:?#]+))/i);
+    const rawHost = String(rawHostMatch?.[1] || rawHostMatch?.[2] || '').trim().toLowerCase();
+    if (
+        rawHost &&
+        (/^\d+$/.test(rawHost) || /^0x[0-9a-f]+$/i.test(rawHost) || /(?:^|\.)0[0-7]+(?:\.|$)/.test(rawHost))
+    ) {
+        return { ok: false, message: 'Không được phép dùng IP dạng thập phân/hex/octal trong URL Webhook!' };
+    }
+
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (
+        !host ||
         host === 'localhost' ||
         host.endsWith('.localhost') ||
         host.endsWith('.local') ||
         host.endsWith('.internal') ||
-        host === '0.0.0.0' ||
-        host === '::1' ||
-        host.startsWith('fe80:') ||
-        host.startsWith('fc') ||
-        host.startsWith('fd')
+        host.endsWith('.arpa')
     ) {
         return { ok: false, message: 'Không được phép trỏ Webhook tới địa chỉ nội bộ (localhost/LAN)!' };
     }
-    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (ipv4) {
-        const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-        if (
-            a === 127 ||
-            a === 10 ||
-            a === 0 ||
-            (a === 169 && b === 254) ||
-            (a === 192 && b === 168) ||
-            (a === 172 && b >= 16 && b <= 31) ||
-            (a === 100 && b >= 64 && b <= 127)
-        ) {
-            return { ok: false, message: 'Không được phép trỏ Webhook tới dải IP nội bộ / cloud metadata!' };
+
+    if (net.isIP(host) || host.includes(':')) {
+        if (isPrivateOrReservedIp(host)) {
+            return { ok: false, message: 'Không được phép trỏ Webhook tới dải IP nội bộ / loopback / cloud metadata!' };
         }
     }
-    return { ok: true, url: parsed.toString() };
+    return { ok: true, url: parsed.toString(), host, parsed };
+}
+
+/**
+ * [FS-080] Xác thực chống SSRF & DNS Rebinding trước khi kết nối:
+ * Phân giải DNS và kiểm tra MỌI IP đích đều là Public IP, đồng thời trả về pinnedIp để gắn vào socket lookup.
+ */
+async function resolveAndValidateWebhookTarget(rawUrl, { lookupFn = dns.promises.lookup } = {}) {
+    const staticCheck = kiemTraUrlWebhookAnToan(rawUrl);
+    if (!staticCheck.ok || !staticCheck.url) return staticCheck;
+
+    const { host, parsed } = staticCheck;
+    if (net.isIP(host)) {
+        if (isPrivateOrReservedIp(host)) {
+            return { ok: false, message: 'Không được phép trỏ Webhook tới dải IP nội bộ / cloud metadata!' };
+        }
+        return {
+            ok: true,
+            url: staticCheck.url,
+            parsed,
+            pinnedIp: host,
+            pinnedFamily: net.isIPv6(host) ? 6 : 4,
+        };
+    }
+
+    let resolved;
+    try {
+        resolved = await lookupFn(host, { all: true });
+    } catch (err) {
+        return { ok: false, message: `Không phân giải được DNS của Webhook (${err?.message || 'DNS_ERROR'})!` };
+    }
+    const list = Array.isArray(resolved) ? resolved : resolved?.address ? [resolved] : [];
+    if (list.length === 0) {
+        return { ok: false, message: 'DNS không trả về địa chỉ IP hợp lệ cho Webhook!' };
+    }
+
+    for (const entry of list) {
+        if (!entry?.address || isPrivateOrReservedIp(entry.address)) {
+            return {
+                ok: false,
+                code: 'SSRF_DNS_PRIVATE_IP',
+                message: `Từ chối kết nối Webhook vì tên miền "${host}" phân giải ra IP nội bộ/loopback (${entry?.address || 'unknown'})!`,
+            };
+        }
+    }
+
+    const chosen = list[0];
+    return {
+        ok: true,
+        url: staticCheck.url,
+        parsed,
+        pinnedIp: chosen.address,
+        pinnedFamily: chosen.family || (net.isIPv6(chosen.address) ? 6 : 4),
+    };
 }
 
 function pushHistory(tenantId, entry) {
@@ -238,7 +408,7 @@ function pushHistory(tenantId, entry) {
     const list = deliveryHistory.get(key) || [];
     list.unshift(entry);
     if (list.length > MAX_HISTORY_PER_TENANT) list.pop();
-    deliveryHistory.set(key, list);
+    setBoundedMap(deliveryHistory, key, list, MAX_FRAUD_CACHE_TENANTS);
 }
 
 function getHistory(tenantId) {
@@ -278,7 +448,7 @@ async function loadTenantAlertConfig(pool, tenantId) {
             tenQuan: row.tenquan || (tId === 'DEFAULT' ? 'POS Cafe Chính' : tId),
             config: normalizeConfig(row.cauhinhcanhbao),
         };
-        configCache.set(tId, entry);
+        setBoundedMap(configCache, tId, entry, MAX_FRAUD_CACHE_TENANTS);
         return entry;
     } catch {
         return {
@@ -424,9 +594,81 @@ async function sendTelegramMessage(botToken, chatId, htmlText) {
     }
 }
 
-async function sendCustomWebhook(webhookUrl, webhookSecret, payload) {
-    const check = kiemTraUrlWebhookAnToan(webhookUrl);
-    if (!check.ok) return { ok: false, error: check.message };
+function executePinnedWebhookHttpRequest(parsedUrl, { pinnedIp, pinnedFamily, headers, bodyStr, timeoutMs }) {
+    return new Promise((resolve) => {
+        const lib = parsedUrl.protocol === 'https:' ? https : http;
+        let settled = false;
+        const finish = (val) => {
+            if (!settled) {
+                settled = true;
+                resolve(val);
+            }
+        };
+
+        const req = lib.request(
+            {
+                protocol: parsedUrl.protocol,
+                hostname: parsedUrl.hostname.replace(/^\[|\]$/g, ''),
+                port: parsedUrl.port ? Number(parsedUrl.port) : parsedUrl.protocol === 'https:' ? 443 : 80,
+                path: `${parsedUrl.pathname}${parsedUrl.search}`,
+                method: 'POST',
+                headers: {
+                    ...headers,
+                    'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
+                },
+                timeout: timeoutMs,
+                // Pin IP đã kiểm định để chống tuyệt đối DNS Rebinding TOCTOU
+                lookup: (_hostname, options, cb) => {
+                    if (typeof options === 'function') {
+                        return options(null, pinnedIp, pinnedFamily);
+                    }
+                    if (options && options.all) {
+                        return cb(null, [{ address: pinnedIp, family: pinnedFamily }]);
+                    }
+                    return cb(null, pinnedIp, pinnedFamily);
+                },
+            },
+            (res) => {
+                const status = Number(res.statusCode || 0);
+                // Chặn HTTP 3xx Redirect (301/302/303/307/308) — không bao giờ follow sang địa chỉ nội bộ!
+                if (status >= 300 && status < 400) {
+                    res.resume();
+                    return finish({
+                        ok: false,
+                        status,
+                        blockedRedirect: true,
+                        error: `Chặn HTTP ${status} Redirect trên Webhook để phòng chống SSRF!`,
+                    });
+                }
+                res.resume();
+                if (status < 200 || status >= 300) {
+                    return finish({ ok: false, status, error: `Webhook trả về HTTP ${status}` });
+                }
+                return finish({ ok: true, status });
+            }
+        );
+
+        req.on('timeout', () => {
+            req.destroy(new Error('TIMEOUT'));
+        });
+        req.on('error', (err) => {
+            finish({
+                ok: false,
+                error: err?.message === 'TIMEOUT' ? 'Hết thời gian chờ Webhook (timeout)' : err?.message || 'Webhook error',
+            });
+        });
+        req.write(bodyStr);
+        req.end();
+    });
+}
+
+async function sendCustomWebhook(webhookUrl, webhookSecret, payload, options = {}) {
+    const check = await resolveAndValidateWebhookTarget(webhookUrl, {
+        lookupFn: options.lookupFn || dns.promises.lookup,
+    });
+    if (!check.ok || !check.url) {
+        return { ok: false, blockedSsrf: true, error: check.message || 'URL Webhook không hợp lệ!' };
+    }
 
     const bodyStr = JSON.stringify(payload);
     const headers = {
@@ -438,24 +680,14 @@ async function sendCustomWebhook(webhookUrl, webhookSecret, payload) {
         headers['X-POS-Alert-Signature'] = `sha256=${sig}`;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
-    try {
-        const res = await fetch(check.url, {
-            method: 'POST',
-            headers,
-            body: bodyStr,
-            signal: controller.signal,
-        });
-        if (!res.ok) {
-            return { ok: false, status: res.status, error: `Webhook trả về HTTP ${res.status}` };
-        }
-        return { ok: true, status: res.status };
-    } catch (err) {
-        return { ok: false, error: err.name === 'AbortError' ? 'Hết thời gian chờ Webhook (timeout)' : err.message };
-    } finally {
-        clearTimeout(timer);
-    }
+    const requestFn = options.requestFn || executePinnedWebhookHttpRequest;
+    return requestFn(check.parsed, {
+        pinnedIp: check.pinnedIp,
+        pinnedFamily: check.pinnedFamily,
+        headers,
+        bodyStr,
+        timeoutMs: options.timeoutMs || HTTP_TIMEOUT_MS,
+    });
 }
 
 async function deliverToChannels(config, formatted) {
@@ -550,7 +782,7 @@ function registerFraudAlertRoutes(app, { pool, kiemTraToken, choPhepVaiTro, yeuC
         const tenantId = layTenantId(req);
         const body = req.body || {};
 
-        const urlCheck = kiemTraUrlWebhookAnToan(body.webhookUrl);
+        const urlCheck = await resolveAndValidateWebhookTarget(body.webhookUrl);
         if (!urlCheck.ok) {
             return res.status(400).json({ message: urlCheck.message });
         }
@@ -640,7 +872,7 @@ function registerFraudAlertRoutes(app, { pool, kiemTraToken, choPhepVaiTro, yeuC
             });
 
             if (merged.webhookUrl) {
-                const urlCheck = kiemTraUrlWebhookAnToan(merged.webhookUrl);
+                const urlCheck = await resolveAndValidateWebhookTarget(merged.webhookUrl);
                 if (!urlCheck.ok) return res.status(400).json({ message: urlCheck.message });
             }
 
@@ -684,13 +916,25 @@ function registerFraudAlertRoutes(app, { pool, kiemTraToken, choPhepVaiTro, yeuC
 // & Lạm dụng tần suất mã giảm giá (Discount Velocity > 2x trung bình quán)
 async function kiemTraCanhBaoTanSuatGianLan(
     pool,
-    { tenantId, maCaThuNgan, maNV, vaiTro = 4, maKH = null, phuongThucTT = 'TIEN_MAT', coGiamGia = false, maHoaDon = null, ghiAuditLog = null, ip = null }
+    { tenantId, branchId = null, maCaThuNgan, maNV, vaiTro = 4, maKH = null, phuongThucTT = 'TIEN_MAT', coGiamGia = false, maHoaDon = null, ghiAuditLog = null, ip = null }
 ) {
     if (!pool || !tenantId || !maCaThuNgan || typeof ghiAuditLog !== 'function') return;
     try {
         await pool.withTenant(tenantId, async (client) => {
-            // 1. Loyalty Harvesting Rule: 1 MaKH xuất hiện >= 4 giao dịch TIEN_MAT trong cùng 1 ca thu ngân
-            if (maKH && phuongThucTT === 'TIEN_MAT') {
+            let resolvedBranchId = branchId ? String(branchId) : null;
+            if (!resolvedBranchId) {
+                const caRes = await client.query(
+                    `SELECT COALESCE(NULLIF(BranchId, ''), 'DEFAULT') AS branch_id
+                       FROM CaThuNgan
+                      WHERE MaCaThuNgan = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
+                      LIMIT 1`,
+                    [maCaThuNgan, tenantId]
+                );
+                resolvedBranchId = caRes.rows[0]?.branch_id || 'DEFAULT';
+            }
+
+            // 1. Loyalty Harvesting Rule: 1 MaKH xuất hiện >= 4 giao dịch TIEN_MAT hoặc HON_HOP có thành phần TIEN_MAT trong cùng 1 ca thu ngân
+            if (maKH && (phuongThucTT === 'TIEN_MAT' || phuongThucTT === 'HON_HOP')) {
                 const khCashRes = await client.query(
                     `SELECT COUNT(*)::int AS so_don,
                             MAX(COALESCE(to_jsonb(kh)->>'tenkh', to_jsonb(kh)->>'hoten')) AS ten_kh,
@@ -701,33 +945,57 @@ async function kiemTraCanhBaoTanSuatGianLan(
                         AND hd.MaCaThuNgan = $2
                         AND hd.MaKH = $3
                         AND hd.TrangThaiTT = 1
-                        AND COALESCE(hd.PhuongThucTT, 'TIEN_MAT') = 'TIEN_MAT'`,
+                        AND (
+                            COALESCE(hd.PhuongThucTT, 'TIEN_MAT') = 'TIEN_MAT'
+                            OR (
+                                hd.PhuongThucTT = 'HON_HOP'
+                                AND EXISTS (
+                                    SELECT 1 FROM Order_Payments op
+                                     WHERE op.MaHoaDon = hd.MaHoaDon AND op.PhuongThucTT = 'TIEN_MAT'
+                                )
+                            )
+                        )`,
                     [tenantId, maCaThuNgan, maKH]
                 );
                 const soDon = Number(khCashRes.rows[0]?.so_don || 0);
-                if (soDon === 4 || (soDon > 4 && soDon % 4 === 0)) {
-                    await ghiAuditLog(client, {
-                        tenantId,
-                        maNV,
-                        vaiTro,
-                        hanhDong: 'LOYALTY_HARVESTING_SUSPECTED',
-                        doiTuong: 'KHACHHANG',
-                        maDoiTuong: maKH,
-                        giaTriMoi: {
-                            maKH,
-                            tenKH: khCashRes.rows[0]?.ten_kh || null,
-                            soDienThoai: maskPhoneForRole(khCashRes.rows[0]?.sdt || null, 4),
-                            maCaThuNgan,
-                            maHoaDonMoiNhat: maHoaDon,
-                            soDonTienMatTrongCa: soDon,
-                        },
-                        lyDo: `Cảnh báo tự động: Khách hàng ${maKH} tích điểm ${soDon} đơn tiền mặt trong cùng Ca #${maCaThuNgan}`,
-                        ip,
-                    });
+                const tier = Math.floor(soDon / 4);
+                if (soDon >= 4 && tier >= 1) {
+                    const dupRes = await client.query(
+                        `SELECT 1 FROM Audit_Logs
+                          WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                            AND HanhDong = 'LOYALTY_HARVESTING_SUSPECTED'
+                            AND MaDoiTuong = $2
+                            AND GiaTriMoi->>'maCaThuNgan' = $3
+                            AND COALESCE((GiaTriMoi->>'alertTier')::int, 1) >= $4
+                          LIMIT 1`,
+                        [tenantId, maKH, String(maCaThuNgan), tier]
+                    );
+                    if (dupRes.rows.length === 0) {
+                        await ghiAuditLog(client, {
+                            tenantId,
+                            branchId: resolvedBranchId,
+                            maNV,
+                            vaiTro,
+                            hanhDong: 'LOYALTY_HARVESTING_SUSPECTED',
+                            doiTuong: 'KHACHHANG',
+                            maDoiTuong: maKH,
+                            giaTriMoi: {
+                                maKH,
+                                tenKH: khCashRes.rows[0]?.ten_kh || null,
+                                soDienThoai: maskPhoneForRole(khCashRes.rows[0]?.sdt || null, 4),
+                                maCaThuNgan,
+                                maHoaDonMoiNhat: maHoaDon,
+                                soDonTienMatTrongCa: soDon,
+                                alertTier: tier,
+                            },
+                            lyDo: `Cảnh báo tự động: Khách hàng ${maKH} tích điểm ${soDon} đơn tiền mặt/hỗn hợp trong cùng Ca #${maCaThuNgan}`,
+                            ip,
+                        });
+                    }
                 }
             }
 
-            // 2. Discount Velocity Rule: Tỷ lệ đơn áp giảm giá của thu ngân cao gấp > 2 lần trung bình quán trong ngày (khi đã có >= 4 đơn giảm giá)
+            // 2. Discount Velocity Rule: Tỷ lệ đơn áp giảm giá của thu ngân cao gấp > 2 lần trung bình chi nhánh trong ngày (khi đã có >= 4 đơn giảm giá)
             if (coGiamGia && maNV) {
                 await client.query('SAVEPOINT sp_vel_disc');
                 try {
@@ -757,9 +1025,10 @@ async function kiemTraCanhBaoTanSuatGianLan(
                             )::int AS don_giam_quan
                            FROM HoaDon
                           WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                            AND COALESCE(NULLIF(BranchId, ''), 'DEFAULT') = $3
                             AND TrangThaiTT = 1
                             AND ThoiGianThanhToan >= (date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')`,
-                        [tenantId, maNV]
+                        [tenantId, maNV, resolvedBranchId]
                     );
                     await client.query('RELEASE SAVEPOINT sp_vel_disc');
                     const r = velRes.rows[0] || {};
@@ -772,26 +1041,42 @@ async function kiemTraCanhBaoTanSuatGianLan(
                         const tyLeNV = giamNV / tongNV;
                         const donKhac = Math.max(0, tongQuan - tongNV);
                         const giamKhac = Math.max(0, giamQuan - giamNV);
-                        const tyLeTB = donKhac >= 3 ? giamKhac / donKhac : 0.25; // Mặc định baseline 25% nếu đầu ngày chỉ có 1 thu ngân
-                        if (tyLeNV > Math.max(0.5, tyLeTB * 2) && giamNV % 4 === 0) {
-                            await ghiAuditLog(client, {
-                                tenantId,
-                                maNV,
-                                vaiTro,
-                                hanhDong: 'DISCOUNT_VELOCITY_ABUSE',
-                                doiTuong: 'NHANVIEN',
-                                maDoiTuong: maNV,
-                                giaTriMoi: {
-                                    maCaThuNgan,
-                                    maHoaDonMoiNhat: maHoaDon,
-                                    soDonGiamNV: giamNV,
-                                    tongDonNV: tongNV,
-                                    tyLeGiamNVPct: Math.round(tyLeNV * 1000) / 10,
-                                    tyLeTrungBinhQuanPct: Math.round(tyLeTB * 1000) / 10,
-                                },
-                                lyDo: `Cảnh báo tự động: Tỷ lệ áp ưu đãi của ${maNV} đạt ${Math.round(tyLeNV * 100)}% (${giamNV}/${tongNV} đơn)`,
-                                ip,
-                            });
+                        const tyLeTB = donKhac >= 3 ? giamKhac / donKhac : 0.25;
+                        const discTier = Math.floor(giamNV / 4);
+                        if (tyLeNV > Math.max(0.5, tyLeTB * 2) && discTier >= 1) {
+                            const dupDisc = await client.query(
+                                `SELECT 1 FROM Audit_Logs
+                                  WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                                    AND HanhDong = 'DISCOUNT_VELOCITY_ABUSE'
+                                    AND MaDoiTuong = $2
+                                    AND GiaTriMoi->>'maCaThuNgan' = $3
+                                    AND COALESCE((GiaTriMoi->>'alertTier')::int, 1) >= $4
+                                  LIMIT 1`,
+                                [tenantId, maNV, String(maCaThuNgan), discTier]
+                            );
+                            if (dupDisc.rows.length === 0) {
+                                await ghiAuditLog(client, {
+                                    tenantId,
+                                    branchId: resolvedBranchId,
+                                    maNV,
+                                    vaiTro,
+                                    hanhDong: 'DISCOUNT_VELOCITY_ABUSE',
+                                    doiTuong: 'NHANVIEN',
+                                    maDoiTuong: maNV,
+                                    giaTriMoi: {
+                                        branchId: resolvedBranchId,
+                                        maCaThuNgan,
+                                        maHoaDonMoiNhat: maHoaDon,
+                                        soDonGiamNV: giamNV,
+                                        tongDonNV: tongNV,
+                                        tyLeGiamNVPct: Math.round(tyLeNV * 1000) / 10,
+                                        tyLeTrungBinhQuanPct: Math.round(tyLeTB * 1000) / 10,
+                                        alertTier: discTier,
+                                    },
+                                    lyDo: `Cảnh báo tự động: Tỷ lệ áp ưu đãi của ${maNV} đạt ${Math.round(tyLeNV * 100)}% (${giamNV}/${tongNV} đơn)`,
+                                    ip,
+                                });
+                            }
                         }
                     }
                 } catch {
@@ -806,7 +1091,11 @@ async function kiemTraCanhBaoTanSuatGianLan(
 
 module.exports = {
     ALERT_EVENT_META,
+    isPrivateOrReservedIp,
     kiemTraUrlWebhookAnToan,
+    resolveAndValidateWebhookTarget,
+    executePinnedWebhookHttpRequest,
+    sendCustomWebhook,
     formatFraudAlertMessage,
     resolveAlertEventKey,
     khoiTaoCanhBaoGianLan,

@@ -4,7 +4,7 @@ const {
     recalculateInvoiceTotals,
     capSoThuTuNgayKhongTrung,
 } = require('./fohEngineService');
-const { emitScopedKdsEvent, normalizeBranchId } = require('./kdsPhase2Engine');
+const { emitScopedKdsEvent, normalizeBranchId, loadBranchAvailability86Map } = require('./kdsPhase2Engine');
 const { emitToBranch, emitToTenant } = require('../src/core/socketRooms');
 
 function layGioHienTaiHHMMVN() {
@@ -32,6 +32,7 @@ function registerFohPhase1Routes(app, deps) {
         chayGiaoDich,
         qTenant,
         layTenantId,
+        resolveAuthorizedBranchId = null,
         kiemTraToken,
         choPhepVaiTro,
         coQuyenHan = null,
@@ -44,17 +45,24 @@ function registerFohPhase1Routes(app, deps) {
         layHoaDonChiTiet,
         layHoaDonMoCuaBan,
         layMonTheoMa,
+        resolveDraftCartLines = null,
         xoayQrTokenChoCacBan,
         kiemTraHopLeKhuyenMai,
         paymentsSanSangRef,
         handleSplitOrder,
     } = deps;
 
+    const getReqBranchId = (req) =>
+        typeof resolveAuthorizedBranchId === 'function'
+            ? normalizeBranchId(resolveAuthorizedBranchId(req))
+            : normalizeBranchId(req.body?.branchId || req.query?.branchId || req.headers?.['x-branch-id'] || req.user?.branchId || 'DEFAULT');
+
     // =========================================================================
     // 1. MODIFIERS CÓ CẤU TRÚC & SUBSTITUTION BOM CRUD
     // =========================================================================
     app.get('/api/modifiers/groups', kiemTraToken, async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = getReqBranchId(req);
         try {
             const data = await pool.withTenant(tenantId, async (client) => {
                 const gRes = await client.query(
@@ -82,6 +90,7 @@ function registerFohPhase1Routes(app, deps) {
                       ORDER BY b.id ASC`,
                     [tenantId]
                 );
+                const branch86 = await loadBranchAvailability86Map(client, tenantId, branchId);
 
                 const bomByOpt = new Map();
                 for (const b of bRes.rows) {
@@ -101,6 +110,8 @@ function registerFohPhase1Routes(app, deps) {
                 for (const o of oRes.rows) {
                     const gid = Number(o.groupid);
                     if (!optsByGroup.has(gid)) optsByGroup.set(gid, []);
+                    const bMod = branch86.modifiers.get(String(o.id));
+                    const effectiveTamHet = bMod !== undefined ? Boolean(bMod.isSoldOut) : Boolean(o.tamhet);
                     optsByGroup.get(gid).push({
                         id: Number(o.id),
                         groupId: gid,
@@ -109,7 +120,8 @@ function registerFohPhase1Routes(app, deps) {
                         laMacDinh: Boolean(o.lamacdinh),
                         giaCongThem: Number(o.giacongthem || 0),
                         toiDaSoLuong: Number(o.toidasoluong || 1),
-                        tamHet: Boolean(o.tamhet),
+                        tamHet: effectiveTamHet,
+                        branchId,
                         thuTuHienThi: Number(o.thutuhienthi || 0),
                         bom: bomByOpt.get(Number(o.id)) || [],
                     });
@@ -324,9 +336,10 @@ function registerFohPhase1Routes(app, deps) {
         }
     });
 
-    // 86'ing từng Modifier Option (VD: hết Sữa yến mạch)
+    // 86'ing từng Modifier Option theo Chi nhánh (VD: hết Sữa yến mạch ở CN1)
     app.put('/api/modifiers/options/:id/tamhet', kiemTraToken, choPhepVaiTro(1, 2), async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = getReqBranchId(req);
         const optionId = Number(req.params.id);
         const tamHet = Boolean(req.body?.tamHet);
         if (!Number.isInteger(optionId) || optionId <= 0) {
@@ -334,38 +347,60 @@ function registerFohPhase1Routes(app, deps) {
         }
         try {
             const row = await chayGiaoDich(async (client) => {
-                const upd = await client.query(
-                    `UPDATE modifier_options
-                        SET tamhet = $2
-                      WHERE id = $1 AND tenantid = $3
-                      RETURNING id, groupid, tenoption, tamhet`,
-                    [optionId, tamHet, tenantId]
+                const chk = await client.query(
+                    `SELECT id, groupid, tenoption
+                       FROM modifier_options
+                      WHERE id = $1 AND tenantid = $2`,
+                    [optionId, tenantId]
                 );
-                if (upd.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy tùy chọn Modifier!');
-                return upd.rows[0];
+                if (chk.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy tùy chọn Modifier!');
+                const opt = chk.rows[0];
+                const up = await client.query(
+                    `INSERT INTO public.branch_availability_86
+                        (tenant_id, branch_id, entity_type, entity_id, is_sold_out, is_auto_cascaded, caused_by_ingredients, updated_by, updated_at)
+                     VALUES ($1, $2, 'MODIFIER', $3, $4, FALSE, '{}'::text[], $5, now())
+                     ON CONFLICT (tenant_id, branch_id, entity_type, entity_id) DO UPDATE
+                         SET is_sold_out = EXCLUDED.is_sold_out,
+                             is_auto_cascaded = FALSE,
+                             caused_by_ingredients = CASE WHEN EXCLUDED.is_sold_out = FALSE THEN '{}'::text[] ELSE public.branch_availability_86.caused_by_ingredients END,
+                             updated_by = EXCLUDED.updated_by,
+                             updated_at = now()
+                     RETURNING is_sold_out`,
+                    [tenantId, branchId, String(optionId), tamHet, String(req.user?.maNV || 'SYSTEM')]
+                );
+                return {
+                    id: Number(opt.id),
+                    groupid: Number(opt.groupid),
+                    tenoption: opt.tenoption,
+                    tamhet: Boolean(up.rows[0].is_sold_out),
+                    branchId,
+                };
             }, tenantId);
 
-            emitToTenant(io, {
+            emitToBranch(io, {
                 tenantId,
+                branchId: row.branchId,
                 roles: ['POS', 'WAITER', 'KDS'],
                 event: 'MODIFIER_TAM_HET',
                 payload: {
-                    optionId: Number(row.id),
-                    groupId: Number(row.groupid),
+                    branchId: row.branchId,
+                    optionId: row.id,
+                    groupId: row.groupid,
                     tenOption: row.tenoption,
-                    tamHet: Boolean(row.tamhet),
+                    tamHet: row.tamhet,
                 },
             });
 
             res.json({
                 message: row.tamhet
-                    ? `Đã báo TẠM HẾT tùy chọn "${row.tenoption}"!`
-                    : `Đã mở bán lại tùy chọn "${row.tenoption}"!`,
+                    ? `Đã báo TẠM HẾT tùy chọn "${row.tenoption}" tại chi nhánh ${row.branchId}!`
+                    : `Đã mở bán lại tùy chọn "${row.tenoption}" tại chi nhánh ${row.branchId}!`,
                 option: {
-                    id: Number(row.id),
-                    groupId: Number(row.groupid),
+                    id: row.id,
+                    groupId: row.groupid,
                     tenOption: row.tenoption,
-                    tamHet: Boolean(row.tamhet),
+                    tamHet: row.tamhet,
+                    branchId: row.branchId,
                 },
             });
         } catch (error) {
@@ -850,6 +885,13 @@ function registerFohPhase1Routes(app, deps) {
                 message: 'Vui lòng nhập đầy đủ maBan, tenKhach, soDienThoai và thoiGianDen!',
             });
         }
+        const arrivalDate = new Date(thoiGianDen);
+        if (!Number.isFinite(arrivalDate.getTime())) {
+            return res.status(400).json({
+                message: 'Thời gian đến (thoiGianDen) không đúng định dạng ngày giờ hợp lệ!',
+            });
+        }
+        const arrivalIso = arrivalDate.toISOString();
         const maDatBan = `DB-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
         try {
@@ -862,6 +904,22 @@ function registerFohPhase1Routes(app, deps) {
                     [maBan, tenantId]
                 );
                 if (bRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy bàn cần đặt!');
+
+                const conflictRes = await client.query(
+                    `SELECT madatban, thoigianden
+                       FROM datban
+                      WHERE tenantid = $1
+                        AND maban = $2
+                        AND trangthai = 'CONFIRMED'
+                        AND ABS(EXTRACT(EPOCH FROM (thoigianden - $3::timestamptz))) < 5400
+                      LIMIT 1`,
+                    [tenantId, maBan, arrivalIso]
+                );
+                if (conflictRes.rows.length > 0) {
+                    throw new LoiNghiepVu(409, `Bàn ${maBan} đã có lịch đặt CONFIRMED trùng khung giờ (${conflictRes.rows[0].madatban})!`, {
+                        code: 'RESERVATION_CONFLICT',
+                    });
+                }
 
                 const ins = await client.query(
                     `INSERT INTO datban
@@ -876,7 +934,7 @@ function registerFohPhase1Routes(app, deps) {
                         String(tenKhach).trim().slice(0, 120),
                         String(soDienThoai).trim().slice(0, 32),
                         Math.max(1, Math.floor(Number(soKhach || 2))),
-                        new Date(thoiGianDen).toISOString(),
+                        arrivalIso,
                         Math.max(0, Number(tienCoc || 0)),
                         ghiChu ? String(ghiChu).trim().slice(0, 500) : null,
                     ]
@@ -1030,6 +1088,25 @@ function registerFohPhase1Routes(app, deps) {
         const { maHoaDon } = req.params;
         const { courseNo = null, dsMaCTHD = null } = req.body || {};
 
+        let normalizedIds = null;
+        if (dsMaCTHD !== null && dsMaCTHD !== undefined) {
+            if (!Array.isArray(dsMaCTHD) || dsMaCTHD.length === 0) {
+                return res.status(400).json({ message: 'Danh sách dsMaCTHD không hợp lệ!' });
+            }
+            normalizedIds = dsMaCTHD.map((id) => Number(id));
+            if (normalizedIds.some((n) => !Number.isInteger(n) || n <= 0)) {
+                return res.status(400).json({ message: 'Mã chi tiết món (dsMaCTHD) phải là số nguyên dương!' });
+            }
+        }
+
+        let normalizedCourseNo = null;
+        if (courseNo !== null && courseNo !== undefined) {
+            normalizedCourseNo = Number(courseNo);
+            if (!Number.isInteger(normalizedCourseNo) || normalizedCourseNo <= 0) {
+                return res.status(400).json({ message: 'Số lượt món (courseNo) phải là số nguyên dương!' });
+            }
+        }
+
         try {
             const ketQua = await chayGiaoDich(async (client) => {
                 const hd = await client.query(
@@ -1043,20 +1120,20 @@ function registerFohPhase1Routes(app, deps) {
                 }
 
                 let upd;
-                if (Array.isArray(dsMaCTHD) && dsMaCTHD.length > 0) {
+                if (normalizedIds) {
                     upd = await client.query(
                         `UPDATE ChiTietHoaDon
                             SET FireStatus = 'FIRED',
                                 FiredAt = CURRENT_TIMESTAMP,
                                 ThoiGianGoi = CURRENT_TIMESTAMP
                           WHERE MaHoaDon = $1
-                            AND MaCTHD = ANY($2::varchar[])
+                            AND MaCTHD = ANY($2::bigint[])
                             AND FireStatus = 'HELD'
                             AND TrangThaiPhaChe <> 'DaHuy'
                           RETURNING MaCTHD`,
-                        [maHoaDon, dsMaCTHD.map(String)]
+                        [maHoaDon, normalizedIds]
                     );
-                } else if (courseNo !== null && courseNo !== undefined) {
+                } else if (normalizedCourseNo !== null) {
                     upd = await client.query(
                         `UPDATE ChiTietHoaDon
                             SET FireStatus = 'FIRED',
@@ -1067,7 +1144,7 @@ function registerFohPhase1Routes(app, deps) {
                             AND FireStatus = 'HELD'
                             AND TrangThaiPhaChe <> 'DaHuy'
                           RETURNING MaCTHD`,
-                        [maHoaDon, Number(courseNo)]
+                        [maHoaDon, normalizedCourseNo]
                     );
                 } else {
                     upd = await client.query(
@@ -1136,10 +1213,12 @@ function registerFohPhase1Routes(app, deps) {
     // =========================================================================
     app.get('/api/order/luu-tam', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = getReqBranchId(req);
         try {
             const list = await pool.withTenant(tenantId, async (client) => {
                 const hdRes = await client.query(
                     `SELECT hd.MaHoaDon, hd.MaNV, nv.TenNV, hd.MaKH,
+                            COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') AS BranchId,
                             COALESCE(to_jsonb(kh)->>'tenkh', to_jsonb(kh)->>'hoten') AS TenKH,
                             hd.ThoiGianTao, hd.TenKhachVangLai, hd.LoaiDonHang, hd.DiaChiGiao,
                             COALESCE((SELECT SUM(c.SoLuong) FROM ChiTietHoaDon c WHERE c.MaHoaDon = hd.MaHoaDon), 0) AS TongLy,
@@ -1153,12 +1232,14 @@ function registerFohPhase1Routes(app, deps) {
                        LEFT JOIN KhachHang kh ON kh.MaKH = hd.MaKH
                       WHERE COALESCE(hd.TenantId, 'DEFAULT') = $1
                         AND hd.TrangThaiTT = -1
+                        AND COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $2
                       ORDER BY hd.ThoiGianTao DESC
                       LIMIT 50`,
-                    [tenantId]
+                    [tenantId, branchId]
                 );
                 return hdRes.rows.map((r) => ({
                     maHoaDon: r.mahoadon,
+                    branchId: r.branchid,
                     maNV: r.manv,
                     tenNV: r.tennv || r.manv,
                     maKH: r.makh || null,
@@ -1179,6 +1260,7 @@ function registerFohPhase1Routes(app, deps) {
 
     app.post('/api/order/luu-tam', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = getReqBranchId(req);
         const {
             label = null,
             maKH = null,
@@ -1193,154 +1275,80 @@ function registerFohPhase1Routes(app, deps) {
 
         try {
             const parked = await chayGiaoDich(async (client) => {
-                let hdRes;
-                await client.query('SAVEPOINT sp_ins_parked_hd');
-                try {
-                    hdRes = await client.query(
-                        `INSERT INTO HoaDon (MaNV, MaKH, TrangThaiTT, lifecycle_status, TenantId, LoaiDonHang, TenKhachVangLai, DiaChiGiao)
-                         VALUES ($1, $2, -1, 'PARKED', $3, $4, $5, $6)
-                         RETURNING MaHoaDon, ThoiGianTao`,
-                        [
-                            req.user.maNV,
-                            maKH || null,
-                            tenantId,
-                            ['TAI_QUAN', 'MANG_DI', 'GIAO_HANG', 'APP_SAN'].includes(loaiDonHang) ? loaiDonHang : 'MANG_DI',
-                            label ? String(label).trim().slice(0, 100) : null,
-                            diaChiGiao ? String(diaChiGiao).trim().slice(0, 500) : null,
-                        ]
-                    );
-                    await client.query('RELEASE SAVEPOINT sp_ins_parked_hd');
-                } catch {
-                    await client.query('ROLLBACK TO SAVEPOINT sp_ins_parked_hd').catch(() => {});
-                    hdRes = await client.query(
-                        `INSERT INTO HoaDon (MaNV, MaKH, TrangThaiTT, TenantId, LoaiDonHang, TenKhachVangLai, DiaChiGiao)
-                         VALUES ($1, $2, -1, $3, $4, $5, $6)
-                         RETURNING MaHoaDon, ThoiGianTao`,
-                        [
-                            req.user.maNV,
-                            maKH || null,
-                            tenantId,
-                            ['TAI_QUAN', 'MANG_DI', 'GIAO_HANG', 'APP_SAN'].includes(loaiDonHang) ? loaiDonHang : 'MANG_DI',
-                            label ? String(label).trim().slice(0, 100) : null,
-                            diaChiGiao ? String(diaChiGiao).trim().slice(0, 500) : null,
-                        ]
-                    );
+                if (typeof resolveDraftCartLines !== 'function') {
+                    throw new Error('resolveDraftCartLines helper missing');
                 }
+                const resolvedCart = await resolveDraftCartLines(client, {
+                    tenantId,
+                    branchId,
+                    danhSachMon,
+                    vaiTro: req.user?.vaiTro,
+                });
+
+                const hdRes = await client.query(
+                    `INSERT INTO HoaDon (MaNV, MaKH, TrangThaiTT, lifecycle_status, TenantId, BranchId, LoaiDonHang, TenKhachVangLai, DiaChiGiao, TongTien, ThanhTien, TongTienThanhToan)
+                     VALUES ($1, $2, -1, 'PARKED', $3, $4, $5, $6, $7, $8, $8, $8)
+                     RETURNING MaHoaDon, ThoiGianTao`,
+                    [
+                        req.user.maNV,
+                        maKH || null,
+                        tenantId,
+                        branchId,
+                        ['TAI_QUAN', 'MANG_DI', 'GIAO_HANG', 'APP_SAN'].includes(loaiDonHang) ? loaiDonHang : 'MANG_DI',
+                        label ? String(label).trim().slice(0, 100) : null,
+                        diaChiGiao ? String(diaChiGiao).trim().slice(0, 500) : null,
+                        resolvedCart.tongTamTinh,
+                    ]
+                );
                 const maHoaDon = hdRes.rows[0].mahoadon;
 
-                // Tra cứu giá dự phòng từ SanPham_Size nếu client thiếu donGia (chống lưu 0đ)
-                const maMonList = [...new Set(danhSachMon.map((x) => x?.maMon).filter(Boolean))];
-                const fallbackPriceMap = new Map();
-                const fallbackNameMap = new Map();
-                if (maMonList.length > 0) {
-                    const pRes = await client.query(
-                        `SELECT sz.MaMon, sz.KichThuoc, sz.GiaBan, sp.TenMon
-                           FROM SanPham_Size sz
-                           JOIN SanPham sp ON sp.MaMon = sz.MaMon
-                          WHERE COALESCE(sp.TenantId, 'DEFAULT') = $2
-                            AND sz.MaMon = ANY($1::varchar[])`,
-                        [maMonList, tenantId]
+                for (const line of resolvedCart.resolvedLines) {
+                    const cIns = await client.query(
+                        `INSERT INTO ChiTietHoaDon
+                            (MaHoaDon, MaMon, TenMonSnapshot, TenMonTuyChinh, KichThuoc, SoLuong, DonGia, GiaModifiers,
+                             ModifiersSnapshot, TrongLuongGram, GhiChu, TrangThaiPhaChe, IsTakeaway, CourseNo, FireStatus)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, 'ChoPhaChe', $12, $13, 'HELD')
+                         RETURNING MaCTHD`,
+                        [
+                            maHoaDon,
+                            line.maMon,
+                            line.tenMon,
+                            line.tenMonTuyChinh,
+                            line.kichThuoc,
+                            line.soLuong,
+                            line.donGia,
+                            line.giaModifiers,
+                            JSON.stringify(line.modifiersSnapshot || []),
+                            line.trongLuongGram,
+                            line.ghiChu,
+                            line.isTakeaway,
+                            line.courseNo,
+                        ]
                     );
-                    for (const pr of pRes.rows) {
-                        fallbackPriceMap.set(`${pr.mamon}|${pr.kichthuoc}`, Number(pr.giaban || 0));
-                        fallbackNameMap.set(pr.mamon, pr.tenmon);
-                    }
-                }
-
-                let tongTamTinhSaved = 0;
-                for (const m of danhSachMon) {
-                    const qty = Math.max(1, Math.floor(Number(m.soLuong || 1)));
-                    const sz = m.kichThuoc || 'M';
-                    const resolvedDonGia =
-                        m.donGia !== undefined && m.donGia !== null && Number(m.donGia) > 0
-                            ? Number(m.donGia)
-                            : fallbackPriceMap.get(`${m.maMon}|${sz}`) ?? Number(m.donGia || 0);
-                    const resolvedGiaMods = Number(m.giaModifiers || 0);
-                    const resolvedTenMon = m.tenMon || fallbackNameMap.get(m.maMon) || m.maMon;
-                    const resolvedWeight =
-                        m.trongLuongGram !== undefined && m.trongLuongGram !== null && Number(m.trongLuongGram) > 0
-                            ? Number(m.trongLuongGram)
-                            : null;
-                    const resolvedCustomName = m.tenMonTuyChinh ? String(m.tenMonTuyChinh).trim().slice(0, 160) : null;
-                    const resolvedMaCombo = m.maCombo ? String(m.maCombo).trim().slice(0, 64) : null;
-                    const resolvedTenCombo = m.tenComboSnapshot ? String(m.tenComboSnapshot).trim().slice(0, 160) : null;
-
-                    let cIns;
-                    await client.query('SAVEPOINT sp_ins_parked_cthd');
-                    try {
-                        cIns = await client.query(
-                            `INSERT INTO ChiTietHoaDon
-                                (MaHoaDon, MaMon, TenMonSnapshot, TenMonTuyChinh, KichThuoc, SoLuong, DonGia, GiaModifiers,
-                                 ModifiersSnapshot, TrongLuongGram, MaCombo, TenComboSnapshot,
-                                 GhiChu, TrangThaiPhaChe, IsTakeaway, CourseNo, FireStatus)
-                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, 'ChoPhaChe', $14, $15, 'HELD')
-                             RETURNING MaCTHD`,
-                            [
-                                maHoaDon,
-                                m.maMon,
-                                resolvedTenMon,
-                                resolvedCustomName,
-                                sz,
-                                qty,
-                                resolvedDonGia,
-                                resolvedGiaMods,
-                                JSON.stringify(Array.isArray(m.modifiers) ? m.modifiers : []),
-                                resolvedWeight,
-                                resolvedMaCombo,
-                                resolvedTenCombo,
-                                m.ghiChu ? String(m.ghiChu).slice(0, 255) : null,
-                                Boolean(m.isTakeaway),
-                                Math.max(1, Math.floor(Number(m.courseNo || 1))),
-                            ]
-                        );
-                        await client.query('RELEASE SAVEPOINT sp_ins_parked_cthd');
-                    } catch {
-                        await client.query('ROLLBACK TO SAVEPOINT sp_ins_parked_cthd').catch(() => {});
-                        cIns = await client.query(
-                            `INSERT INTO ChiTietHoaDon
-                                (MaHoaDon, MaMon, TenMonSnapshot, KichThuoc, SoLuong, DonGia, GiaModifiers,
-                                 ModifiersSnapshot, GhiChu, TrangThaiPhaChe, IsTakeaway, CourseNo, FireStatus)
-                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, 'ChoPhaChe', $10, $11, 'HELD')
-                             RETURNING MaCTHD`,
-                            [
-                                maHoaDon,
-                                m.maMon,
-                                resolvedTenMon,
-                                sz,
-                                qty,
-                                resolvedDonGia,
-                                resolvedGiaMods,
-                                JSON.stringify(Array.isArray(m.modifiers) ? m.modifiers : []),
-                                m.ghiChu ? String(m.ghiChu).slice(0, 255) : null,
-                                Boolean(m.isTakeaway),
-                                Math.max(1, Math.floor(Number(m.courseNo || 1))),
-                            ]
-                        );
-                    }
-                    tongTamTinhSaved += (resolvedDonGia + resolvedGiaMods) * qty;
                     const maCTHD = cIns.rows[0].macthd;
-                    for (const tp of m.toppings || []) {
-                        if (!tp?.maTopping) continue;
-                        const perCup = Math.max(1, Math.floor(Number(tp.soLuongMoiLy ?? tp.soLuong ?? 1)));
-                        const tpPrice = Number(tp.donGia || 0);
-                        tongTamTinhSaved += tpPrice * perCup * qty;
+                    for (const tp of line.toppings) {
                         await client.query(
                             `INSERT INTO ChiTietHoaDon_Topping
                                 (MaCTHD, MaTopping, TenToppingSnapshot, SoLuong, SoLuongMoiLy, DonGia)
                              VALUES ($1, $2, $3, $4, $5, $6)`,
-                            [maCTHD, tp.maTopping, tp.tenTopping || null, perCup * qty, perCup, tpPrice]
+                            [maCTHD, tp.maTopping, tp.tenTopping, tp.soLuong, tp.soLuongMoiLy, tp.donGia]
                         );
                     }
                 }
-                return { maHoaDon, tongTamTinh: tongTamTinhSaved, thoiGianTao: hdRes.rows[0].thoigiantao };
+                return {
+                    maHoaDon,
+                    branchId,
+                    tongTamTinh: resolvedCart.tongTamTinh,
+                    thoiGianTao: hdRes.rows[0].thoigiantao,
+                };
             }, tenantId);
 
             emitToBranch(io, {
                 tenantId,
-                branchId: req.body?.branchId || req.user?.branchId || 'DEFAULT',
+                branchId: parked.branchId,
                 roles: ['POS'],
                 event: 'PARKED_ORDERS_UPDATED',
-                payload: { maHoaDon: parked.maHoaDon },
+                payload: { maHoaDon: parked.maHoaDon, branchId: parked.branchId },
             });
             res.status(201).json({
                 message: `⏸️ Đã lưu tạm đơn #${parked.maHoaDon} lên máy chủ (khôi phục được từ mọi máy POS)!`,
@@ -1353,17 +1361,22 @@ function registerFohPhase1Routes(app, deps) {
 
     app.post('/api/order/:maHoaDon/khoi-phuc-tam', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = getReqBranchId(req);
         const { maHoaDon } = req.params;
         try {
             const restored = await chayGiaoDich(async (client) => {
                 const hdRes = await client.query(
-                    `SELECT MaHoaDon, TrangThaiTT, MaKH, LoaiDonHang, TenKhachVangLai, DiaChiGiao
+                    `SELECT MaHoaDon, TrangThaiTT, MaKH, LoaiDonHang, TenKhachVangLai, DiaChiGiao,
+                            COALESCE(NULLIF(BranchId, ''), 'DEFAULT') AS BranchId
                        FROM HoaDon
                       WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
                       FOR UPDATE`,
                     [maHoaDon, tenantId]
                 );
                 if (hdRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy đơn lưu tạm!');
+                if (hdRes.rows[0].branchid !== branchId && Number(req.user?.vaiTro) !== 1) {
+                    throw new LoiNghiepVu(403, 'Không thể khôi phục đơn lưu tạm của chi nhánh khác!');
+                }
                 if (Number(hdRes.rows[0].trangthaitt) !== -1) {
                     throw new LoiNghiepVu(409, 'Đơn lưu tạm này đã được khôi phục bởi máy khác!');
                 }
@@ -1378,6 +1391,7 @@ function registerFohPhase1Routes(app, deps) {
 
                 return {
                     maHoaDon,
+                    branchId: hdRes.rows[0].branchid,
                     loaiDonHang: hdRes.rows[0].loaidonhang || 'MANG_DI',
                     tenKhachVangLai: hdRes.rows[0].tenkhachvanglai || '',
                     diaChiGiao: hdRes.rows[0].diachigiao || '',
@@ -1416,10 +1430,10 @@ function registerFohPhase1Routes(app, deps) {
 
             emitToBranch(io, {
                 tenantId,
-                branchId: req.body?.branchId || req.user?.branchId || 'DEFAULT',
+                branchId: restored.branchId,
                 roles: ['POS'],
                 event: 'PARKED_ORDERS_UPDATED',
-                payload: { maHoaDon },
+                payload: { maHoaDon, branchId: restored.branchId },
             });
             res.json({ message: `▶️ Đã khôi phục đơn tạm #${maHoaDon} về giỏ hàng!`, ...restored });
         } catch (error) {
@@ -1429,28 +1443,34 @@ function registerFohPhase1Routes(app, deps) {
 
     app.delete('/api/order/:maHoaDon/luu-tam', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = getReqBranchId(req);
         const { maHoaDon } = req.params;
         try {
-            await chayGiaoDich(async (client) => {
+            const deletedBranch = await chayGiaoDich(async (client) => {
                 const hdRes = await client.query(
-                    `SELECT MaHoaDon FROM HoaDon WHERE MaHoaDon = $1 AND TrangThaiTT = -1 AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE`,
+                    `SELECT MaHoaDon, COALESCE(NULLIF(BranchId, ''), 'DEFAULT') AS BranchId
+                       FROM HoaDon WHERE MaHoaDon = $1 AND TrangThaiTT = -1 AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE`,
                     [maHoaDon, tenantId]
                 );
                 if (hdRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy đơn lưu tạm!');
+                if (hdRes.rows[0].branchid !== branchId && Number(req.user?.vaiTro) !== 1) {
+                    throw new LoiNghiepVu(403, 'Không thể xóa đơn lưu tạm của chi nhánh khác!');
+                }
                 await client.query(
                     `DELETE FROM ChiTietHoaDon_Topping WHERE MaCTHD IN (SELECT MaCTHD FROM ChiTietHoaDon WHERE MaHoaDon = $1)`,
                     [maHoaDon]
                 );
                 await client.query(`DELETE FROM ChiTietHoaDon WHERE MaHoaDon = $1`, [maHoaDon]);
                 await client.query(`DELETE FROM HoaDon WHERE MaHoaDon = $1 AND TrangThaiTT = -1`, [maHoaDon]);
+                return hdRes.rows[0].branchid;
             }, tenantId);
 
             emitToBranch(io, {
                 tenantId,
-                branchId: req.body?.branchId || req.user?.branchId || 'DEFAULT',
+                branchId: deletedBranch,
                 roles: ['POS'],
                 event: 'PARKED_ORDERS_UPDATED',
-                payload: { maHoaDon },
+                payload: { maHoaDon, branchId: deletedBranch },
             });
             res.json({ message: `Đã xóa đơn lưu tạm #${maHoaDon}!` });
         } catch (error) {
@@ -1486,7 +1506,8 @@ function registerFohPhase1Routes(app, deps) {
         try {
             const ketQua = await chayGiaoDich(async (client) => {
                 const srcHdRes = await client.query(
-                    `SELECT MaHoaDon, TrangThaiTT, COALESCE(DaInTamTinh, FALSE) AS DaInTamTinh, COALESCE(Version, 1) AS Version
+                    `SELECT MaHoaDon, TrangThaiTT, COALESCE(DaInTamTinh, FALSE) AS DaInTamTinh, COALESCE(Version, 1) AS Version,
+                            COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), '') AS BranchId
                        FROM HoaDon
                       WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
                       FOR UPDATE`,
@@ -1498,6 +1519,7 @@ function registerFohPhase1Routes(app, deps) {
                 }
 
                 const srcDaInTamTinh = Boolean(srcHdRes.rows[0].daintamtinh);
+                const srcBranchId = srcHdRes.rows[0].branchid || req.user?.branchId || null;
                 let prebillApprover = null;
                 if (srcDaInTamTinh) {
                     const hasPerm =
@@ -1508,7 +1530,7 @@ function registerFohPhase1Routes(app, deps) {
                     } else {
                         const mgr =
                             managerPin && typeof xacThucPinQuanLy === 'function'
-                                ? await xacThucPinQuanLy(client, tenantId, managerPin, req.ip, maNVDuyet, 'order.item.void_approve')
+                                ? await xacThucPinQuanLy(client, tenantId, managerPin, req.ip, maNVDuyet, 'order.item.void_approve', srcBranchId)
                                 : null;
                         if (!mgr) {
                             throw new LoiNghiepVu(
@@ -1544,7 +1566,7 @@ function registerFohPhase1Routes(app, deps) {
 
                 if (toMaBan) {
                     const bRes = await client.query(
-                        `SELECT MaBan, TenBan, TrangThai FROM Ban
+                        `SELECT MaBan, TenBan, TrangThai, COALESCE(NULLIF(BranchId, ''), 'DEFAULT') AS BranchId FROM Ban
                           WHERE MaBan = $1 AND DaXoa = FALSE AND COALESCE(TenantId, 'DEFAULT') = $2
                           FOR UPDATE`,
                         [toMaBan, tenantId]
@@ -1558,13 +1580,14 @@ function registerFohPhase1Routes(app, deps) {
                         }
                         destMaHoaDon = openOnDest;
                     } else {
-                        // Bàn đích trống -> tự động mở hóa đơn mới gắn toMaBan!
+                        // Bàn đích trống -> tự động mở hóa đơn mới gắn toMaBan (cùng BranchId)!
                         const { seq, soThuTuHienThi } = await capSoThuTuNgayKhongTrung(client, tenantId);
+                        const branchForNewHd = normalizeBranchId(bRes.rows[0].branchid || getReqBranchId(req));
                         const newHd = await client.query(
-                            `INSERT INTO HoaDon (MaNV, TrangThaiTT, TenantId, SoThuTuNgay, SoThuTuHienThi, LoaiDonHang, ThoiGianMoBan)
-                             VALUES ($1, 0, $2, $3, $4, 'TAI_QUAN', CURRENT_TIMESTAMP)
+                            `INSERT INTO HoaDon (MaNV, TrangThaiTT, TenantId, BranchId, SoThuTuNgay, SoThuTuHienThi, LoaiDonHang, ThoiGianMoBan)
+                             VALUES ($1, 0, $2, $3, $4, $5, 'TAI_QUAN', CURRENT_TIMESTAMP)
                              RETURNING MaHoaDon`,
-                            [req.user.maNV, tenantId, seq, soThuTuHienThi]
+                            [req.user.maNV, tenantId, branchForNewHd, seq, soThuTuHienThi]
                         );
                         destMaHoaDon = newHd.rows[0].mahoadon;
                         await client.query(`INSERT INTO HoaDon_Ban (MaHoaDon, MaBan) VALUES ($1, $2)`, [
@@ -1610,6 +1633,10 @@ function registerFohPhase1Routes(app, deps) {
                             COALESCE(ModifiersSnapshot, '[]'::jsonb) AS ModifiersSnapshot,
                             COALESCE(ChietKhauMon, 0) AS ChietKhauMon,
                             COALESCE(LaMonTang, FALSE) AS LaMonTang, LyDoTang,
+                            to_jsonb(ChiTietHoaDon)->>'combogroupuid' AS ComboGroupUid,
+                            to_jsonb(ChiTietHoaDon)->>'macombo' AS MaCombo,
+                            to_jsonb(ChiTietHoaDon)->>'tencombosnapshot' AS TenComboSnapshot,
+                            COALESCE((to_jsonb(ChiTietHoaDon)->>'giagocniemyet')::numeric, DonGia) AS GiaGocNiemYet,
                             COALESCE(DotGoi, 1) AS DotGoi, COALESCE(IsTakeaway, FALSE) AS IsTakeaway,
                             COALESCE(CourseNo, 1) AS CourseNo, COALESCE(FireStatus, 'FIRED') AS FireStatus, FiredAt,
                             GhiChu, TrangThaiPhaChe, ThoiGianGoi
@@ -1618,6 +1645,31 @@ function registerFohPhase1Routes(app, deps) {
                       ORDER BY MaCTHD FOR UPDATE`,
                     [fromMaHoaDon]
                 );
+
+                // [FS-060 / A2-008] Chặn phá vỡ / tách lẻ Combo qua chuyen-mon
+                const touchedCombos = new Set();
+                for (const r of cthdRes.rows) {
+                    if (reqMap.has(String(r.macthd)) && r.combogroupuid && String(r.combogroupuid).trim() !== '') {
+                        touchedCombos.add(String(r.combogroupuid));
+                    }
+                }
+                for (const comboUid of touchedCombos) {
+                    const allComboRows = cthdRes.rows.filter((r) => String(r.combogroupuid || '') === comboUid);
+                    const movedAllWhole = allComboRows.every((r) => {
+                        const idStr = String(r.macthd);
+                        if (!reqMap.has(idStr)) return false;
+                        const reqQty = reqMap.get(idStr);
+                        const origQty = Math.max(1, Number(r.soluong || 1));
+                        return reqQty === null || reqQty >= origQty;
+                    });
+                    if (!movedAllWhole) {
+                        throw new LoiNghiepVu(
+                            409,
+                            'Không thể chuyển lẻ từng món trong cùng một Combo! Vui lòng chuyển trọn bộ tất cả món thuộc Combo đó.',
+                            { maLoi: 'CANNOT_SPLIT_COMBO_PARTIAL', code: 'CANNOT_SPLIT_COMBO_PARTIAL', comboGroupUid: comboUid }
+                        );
+                    }
+                }
 
                 let movedCups = 0;
                 const transferredIds = [];
@@ -1758,6 +1810,19 @@ function registerFohPhase1Routes(app, deps) {
                     ghiAuditLog,
                     kiemTraHopLeKhuyenMai,
                 });
+
+                // [FS-112] Hủy các bản ghi hoadon_chiatien UNPAID của hóa đơn nguồn sau khi chuyển món
+                await client.query('SAVEPOINT sp_move_item_cancel_chiatien');
+                try {
+                    await client.query(
+                        `UPDATE hoadon_chiatien SET trangthai = 'CANCELLED'
+                          WHERE tenantid = $1 AND mahoadon = $2 AND trangthai = 'UNPAID'`,
+                        [tenantId, String(fromMaHoaDon)]
+                    );
+                    await client.query('RELEASE SAVEPOINT sp_move_item_cancel_chiatien');
+                } catch {
+                    await client.query('ROLLBACK TO SAVEPOINT sp_move_item_cancel_chiatien').catch(() => {});
+                }
 
                 // Edge Case dọn bàn nguồn: Nếu hóa đơn nguồn không còn món hoạt động nào & chưa có Order_Payments -> đóng sạch (TrangThaiTT = 3) & giải phóng bàn về 1=Trống + xoay QrToken!
                 const remainRes = await client.query(

@@ -23,6 +23,7 @@ const {
     lam3,
     docKhoaIdempotency,
     detectOfflineClockDrift,
+    xacThucOfflineSyncProof,
 } = require('../../core/auditAndSecurity');
 const {
     emitToBranch,
@@ -78,6 +79,7 @@ function registerOrdersDomain(app, deps) {
         runtimeFlags,
         chayGiaoDich,
         qTenant,
+        resolveAuthorizedBranchId,
         kiemTraToken,
         kiemTraHanSuDung,
         kiemTraHanMucDonThang,
@@ -105,6 +107,54 @@ function registerOrdersDomain(app, deps) {
         doiTrangThaiMon,
         kiemTraVaPhatAllStationsReady,
     } = deps;
+
+    // [Batch 2.1 — FS-017] Whitelist nguồn xác nhận hợp lệ từ POS client & chứng thực X-Offline-Sync
+    const POS_ALLOWED_CONFIRM_SOURCES = new Set([
+        'POS_MANUAL',
+        'POS_MANUAL_PROVISIONAL',
+        'POS_QUICK_CHECKOUT',
+        'POS_OFFLINE_SYNC',
+    ]);
+
+    function assertPosConfirmationSource(rawSource) {
+        if (rawSource === undefined || rawSource === null || String(rawSource).trim() === '') {
+            return null;
+        }
+        const clean = String(rawSource).trim().toUpperCase();
+        if (!POS_ALLOWED_CONFIRM_SOURCES.has(clean)) {
+            throw new LoiNghiepVu(
+                403,
+                `Không được phép sử dụng nguồn xác nhận "${clean}" từ POS client!`,
+                { code: 'FORBIDDEN_CONFIRMATION_SOURCE', maLoi: 'FORBIDDEN_CONFIRMATION_SOURCE' }
+            );
+        }
+        return clean;
+    }
+
+    function validateOfflineSyncHeader(req, { tenantId, maNV, branchId = null }) {
+        const laOfflineSync = req.get('X-Offline-Sync') === '1';
+        if (!laOfflineSync) return false;
+        const proofToken = req.get('X-Offline-Proof');
+        const check = xacThucOfflineSyncProof(proofToken, { maNV, tenantId, branchId });
+        if (!check.ok) {
+            throw new LoiNghiepVu(
+                403,
+                'Header X-Offline-Sync không có chứng thực phiên Offline hợp lệ (X-Offline-Proof)!',
+                { code: 'INVALID_OFFLINE_SYNC_PROOF', maLoi: 'INVALID_OFFLINE_SYNC_PROOF', reason: check.reason }
+            );
+        }
+        const offlineClientId = req.body?.offlineClientId ? String(req.body.offlineClientId).trim() : '';
+        const offlineCreatedAt = req.body?.offlineCreatedAt ? String(req.body.offlineCreatedAt).trim() : '';
+        const createdMs = Date.parse(offlineCreatedAt);
+        if (!offlineClientId || !Number.isFinite(createdMs) || createdMs > Date.now() + 60 * 1000) {
+            throw new LoiNghiepVu(
+                403,
+                'Đồng bộ Offline bắt buộc kèm offlineClientId và offlineCreatedAt hợp lệ!',
+                { code: 'INVALID_OFFLINE_SYNC_METADATA', maLoi: 'INVALID_OFFLINE_SYNC_METADATA' }
+            );
+        }
+        return true;
+    }
 
 // ==========================================
 // PHÂN HỆ: BÁN HÀNG & THU NGÂN (POS)
@@ -224,6 +274,8 @@ async function handleCreateOrAppendOrder(req, res) {
         maKH = null,
         soTheRung = null,
         loaiDonHang = null,
+        channel: reqChannel = null,
+        priceChannel: reqPriceChannel = null,
         tenKhachVangLai = null,
         diaChiGiao = null,
         soKhach = 1,
@@ -261,6 +313,13 @@ async function handleCreateOrAppendOrder(req, res) {
     const clientOrderUid = req.body?.clientOrderUid
         ? String(req.body.clientOrderUid).trim().slice(0, 64)
         : khoaIdem || null;
+
+    let laOfflineSync = false;
+    try {
+        laOfflineSync = validateOfflineSyncHeader(req, { tenantId: tId, maNV, branchId: req.user?.branchId || null });
+    } catch (err) {
+        return guiLoi(res, err, 'Lỗi xác thực X-Offline-Sync:');
+    }
 
     // [Phân hệ 2 - Khóa Idempotency 2 pha] Chiếm khóa PROCESSING ngoài giao dịch chính để chặn bấm đúp 50ms!
     let idemLocked = false;
@@ -307,7 +366,6 @@ async function handleCreateOrAppendOrder(req, res) {
 
     try {
         const ketQua = await chayGiaoDich(async (client) => {
-            const laOfflineSync = req.get('X-Offline-Sync') === '1';
             const caInfo = await layCaChoGiaoDichOffline(client, {
                 tenantId: tId,
                 maCaGoc: req.body?.maCaThuNganGoc || null,
@@ -325,6 +383,7 @@ async function handleCreateOrAppendOrder(req, res) {
                 maKH,
                 soTheRung,
                 loaiDonHang,
+                priceChannel: reqPriceChannel || reqChannel || null,
                 tenKhachVangLai,
                 diaChiGiao,
                 soKhach,
@@ -602,6 +661,13 @@ app.post('/api/order/quick-checkout', kiemTraToken, choPhepVaiTro(1, 4), kiemTra
         ? String(req.body.clientOrderUid).trim().slice(0, 64)
         : khoaIdem || null;
 
+    let laOfflineSync = false;
+    try {
+        laOfflineSync = validateOfflineSyncHeader(req, { tenantId: tId, maNV, branchId: req.user?.branchId || null });
+    } catch (err) {
+        return guiLoi(res, err, 'Lỗi xác thực X-Offline-Sync (Quick Checkout):');
+    }
+
     let idemLocked = false;
     if (dungIdem) {
         try {
@@ -640,7 +706,6 @@ app.post('/api/order/quick-checkout', kiemTraToken, choPhepVaiTro(1, 4), kiemTra
 
     try {
         const ketQua = await chayGiaoDich(async (client) => {
-            const laOfflineSync = req.get('X-Offline-Sync') === '1';
             const clockCheckQc = laOfflineSync ? detectOfflineClockDrift(req.body?.offlineCreatedAt) : { tampered: false };
             const caInfo = await layCaChoGiaoDichOffline(client, {
                 tenantId: tId,
@@ -866,6 +931,20 @@ app.post('/api/order/quick-checkout', kiemTraToken, choPhepVaiTro(1, 4), kiemTra
             event: 'HOADON_DA_TT',
             payload: { maHoaDon: ketQua.hoaDon.maHoaDon },
         });
+        if (maBan) {
+            emitToBranch(io, {
+                tenantId: tId,
+                branchId: resolvedBranchId,
+                roles: ['POS', 'WAITER'],
+                event: 'BAN_THAY_DOI',
+                payload: {
+                    loai: 'QUICK_CHECKOUT',
+                    maBan,
+                    trangThai: 3,
+                    maHoaDon: ketQua.hoaDon.maHoaDon,
+                },
+            });
+        }
         void kiemTraCanhBaoTanSuatGianLan(pool, {
             tenantId: tId,
             maCaThuNgan: ketQua.hoaDon?.maCaThuNgan || null,
@@ -901,12 +980,23 @@ app.get('/api/hoadon/dangmo', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, 
                    COALESCE((SELECT SUM(c.SoLuong)
                                FROM ChiTietHoaDon c
                               WHERE c.MaHoaDon = hd.MaHoaDon AND c.TrangThaiPhaChe <> 'DaHuy'), 0) AS TongLy,
-                   COALESCE((SELECT SUM(c.SoLuong * c.DonGia - COALESCE(c.GiaGiam, 0))
-                               FROM ChiTietHoaDon c
-                              WHERE c.MaHoaDon = hd.MaHoaDon AND c.TrangThaiPhaChe <> 'DaHuy'), 0)
-                   + COALESCE((SELECT SUM(tp.SoLuong * tp.DonGia)
-                                 FROM ChiTietHoaDon c2 JOIN ChiTietHoaDon_Topping tp ON tp.MaCTHD = c2.MaCTHD
-                                WHERE c2.MaHoaDon = hd.MaHoaDon AND c2.TrangThaiPhaChe <> 'DaHuy'), 0) AS TongTamTinh
+                   GREATEST(0,
+                       COALESCE((SELECT SUM(
+                           CASE WHEN COALESCE(c.LaMonTang, FALSE) = TRUE THEN 0
+                                ELSE GREATEST(0, c.SoLuong * (c.DonGia + COALESCE(c.GiaModifiers, 0)) - COALESCE(c.GiaGiam, 0) - COALESCE(c.ChietKhauMon, 0))
+                           END
+                       )
+                                   FROM ChiTietHoaDon c
+                                  WHERE c.MaHoaDon = hd.MaHoaDon AND c.TrangThaiPhaChe <> 'DaHuy'), 0)
+                       + COALESCE((SELECT SUM(tp.SoLuong * tp.DonGia)
+                                     FROM ChiTietHoaDon c2 JOIN ChiTietHoaDon_Topping tp ON tp.MaCTHD = c2.MaCTHD
+                                    WHERE c2.MaHoaDon = hd.MaHoaDon AND c2.TrangThaiPhaChe <> 'DaHuy'), 0)
+                       - COALESCE(hd.TienGiamKM, 0)
+                       - COALESCE(hd.TienGiamDiem, 0)
+                       + COALESCE(hd.PhiDongGoi, 0)
+                       + COALESCE(hd.TienPhiPhucVu, 0)
+                       + CASE WHEN UPPER(COALESCE(hd.CachTinhThue, 'INCLUDED')) = 'EXCLUDED' THEN COALESCE(hd.TienThueVAT, 0) ELSE 0 END
+                   ) AS TongTamTinh
               FROM HoaDon hd
               LEFT JOIN KhachHang kh ON kh.MaKH = hd.MaKH
              WHERE hd.TrangThaiTT = 0 AND COALESCE(hd.TenantId, 'DEFAULT') = $1
@@ -931,13 +1021,24 @@ app.get('/api/hoadon/dangmo', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, 
 // [P0] Lịch sử hóa đơn đã thanh toán / hoàn tiền trong ngày (phục vụ Đổi món / Hoàn tiền sau thanh toán)
 app.get('/api/hoadon/lichsu', kiemTraToken, choPhepVaiTro(1, 4), async (req, res) => {
     const tenantId = layTenantId(req);
+    const branchId = resolveAuthorizedBranchId(req);
+    const canViewXReport = Number(req.user?.vaiTro) === 1 || coQuyenHan(req.user, 'shift.view_x_report');
     const isManager = Number(req.user?.vaiTro) === 1;
     const ngay = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query?.ngay || '')) ? req.query.ngay : ngayHomNayVN();
     try {
+        const branchFilter = !isManager || req.query?.branchId ? branchId : null;
         const [r, openShiftRes] = await Promise.all([
             qTenant(req, `
                 SELECT hd.MaHoaDon, hd.SoThuTuNgay, hd.TrangThaiTT, hd.PhuongThucTT, hd.TongTienThanhToan,
                        hd.ThoiGianTao, hd.ThoiGianThanhToan, hd.MaCaThuNgan,
+                       COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') AS BranchId,
+                       EXISTS (
+                           SELECT 1
+                             FROM Order_Payments op
+                            WHERE op.MaHoaDon = hd.MaHoaDon::text
+                              AND op.TrangThai = 'PAID'
+                              AND UPPER(op.PhuongThucTT) = 'TIEN_MAT'
+                       ) AS HasCashPayment,
                        COALESCE(to_jsonb(kh)->>'tenkh', to_jsonb(kh)->>'hoten') AS TenKH,
                        (SELECT string_agg(b.TenBan, ', ' ORDER BY b.TenBan)
                           FROM HoaDon_Ban hb JOIN Ban b ON b.MaBan = hb.MaBan
@@ -946,13 +1047,14 @@ app.get('/api/hoadon/lichsu', kiemTraToken, choPhepVaiTro(1, 4), async (req, res
                   FROM HoaDon hd
                   LEFT JOIN KhachHang kh ON kh.MaKH = hd.MaKH
                  WHERE COALESCE(hd.TenantId, 'DEFAULT') = $1
+                   AND ($3::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $3::text)
                    AND hd.TrangThaiTT IN (1, 2)
                    AND COALESCE(hd.ThoiGianThanhToan, hd.ThoiGianTao) >= ($2::timestamp AT TIME ZONE '${VN_TZ}')
                    AND COALESCE(hd.ThoiGianThanhToan, hd.ThoiGianTao) < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
                  ORDER BY COALESCE(hd.ThoiGianThanhToan, hd.ThoiGianTao) DESC
                  LIMIT 50
-            `, [tenantId, ngay]),
-            isManager
+            `, [tenantId, ngay, branchFilter]),
+            canViewXReport
                 ? Promise.resolve({ rows: [] })
                 : qTenant(
                       req,
@@ -962,14 +1064,20 @@ app.get('/api/hoadon/lichsu', kiemTraToken, choPhepVaiTro(1, 4), async (req, res
         ]);
         const openShiftIds = new Set(openShiftRes.rows.map((s) => String(s.macathungan)));
         res.json(r.rows.map((row) => {
-            // [Wave 1 — P0-07] Bịt rò rỉ Blind Drop: ẩn số tiền đơn TIỀN MẶT thuộc ca đang mở đối với vai trò Thu ngân
+            // [Wave 1 — P0-07 + Batch 3.2 FS-058] Blind Drop: ẩn số tiền mặt cho cả đơn TIEN_MAT và HON_HOP có tiền mặt thuộc ca đang mở
+            const ptttUpper = String(row.phuongthuctt || '').toUpperCase();
+            const hasCash =
+                ptttUpper === 'TIEN_MAT' ||
+                ptttUpper === 'HON_HOP' ||
+                Boolean(row.hascashpayment);
             const isMaskedCash =
-                !isManager &&
+                !canViewXReport &&
                 row.macathungan !== null &&
                 openShiftIds.has(String(row.macathungan)) &&
-                String(row.phuongthuctt || '').toUpperCase() === 'TIEN_MAT';
+                hasCash;
             return {
                 maHoaDon: row.mahoadon,
+                branchId: row.branchid,
                 soThuTuNgay: row.sothutungay ? Number(row.sothutungay) : null,
                 trangThaiTT: row.trangthaitt,
                 daHoanTien: row.trangthaitt === 2,
@@ -1005,6 +1113,7 @@ app.post('/api/order/huy-mon', kiemTraToken, choPhepVaiTro(1, 4), async (req, re
             const cRes = await client.query(
                 `SELECT c.MaCTHD, c.MaHoaDon, c.MaMon, c.KichThuoc, c.SoLuong, c.DonGia, c.TrangThaiPhaChe,
                         COALESCE(c.GiaVonSnapshot, 0) AS GiaVonSnapshot,
+                        COALESCE(to_jsonb(c)->>'firestatus', 'FIRED') AS FireStatus,
                         to_jsonb(c)->>'combogroupuid' AS ComboGroupUid,
                         sp.TenMon, sp.NhomMon, to_jsonb(sp)->>'tramchebien' AS TramCheBien,
                         COALESCE((to_jsonb(sp)->>'lahangdonggoi')::boolean, FALSE) AS LaHangDongGoi,
@@ -1229,6 +1338,7 @@ app.post('/api/order/huy-mon', kiemTraToken, choPhepVaiTro(1, 4), async (req, re
 
             await ghiAuditLog(client, {
                 tenantId,
+                branchId: normalizeBranchId(item.branchid || req.user?.branchId || 'DEFAULT'),
                 maNV: req.user.maNV,
                 vaiTro: req.user.vaiTro,
                 nguoiDuyet,
@@ -1242,13 +1352,14 @@ app.post('/api/order/huy-mon', kiemTraToken, choPhepVaiTro(1, 4), async (req, re
                 batBuoc: true,
             });
 
+            const isFiredItem = String(item.firestatus || 'FIRED').toUpperCase() === 'FIRED';
             const stationVoid = suyLuanTramCheBien({
                 tramCheBien: item.tramchebien,
                 nhomMon: item.nhommon,
                 tenMon: item.tenmon,
             });
             const branchIdVoid = normalizeBranchId(item.branchid || 'DEFAULT');
-            const voidPayload = {
+            const voidPayload = isFiredItem ? {
                 maCTHD,
                 maHoaDon: item.mahoadon,
                 maMon: item.mamon,
@@ -1258,15 +1369,17 @@ app.post('/api/order/huy-mon', kiemTraToken, choPhepVaiTro(1, 4), async (req, re
                 hoanKho: thucHienHoanKho,
                 lyDo: String(lyDo).trim(),
                 requiresAck: true,
-            };
-            const logVoid = await insertKdsEventLog(client, {
-                tenantId,
-                branchId: branchIdVoid,
-                station: stationVoid,
-                eventType: 'ITEM_VOID',
-                maHoaDon: item.mahoadon,
-                payload: voidPayload,
-            });
+            } : null;
+            const logVoid = isFiredItem
+                ? await insertKdsEventLog(client, {
+                      tenantId,
+                      branchId: branchIdVoid,
+                      station: stationVoid,
+                      eventType: 'ITEM_VOID',
+                      maHoaDon: item.mahoadon,
+                      payload: voidPayload,
+                  })
+                : { seq: null };
 
             return {
                 maHoaDon: item.mahoadon,
@@ -1281,25 +1394,28 @@ app.post('/api/order/huy-mon', kiemTraToken, choPhepVaiTro(1, 4), async (req, re
                 station: stationVoid,
                 seq: logVoid.seq,
                 voidPayload,
+                isFiredItem,
                 hoaDon: await layHoaDonChiTiet(client, item.mahoadon),
             };
         }, tenantId);
 
-        emitScopedKdsEvent(io, {
-            tenantId,
-            branchId: ketQua.branchId,
-            station: ketQua.station,
-            seq: ketQua.seq,
-            eventType: 'ITEM_VOID',
-            socketEvents: ['kds:item_voided', 'MON_BI_HUY'],
-            payload: ketQua.voidPayload,
-            includeExpo: true,
-            includeWaiter: true,
-            includePos: true,
-            legacyBaristaEvent: 'kds:item_voided',
-            legacyWaiterEvent: 'MON_BI_HUY',
-            legacyPosEvent: 'MON_BI_HUY',
-        });
+        if (ketQua.isFiredItem && ketQua.voidPayload) {
+            emitScopedKdsEvent(io, {
+                tenantId,
+                branchId: ketQua.branchId,
+                station: ketQua.station,
+                seq: ketQua.seq,
+                eventType: 'ITEM_VOID',
+                socketEvents: ['kds:item_voided', 'MON_BI_HUY'],
+                payload: ketQua.voidPayload,
+                includeExpo: true,
+                includeWaiter: true,
+                includePos: true,
+                legacyBaristaEvent: 'kds:item_voided',
+                legacyWaiterEvent: 'MON_BI_HUY',
+                legacyPosEvent: 'MON_BI_HUY',
+            });
+        }
         if (ketQua.autoVoidedOrder) {
             emitToBranch(io, {
                 tenantId,
@@ -1350,16 +1466,73 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
             ? new Set(dsMaCTHDHoan.map((id) => String(id)))
             : null;
 
-    try {
-        const ketQua = await chayGiaoDich(async (client) => {
-            const ca = await layCaDangMo(client, 'SHARE', tenantId);
-            if (!ca) throw loiChuaMoCa();
+    const khoaIdemRefund = docKhoaIdempotency(req);
+    if (khoaIdemRefund === false) {
+        return res.status(400).json({ message: 'Header Idempotency-Key không hợp lệ!' });
+    }
+    const dungIdem = Boolean(khoaIdemRefund) && runtimeFlags.idemSanSang;
+    const dauVanTay = dungIdem
+        ? crypto
+              .createHash('sha256')
+              .update(
+                  JSON.stringify({
+                      action: 'HOAN_TIEN',
+                      maHoaDon: String(maHoaDon),
+                      lyDo: cleanLyDo,
+                      phuongThucHoan,
+                      hoanKho: Boolean(hoanKho),
+                      dsMaCTHDHoan: Array.isArray(dsMaCTHDHoan) ? dsMaCTHDHoan.map((id) => String(id)).sort() : null,
+                  })
+              )
+              .digest('hex')
+        : null;
 
+    let idemLocked = false;
+    if (dungIdem) {
+        try {
+            const lock = await acquireIdempotencyLock(pool, {
+                tenantId,
+                khoaIdem: khoaIdemRefund,
+                maNV: req.user.maNV,
+                dauVanTay,
+            });
+            if (!lock.acquired) {
+                if (lock.state === 'KEY_REUSED') {
+                    return res.status(422).json({
+                        message: 'Idempotency-Key này đã được dùng cho một yêu cầu khác!',
+                        maLoi: 'IDEMPOTENCY_KEY_REUSED',
+                        code: 'IDEMPOTENCY_KEY_REUSED',
+                    });
+                }
+                if (lock.state === 'IN_FLIGHT') {
+                    return res.status(409).json({
+                        message: 'Yêu cầu hoàn tiền này đang được xử lý (PROCESSING), vui lòng chờ!',
+                        maLoi: 'IDEMPOTENCY_IN_FLIGHT',
+                        code: 'IDEMPOTENCY_IN_FLIGHT',
+                    });
+                }
+                if (lock.state === 'DONE' && lock.record) {
+                    const replayBody = lock.record.responseJson || {
+                        message: `Yêu cầu hoàn tiền hóa đơn #${maHoaDon} đã được xử lý trước đó.`,
+                        maHoaDon,
+                    };
+                    return res.status(lock.record.httpStatus || 200).json({ ...replayBody, trungLap: true });
+                }
+            }
+            idemLocked = true;
+        } catch (lockErr) {
+            return guiLoi(res, lockErr, 'Lỗi khóa Idempotency (Hoàn tiền):');
+        }
+    }
+
+    try {
+        const branchId = resolveAuthorizedBranchId(req);
+        const ketQua = await chayGiaoDich(async (client) => {
             const tuDuQuyenHoan = coQuyenHan(req.user, 'order.refund.approve');
             let nguoiDuyet = tuDuQuyenHoan ? req.user.maNV : null;
             if (!tuDuQuyenHoan) {
                 const mgr = managerPin
-                    ? await xacThucPinQuanLy(client, tenantId, managerPin, req.ip, maNVDuyet, 'order.refund.approve')
+                    ? await xacThucPinQuanLy(client, tenantId, managerPin, req.ip, maNVDuyet, 'order.refund.approve', { branchId })
                     : null;
                 if (!mgr) {
                     throw new LoiNghiepVu(
@@ -1378,6 +1551,7 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
             try {
                 hdRes = await client.query(
                     `SELECT MaHoaDon, TrangThaiTT, TongTienThanhToan, MaKH, PhuongThucTT, MaCaThuNgan,
+                            COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') AS BranchId,
                             MaKhuyenMai, COALESCE(TienGiamKM, 0) AS TienGiamKM,
                             COALESCE(DiemSuDung, 0) AS DiemSuDung, COALESCE(TienGiamDiem, 0) AS TienGiamDiem
                        FROM HoaDon
@@ -1389,7 +1563,8 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
             } catch {
                 await client.query('ROLLBACK TO SAVEPOINT sp_refund_hd_sel').catch(() => {});
                 hdRes = await client.query(
-                    `SELECT MaHoaDon, TrangThaiTT, TongTienThanhToan, MaKH, PhuongThucTT
+                    `SELECT MaHoaDon, TrangThaiTT, TongTienThanhToan, MaKH, PhuongThucTT,
+                            COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') AS BranchId
                        FROM HoaDon
                       WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
                       FOR UPDATE`,
@@ -1398,6 +1573,12 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
             }
             if (hdRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy hóa đơn!');
             const hd = hdRes.rows[0];
+            if (Number(req.user?.vaiTro) !== 1 && hd.branchid && branchId && hd.branchid !== branchId) {
+                throw new LoiNghiepVu(403, 'Không được phép hoàn tiền hóa đơn thuộc chi nhánh khác!');
+            }
+            const effectiveRefundBranchId = hd.branchid || branchId;
+            const ca = await layCaDangMo(client, 'SHARE', tenantId, { branchId: effectiveRefundBranchId });
+            if (!ca) throw loiChuaMoCa();
             if (hd.trangthaitt === 0) {
                 throw new LoiNghiepVu(409, 'Hóa đơn chưa thanh toán, vui lòng hủy trực tiếp từng món trên đơn!');
             }
@@ -1407,23 +1588,38 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
 
             const itemsRes = await client.query(
                 `SELECT c.MaCTHD, c.MaMon, c.KichThuoc, c.SoLuong, c.DonGia, COALESCE(c.GiaGiam, 0) AS GiaGiam,
+                        COALESCE((to_jsonb(c)->>'giamodifiers')::numeric, 0) AS GiaModifiers,
+                        COALESCE((to_jsonb(c)->>'chietkhaumon')::numeric, 0) AS ChietKhauMon,
+                        COALESCE((to_jsonb(c)->>'lamontang')::boolean, FALSE) AS LaMonTang,
+                        COALESCE(NULLIF(to_jsonb(c)->>'tax_category_code', ''), NULLIF(to_jsonb(sp)->>'tax_category_code', ''), 'VAT_8_FB') AS TaxCategoryCode,
                         COALESCE((
                             SELECT SUM(ctp.SoLuong * ctp.DonGia)
                               FROM ChiTietHoaDon_Topping ctp
                              WHERE ctp.MaCTHD = c.MaCTHD
                         ), 0) AS TienTopping
                    FROM ChiTietHoaDon c
+                   LEFT JOIN SanPham sp ON sp.MaMon = c.MaMon AND COALESCE(sp.TenantId, 'DEFAULT') = $2
                   WHERE c.MaHoaDon = $1 AND c.TrangThaiPhaChe <> 'DaHuy'
                   FOR UPDATE OF c`,
-                [maHoaDon]
+                [maHoaDon, tenantId]
             );
-            const activeItems = itemsRes.rows.map((r) => ({
-                ...r,
-                thanhTien:
-                    Number(r.soluong) * Number(r.dongia) -
-                    Number(r.giagiam || 0) +
-                    Number(r.tientopping || 0),
-            }));
+            const activeItems = itemsRes.rows.map((r) => {
+                const laMonTang = Boolean(r.lamontang);
+                const thanhTien = laMonTang
+                    ? 0
+                    : Math.max(
+                          0,
+                          Number(r.soluong) * (Number(r.dongia) + Number(r.giamodifiers || 0)) -
+                              Number(r.giagiam || 0) -
+                              Number(r.chietkhaumon || 0) +
+                              Number(r.tientopping || 0)
+                      );
+                return {
+                    ...r,
+                    laMonTang,
+                    thanhTien,
+                };
+            });
             if (activeItems.length === 0) {
                 throw new LoiNghiepVu(409, 'Hóa đơn này không còn món hợp lệ nào để hoàn tiền!');
             }
@@ -1435,6 +1631,15 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
                 throw new LoiNghiepVu(400, 'Không tìm thấy dòng món hợp lệ cần hoàn trong dsMaCTHDHoan!');
             }
             const laHoanMotPhan = targetItems.length < activeItems.length;
+
+            // [Batch 2.1 — FS-014] Chặn hoàn tiền mặt/ví cho món tặng (LaMonTang = TRUE)
+            if (targetItems.every((r) => r.laMonTang)) {
+                throw new LoiNghiepVu(
+                    400,
+                    'Không thể hoàn tiền mặt/ví cho món tặng miễn phí (LaMonTang = TRUE)!',
+                    { code: 'GIFT_ITEM_NOT_REFUNDABLE', maLoi: 'GIFT_ITEM_NOT_REFUNDABLE' }
+                );
+            }
 
             // [P0 FIX] Hoàn đúng số tiền khách thực thanh toán (hoặc phân bổ đúng tỷ lệ cho các món hoàn 1 phần)
             let soTienConCoTheHoan = Math.max(0, Number(hd.tongtienthanhtoan || 0));
@@ -1465,11 +1670,17 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
                 }
             }
 
+            if (laHoanMotPhan && !(tongHoan > 0)) {
+                throw new LoiNghiepVu(
+                    400,
+                    'Các món được chọn hoàn không có giá trị thanh toán hợp lệ để hoàn!',
+                    { code: 'GIFT_ITEM_NOT_REFUNDABLE', maLoi: 'GIFT_ITEM_NOT_REFUNDABLE' }
+                );
+            }
             if (!(tongHoan > 0) && !(diemHoanTra > 0) && !maKmDaDung && !laHoanMotPhan) {
                 throw new LoiNghiepVu(400, 'Hóa đơn không có giá trị tiền, điểm hoặc ưu đãi hợp lệ để hoàn!');
             }
 
-            const khoaIdemRefund = docKhoaIdempotency(req) || null;
             let refundLedgerId = null;
             if (tongHoan > 0) {
                 // [Phân hệ 3 - Immutable Order_Refunds] Ghi tách bạch vào Sổ cái Hoàn tiền Độc lập gắn đúng Ca thực hiện chi hoàn!
@@ -1611,6 +1822,13 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
                     }
                 }
             } else if (!thucHienHoanKho && tieuHaoMon.size > 0) {
+                const dsNL = [...tieuHaoMon.keys()];
+                const { branchId: lockedWasteBranch, stockMap: wasteStockMap } = await lockBranchStockOrdered(
+                    client,
+                    tenantId,
+                    refundBranchId,
+                    dsNL
+                );
                 const phieuWaste = await client.query(
                     `INSERT INTO PhieuGiaoDichKho (MaNV, LoaiGD, GhiChu, TenantId, BranchId, MaCaThuNgan)
                      VALUES ($1, $2, $3, $4, $5, $6) RETURNING MaGiaoDich`,
@@ -1619,17 +1837,27 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
                         LOAI_GD_HAO_HUT_HUY_MON,
                         `Hao hụt hoàn tiền HĐ ${maHoaDon}: ${cleanLyDo}`,
                         tenantId,
-                        refundBranchId,
+                        lockedWasteBranch,
                         maCaRefund,
                     ]
                 );
                 const maGDW = phieuWaste.rows[0].magiaodich;
                 for (const [maNL, sl] of [...tieuHaoMon].sort((a, b) => a[0].localeCompare(b[0]))) {
-                    await client.query(
-                        `INSERT INTO ChiTietGiaoDichKho (MaGiaoDich, MaNL, SoLuong, DonGiaNhap, TinhTrang)
-                         VALUES ($1, $2, $3, $4, 'Hao hụt - hoàn tiền sau TT')`,
-                        [maGDW, maNL, lam3(sl), giaVonRefundMap.get(maNL) || 0]
-                    );
+                    const qty = lam3(sl);
+                    const st = wasteStockMap.get(maNL);
+                    const tonTruoc = st ? Number(st.soLuongTon || 0) : 0;
+                    const giaVon = st ? Number(st.giaVonDonVi || 0) : (giaVonRefundMap.get(maNL) || 0);
+                    await insertLedgerLine(client, {
+                        maGiaoDich: maGDW,
+                        maNL,
+                        soLuong: qty,
+                        donGiaNhap: giaVon,
+                        tinhTrang: 'Hao hụt - hoàn tiền sau TT',
+                        tonTruoc,
+                        tonSau: tonTruoc,
+                        giaVonTruoc: giaVon,
+                        giaVonSau: giaVon,
+                    });
                 }
             }
 
@@ -1683,6 +1911,7 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
 
             await ghiAuditLog(client, {
                 tenantId,
+                branchId: normalizeInventoryBranch(tenantId, hd.branchid || ca?.branchid || req.user?.branchId || 'DEFAULT'),
                 maNV: req.user.maNV,
                 vaiTro: req.user.vaiTro,
                 nguoiDuyet,
@@ -1711,20 +1940,19 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
                 batBuoc: true,
             });
 
-            // [Wave 3A — P1-01] Nếu hóa đơn đã phát hành HĐĐT gốc (ISSUED), tự sinh HĐĐT điều chỉnh giảm (Credit Note) vào hàng đợi QUEUED
-            let einvoiceAdjustment = null;
-            await client.query('SAVEPOINT sp_refund_einvoice_adj');
-            try {
-                einvoiceAdjustment = await createAdjustmentDecreaseOnRefund(client, {
-                    tenantId,
-                    branchId: normalizeBranchForShift(tenantId, ca.branchid),
-                    maHoaDon,
-                    refundAmount: tongHoan,
-                    reason: cleanLyDo,
-                });
-                await client.query('RELEASE SAVEPOINT sp_refund_einvoice_adj');
-            } catch {
-                await client.query('ROLLBACK TO SAVEPOINT sp_refund_einvoice_adj').catch(() => {});
+            // [FS-064 / A2-012] Đồng bộ thuế đa mức cho phần món còn lại nếu hoàn 1 phần
+            // và KHÔNG nuốt lỗi khi tạo HĐĐT điều chỉnh giảm (ADJUSTMENT_DECREASE)!
+            const einvoiceAdjustment = await createAdjustmentDecreaseOnRefund(client, {
+                tenantId,
+                branchId: normalizeBranchForShift(tenantId, hd.branchid || ca?.branchid),
+                maHoaDon,
+                refundAmount: tongHoan,
+                refundedItems: targetItems,
+                reason: cleanLyDo,
+            });
+            if (laHoanMotPhan) {
+                const { applyMixedRateTaxToOrder } = require('../../../modules/vnTaxAndEInvoiceService');
+                await applyMixedRateTaxToOrder(client, { tenantId, maHoaDon });
             }
 
             return {
@@ -1760,13 +1988,27 @@ app.post('/api/order/:maHoaDon/hoan-tien', kiemTraToken, choPhepVaiTro(1, 4), as
             payload: { trangThai: 'CAP_NHAT' },
         });
 
-        res.json({
+        const refundResponse = {
             message: ketQua.laHoanMotPhan
                 ? `Đã hoàn tiền 1 phần (${ketQua.soMonHoan} món — ${ketQua.tongHoan.toLocaleString('vi-VN')}đ qua ${ketQua.phuongThucHoan}) cho hóa đơn #${maHoaDon}!`
                 : `Đã hoàn tiền ${ketQua.tongHoan.toLocaleString('vi-VN')}đ (${ketQua.phuongThucHoan}) cho hóa đơn #${maHoaDon}!`,
             ...ketQua,
-        });
+        };
+        if (idemLocked) {
+            await completeIdempotencyLock(pool, {
+                tenantId,
+                khoaIdem: khoaIdemRefund,
+                maHoaDon,
+                laHoaDonMoi: false,
+                responseJson: refundResponse,
+                httpStatus: 200,
+            }).catch(() => {});
+        }
+        res.json(refundResponse);
     } catch (error) {
+        if (idemLocked) {
+            await failIdempotencyLock(pool, { tenantId, khoaIdem: khoaIdemRefund });
+        }
         guiLoi(res, error, 'Lỗi API Hoàn tiền sau thanh toán:');
     }
 });
@@ -1825,6 +2067,11 @@ app.post('/api/ban/chuyen', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, re
                     [toMaBan, tenantId, fromMaBan]
                 );
                 await client.query(
+                    `UPDATE public.bida_sessions SET ma_ban = $1, updated_at = now()
+                      WHERE tenant_id = $2 AND ma_ban = $3 AND status IN ('RUNNING', 'PAUSED')`,
+                    [toMaBan, tenantId, fromMaBan]
+                );
+                await client.query(
                     `UPDATE donqrchoduyet SET maban = $1, tenban = $2
                       WHERE tenantid = $3 AND maban = $4 AND trangthai = 'PENDING_APPROVAL'`,
                     [toMaBan, banMoi.tenban, tenantId, fromMaBan]
@@ -1842,8 +2089,15 @@ app.post('/api/ban/chuyen', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, re
             const rotatedRes = await client.query(`SELECT to_jsonb(Ban)->>'qrtoken' AS QrToken FROM Ban WHERE MaBan = $1`, [fromMaBan]);
             const movedAt = new Date().toISOString();
 
+            const hdBrRes = await client.query(
+                `SELECT COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') AS BranchId FROM HoaDon WHERE MaHoaDon = $1`,
+                [maHoaDon]
+            );
+            const moveBranchId = hdBrRes.rows[0]?.branchid || req.user?.branchId || 'DEFAULT';
+
             await ghiAuditLog(client, {
                 tenantId,
+                branchId: moveBranchId,
                 maNV: req.user.maNV,
                 vaiTro: req.user.vaiTro,
                 hanhDong: 'TABLE_MOVE',
@@ -1854,11 +2108,7 @@ app.post('/api/ban/chuyen', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, re
                 ip: req.ip,
             });
 
-            const hdBrRes = await client.query(
-                `SELECT COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') AS BranchId FROM HoaDon WHERE MaHoaDon = $1`,
-                [maHoaDon]
-            );
-            const branchIdMove = normalizeBranchId(hdBrRes.rows[0]?.branchid || 'DEFAULT');
+            const branchIdMove = normalizeBranchId(moveBranchId);
             const movePayload = {
                 maHoaDon,
                 fromMaBan,
@@ -2035,6 +2285,11 @@ app.post('/api/ban/gop', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) 
                     [String(hdDich), toMaBan, tenantId, String(hdNguon), fromMaBan]
                 );
                 await client.query(
+                    `UPDATE public.bida_sessions SET ma_hoa_don = $1, ma_ban = $2, updated_at = now()
+                      WHERE tenant_id = $3 AND (ma_hoa_don = $4 OR ma_ban = $5) AND status IN ('RUNNING', 'PAUSED')`,
+                    [String(hdDich), toMaBan, tenantId, String(hdNguon), fromMaBan]
+                );
+                await client.query(
                     `UPDATE donqrchoduyet SET maban = $1, tenban = $2 WHERE tenantid = $3 AND maban = $4 AND trangthai = 'PENDING_APPROVAL'`,
                     [toMaBan, banDich.tenban, tenantId, fromMaBan]
                 );
@@ -2081,8 +2336,15 @@ app.post('/api/ban/gop', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) 
                 kiemTraHopLeKhuyenMai,
             });
 
+            const hdBrRes = await client.query(
+                `SELECT COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') AS BranchId FROM HoaDon WHERE MaHoaDon = $1`,
+                [hdDich]
+            );
+            const mergeBranchId = hdBrRes.rows[0]?.branchid || req.user?.branchId || 'DEFAULT';
+
             await ghiAuditLog(client, {
                 tenantId,
+                branchId: mergeBranchId,
                 maNV: req.user.maNV,
                 vaiTro: req.user.vaiTro,
                 hanhDong: 'TABLE_MERGE',
@@ -2094,11 +2356,7 @@ app.post('/api/ban/gop', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) 
                 batBuoc: true,
             });
 
-            const hdBrRes = await client.query(
-                `SELECT COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') AS BranchId FROM HoaDon WHERE MaHoaDon = $1`,
-                [hdDich]
-            );
-            const branchIdMerge = normalizeBranchId(hdBrRes.rows[0]?.branchid || 'DEFAULT');
+            const branchIdMerge = normalizeBranchId(mergeBranchId);
             const logMerge = await insertKdsEventLog(client, {
                 tenantId,
                 branchId: branchIdMerge,
@@ -2328,8 +2586,8 @@ async function handleSplitOrder(req, res) {
                         soTien: amt,
                     }));
                 } else {
-                    if (!Array.isArray(shares) || shares.length < 2) {
-                        throw new LoiNghiepVu(400, 'Vui lòng nhập tối thiểu 2 phần chia (shares: [{ nhan, soTien }])!');
+                    if (!Array.isArray(shares) || shares.length < 2 || shares.length > 50) {
+                        throw new LoiNghiepVu(400, 'Số phần chia (shares) phải từ 2 đến 50 phần!');
                     }
                     let sum = 0;
                     for (let idx = 0; idx < shares.length; idx += 1) {
@@ -2427,14 +2685,44 @@ async function handleSplitOrder(req, res) {
 
     try {
         const ketQua = await chayGiaoDich(async (client) => {
-            const hdRes = await client.query(
-                `SELECT MaHoaDon, TrangThaiTT, MaKH, COALESCE(DaInTamTinh, FALSE) AS DaInTamTinh
-                   FROM HoaDon
-                  WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE`,
-                [maHoaDon, tenantId]
-            );
-            if (hdRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy hóa đơn gốc!');
+            // [FS-061 / A2-009] Khóa bàn đích + hóa đơn theo thứ tự xác định chống Deadlock & bảo toàn BranchId
+            let existHdDich = null;
+            let destBranchId = null;
+            if (toMaBan) {
+                const b = await client.query(
+                    `SELECT MaBan, TenBan, COALESCE(NULLIF(BranchId, ''), 'DEFAULT') AS BranchId
+                       FROM Ban WHERE MaBan = $1 AND DaXoa = FALSE AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE`,
+                    [toMaBan, tenantId]
+                );
+                if (b.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy bàn đích!');
+                destBranchId = normalizeBranchId(b.rows[0].branchid);
+                existHdDich = await layHoaDonMoCuaBan(client, toMaBan, true);
+                if (existHdDich && String(existHdDich) === String(maHoaDon)) {
+                    throw new LoiNghiepVu(409, 'Bàn đích chính là bàn của hóa đơn hiện tại!');
+                }
+            }
+
+            // Khóa các hóa đơn liên quan theo thứ tự MaHoaDon ASC chống deadlock 100%
+            const lockOrderIds = [String(maHoaDon), ...(existHdDich ? [String(existHdDich)] : [])]
+                .filter(Boolean)
+                .sort((a, b) => a.localeCompare(b));
+            let hdRes = null;
+            for (const lockId of lockOrderIds) {
+                const rowRes = await client.query(
+                    `SELECT MaHoaDon, TrangThaiTT, MaKH, COALESCE(DaInTamTinh, FALSE) AS DaInTamTinh,
+                            COALESCE(NULLIF(BranchId, ''), 'DEFAULT') AS BranchId
+                       FROM HoaDon
+                      WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE`,
+                    [lockId, tenantId]
+                );
+                if (lockId === String(maHoaDon)) hdRes = rowRes;
+            }
+            if (!hdRes || hdRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy hóa đơn gốc!');
             if (hdRes.rows[0].trangthaitt !== 0) throw new LoiNghiepVu(409, 'Hóa đơn không ở trạng thái mở, không thể tách!');
+            const srcBranchId = normalizeBranchId(hdRes.rows[0].branchid || req.user?.branchId || 'DEFAULT');
+            if (destBranchId && destBranchId !== srcBranchId) {
+                throw new LoiNghiepVu(409, 'Không thể tách hoặc chuyển món sang bàn thuộc chi nhánh khác!');
+            }
 
             await kiemTraVaTangVersionHoaDon(client, {
                 maHoaDon,
@@ -2518,29 +2806,18 @@ async function handleSplitOrder(req, res) {
             let maHoaDonMoi = null;
             let laChuyenGhepBan = false;
 
-            if (toMaBan) {
-                const b = await client.query(
-                    "SELECT MaBan, TenBan FROM Ban WHERE MaBan = $1 AND DaXoa = FALSE AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE",
-                    [toMaBan, tenantId]
-                );
-                if (b.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy bàn đích!');
-                const existHdDich = await layHoaDonMoCuaBan(client, toMaBan, true);
-                if (existHdDich) {
-                    if (String(existHdDich) === String(maHoaDon)) {
-                        throw new LoiNghiepVu(409, 'Bàn đích chính là bàn của hóa đơn hiện tại!');
-                    }
-                    if (modeNorm !== 'TRANSFER_TO_TABLE') {
-                        throw new LoiNghiepVu(
-                            409,
-                            'Bàn đích đang có khách! Hãy bật chế độ "Chuyển ghép món sang bàn đang mở" hoặc chọn bàn trống.'
-                        );
-                    }
-                    if (daInTamTinhGoc) {
-                        await client.query('UPDATE HoaDon SET DaInTamTinh = TRUE WHERE MaHoaDon = $1', [existHdDich]);
-                    }
-                    maHoaDonMoi = existHdDich;
-                    laChuyenGhepBan = true;
+            if (toMaBan && existHdDich) {
+                if (modeNorm !== 'TRANSFER_TO_TABLE') {
+                    throw new LoiNghiepVu(
+                        409,
+                        'Bàn đích đang có khách! Hãy bật chế độ "Chuyển ghép món sang bàn đang mở" hoặc chọn bàn trống.'
+                    );
                 }
+                if (daInTamTinhGoc) {
+                    await client.query('UPDATE HoaDon SET DaInTamTinh = TRUE WHERE MaHoaDon = $1', [existHdDich]);
+                }
+                maHoaDonMoi = existHdDich;
+                laChuyenGhepBan = true;
             }
 
             if (!maHoaDonMoi) {
@@ -2549,16 +2826,16 @@ async function handleSplitOrder(req, res) {
                 await client.query('SAVEPOINT sp_ins_split_hd_v23');
                 try {
                     newHdRes = await client.query(
-                        `INSERT INTO HoaDon (MaNV, TrangThaiTT, DaInTamTinh, TenantId, SoThuTuNgay, SoThuTuHienThi, ParentMaHoaDon, LoaiDonHang)
-                         VALUES ($1, 0, $2, $3, $4, $5, $6, $7) RETURNING MaHoaDon`,
-                        [req.user.maNV, daInTamTinhGoc, tenantId, sttMoi, soThuTuHienThi, String(maHoaDon), toMaBan ? 'TAI_QUAN' : 'MANG_DI']
+                        `INSERT INTO HoaDon (MaNV, TrangThaiTT, DaInTamTinh, TenantId, BranchId, SoThuTuNgay, SoThuTuHienThi, ParentMaHoaDon, LoaiDonHang)
+                         VALUES ($1, 0, $2, $3, $4, $5, $6, $7, $8) RETURNING MaHoaDon`,
+                        [req.user.maNV, daInTamTinhGoc, tenantId, srcBranchId, sttMoi, soThuTuHienThi, String(maHoaDon), toMaBan ? 'TAI_QUAN' : 'MANG_DI']
                     );
                     await client.query('RELEASE SAVEPOINT sp_ins_split_hd_v23');
                 } catch {
                     await client.query('ROLLBACK TO SAVEPOINT sp_ins_split_hd_v23').catch(() => {});
                     newHdRes = await client.query(
-                        'INSERT INTO HoaDon (MaNV, TrangThaiTT, DaInTamTinh, TenantId, SoThuTuNgay) VALUES ($1, 0, $2, $3, $4) RETURNING MaHoaDon',
-                        [req.user.maNV, daInTamTinhGoc, tenantId, sttMoi]
+                        'INSERT INTO HoaDon (MaNV, TrangThaiTT, DaInTamTinh, TenantId, BranchId, SoThuTuNgay) VALUES ($1, 0, $2, $3, $4, $5) RETURNING MaHoaDon',
+                        [req.user.maNV, daInTamTinhGoc, tenantId, srcBranchId, sttMoi]
                     );
                 }
                 maHoaDonMoi = newHdRes.rows[0].mahoadon;
@@ -2566,15 +2843,10 @@ async function handleSplitOrder(req, res) {
                 if (toMaBan) {
                     await client.query('INSERT INTO HoaDon_Ban (MaHoaDon, MaBan) VALUES ($1, $2)', [maHoaDonMoi, toMaBan]);
                     await client.query('UPDATE Ban SET TrangThai = 2 WHERE MaBan = $1', [toMaBan]);
-                } else if (modeNorm === 'BY_ITEM') {
-                    // Kiểu 1 BY_ITEM không đổi bàn: gắn hóa đơn con vào cùng bàn gốc (không chiếm bàn mới!)
-                    await client.query(
-                        `INSERT INTO HoaDon_Ban (MaHoaDon, MaBan)
-                         SELECT $1, MaBan FROM HoaDon_Ban WHERE MaHoaDon = $2
-                         ON CONFLICT DO NOTHING`,
-                        [maHoaDonMoi, maHoaDon]
-                    );
                 }
+                // [FS-061 / A2-009] Khi modeNorm === 'BY_ITEM' và không chuyển sang bàn khác:
+                // KHÔNG gắn thêm maHoaDonMoi vào HoaDon_Ban của bàn gốc để mỗi bàn chỉ có tối đa 1 hóa đơn mở (chống Walk-Out).
+                // Hóa đơn tách mới giữ ParentMaHoaDon = maHoaDon, BranchId = srcBranchId, LoaiDonHang = 'MANG_DI'.
             }
 
             // Thực hiện di chuyển nguyên dòng hoặc tách 1 phần số lượng — GIỮ NGUYÊN SoLuongMoiLy & ModifiersSnapshot!
@@ -2730,8 +3002,22 @@ async function handleSplitOrder(req, res) {
                 );
             }
 
+            // [FS-112] Dọn các bản ghi hoadon_chiatien chưa thanh toán của hóa đơn gốc để tránh mồ côi/lệch tổng tiền sau khi tách món
+            await client.query('SAVEPOINT sp_split_cancel_chiatien');
+            try {
+                await client.query(
+                    `UPDATE hoadon_chiatien SET trangthai = 'CANCELLED'
+                      WHERE tenantid = $1 AND mahoadon = $2 AND trangthai = 'UNPAID'`,
+                    [tenantId, String(maHoaDon)]
+                );
+                await client.query('RELEASE SAVEPOINT sp_split_cancel_chiatien');
+            } catch {
+                await client.query('ROLLBACK TO SAVEPOINT sp_split_cancel_chiatien').catch(() => {});
+            }
+
             await ghiAuditLog(client, {
                 tenantId,
+                branchId: srcBranchId,
                 maNV: req.user.maNV,
                 vaiTro: req.user.vaiTro,
                 hanhDong: 'ORDER_SPLIT',
@@ -2812,7 +3098,7 @@ app.get('/api/ban/:maBan/hoadon', kiemTraToken, choPhepVaiTro(1, 3, 4), async (r
             );
             if (ban.rows.length === 0) return { notFound: true };
             const maHoaDon = await layHoaDonMoCuaBan(client, req.params.maBan);
-            return { notFound: false, hoaDon: maHoaDon ? await layHoaDonChiTiet(client, maHoaDon, { vaiTro: req.user?.vaiTro }) : null };
+            return { notFound: false, hoaDon: maHoaDon ? await layHoaDonChiTiet(client, maHoaDon, { vaiTro: req.user?.vaiTro, user: req.user, maskBlindDrop: true }) : null };
         });
         if (out.notFound) return res.status(404).json({ message: 'Không tìm thấy bàn!' });
         res.json({ hoaDon: out.hoaDon });
@@ -2825,13 +3111,17 @@ app.get('/api/ban/:maBan/hoadon', kiemTraToken, choPhepVaiTro(1, 3, 4), async (r
 app.get('/api/hoadon/:maHoaDon', kiemTraToken, choPhepVaiTro(1, 4), async (req, res) => {
     const tenantId = layTenantId(req);
     try {
+        const branchId = resolveAuthorizedBranchId(req);
         const hoaDon = await pool.withTenant(tenantId, async (client) => {
             const own = await client.query(
-                "SELECT 1 FROM HoaDon WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2",
+                "SELECT BranchId FROM HoaDon WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2",
                 [req.params.maHoaDon, tenantId]
             );
             if (own.rows.length === 0) return null;
-            return layHoaDonChiTiet(client, req.params.maHoaDon, { vaiTro: req.user?.vaiTro });
+            if (Number(req.user?.vaiTro) !== 1 && own.rows[0].branchid && own.rows[0].branchid !== branchId) {
+                throw new LoiNghiepVu(403, 'Không có quyền xem hóa đơn của chi nhánh khác!');
+            }
+            return layHoaDonChiTiet(client, req.params.maHoaDon, { vaiTro: req.user?.vaiTro, user: req.user, maskBlindDrop: true });
         });
         if (!hoaDon) return res.status(404).json({ message: 'Không tìm thấy hóa đơn!' });
         res.json({ hoaDon });
@@ -2866,6 +3156,93 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
     if (khoaIdem === false) return res.status(400).json({ message: 'Header Idempotency-Key không hợp lệ!' });
 
     const tenantId = layTenantId(req);
+    const splitArrInput = Array.isArray(payments) && payments.length > 0 ? payments : thanhToan;
+    const reqNguonXacNhanInput = req.body?.nguonXacNhan || null;
+    let laOfflineSync = false;
+    try {
+        assertPosConfirmationSource(reqNguonXacNhanInput);
+        if (Array.isArray(splitArrInput)) {
+            for (const t of splitArrInput) {
+                assertPosConfirmationSource(t?.nguonXacNhan);
+            }
+        }
+        laOfflineSync = validateOfflineSyncHeader(req, {
+            tenantId,
+            maNV: req.user.maNV,
+            branchId: req.user?.branchId || null,
+        });
+    } catch (guardErr) {
+        return guiLoi(res, guardErr, 'Lỗi xác thực nguồn/offline thanh toán:');
+    }
+
+    const dungIdem = Boolean(khoaIdem) && runtimeFlags.idemSanSang;
+    const dauVanTay = dungIdem
+        ? crypto
+              .createHash('sha256')
+              .update(
+                  JSON.stringify({
+                      action: 'THANHTOAN',
+                      maHoaDon: String(maHoaDon),
+                      phuongThucTT,
+                      maKH: maKH || null,
+                      maKhuyenMai: maKhuyenMai || null,
+                      diemSuDung: Number(diemSuDung || 0),
+                      tienKhachDua: tienKhachDua ?? null,
+                      thanhToan: thanhToan || null,
+                      payments: payments || null,
+                      choPhepThuMotPhan: Boolean(choPhepThuMotPhan),
+                      chiaTienId: chiaTienId || null,
+                  })
+              )
+              .digest('hex')
+        : null;
+
+    let idemLocked = false;
+    if (dungIdem) {
+        try {
+            const lock = await acquireIdempotencyLock(pool, {
+                tenantId,
+                khoaIdem,
+                maNV: req.user.maNV,
+                dauVanTay,
+            });
+            if (!lock.acquired) {
+                if (lock.state === 'KEY_REUSED') {
+                    return res.status(422).json({
+                        message: 'Idempotency-Key này đã được dùng cho một thanh toán khác!',
+                        maLoi: 'IDEMPOTENCY_KEY_REUSED',
+                        code: 'IDEMPOTENCY_KEY_REUSED',
+                    });
+                }
+                if (lock.state === 'IN_FLIGHT') {
+                    return res.status(409).json({
+                        message: 'Giao dịch thanh toán này đang được xử lý (PROCESSING), vui lòng chờ!',
+                        maLoi: 'IDEMPOTENCY_IN_FLIGHT',
+                        code: 'IDEMPOTENCY_IN_FLIGHT',
+                    });
+                }
+                if (lock.state === 'DONE' && lock.record) {
+                    if (lock.record.responseJson) {
+                        return res.status(lock.record.httpStatus || 200).json({ ...lock.record.responseJson, trungLap: true });
+                    }
+                    const hd = await pool.withTenant(tenantId, (client) => layHoaDonChiTiet(client, lock.record.maHoaDon));
+                    return res.status(200).json({
+                        message: 'Thanh toán hoàn tất!',
+                        daHoanTat: hd?.trangThaiTT === 1,
+                        conLai: 0,
+                        hoaDon: hd,
+                        tienThua: null,
+                        diemCong: 0,
+                        trungLap: true,
+                    });
+                }
+            }
+            idemLocked = true;
+        } catch (lockErr) {
+            return guiLoi(res, lockErr, 'Lỗi khóa Idempotency (Thanh toán):');
+        }
+    }
+
     try {
         const ketQua = await chayGiaoDich(async (client) => {
             if (khoaIdem && runtimeFlags.paymentsSanSang) {
@@ -2886,7 +3263,6 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
                 }
             }
 
-            const laOfflineSync = req.get('X-Offline-Sync') === '1';
             const caInfo = await layCaChoGiaoDichOffline(client, {
                 tenantId,
                 maCaGoc: req.body?.maCaThuNganGoc || null,
@@ -2896,10 +3272,10 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
             });
             const ca = caInfo.ca;
 
-            const splitArr = Array.isArray(payments) && payments.length > 0 ? payments : thanhToan;
+            const splitArr = splitArrInput;
             const reqManagerPin = req.body?.managerPin || null;
             const reqMaNVDuyet = req.body?.maNVDuyet || null;
-            const reqNguonXacNhan = req.body?.nguonXacNhan || null;
+            const reqNguonXacNhan = assertPosConfirmationSource(reqNguonXacNhanInput);
             const reqIdChungTu = req.body?.idChungTu ? String(req.body.idChungTu).trim().slice(0, 64) : null;
             let cacKhoanTT = null;
             let autoFillSingleMethod = null;
@@ -2907,6 +3283,7 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
             if (Array.isArray(splitArr) && splitArr.length > 0) {
                 cacKhoanTT = splitArr.map((t) => {
                     if (t.phuongThucTT === 'VOUCHER') hasVoucherTender = true;
+                    const verifiedRowSource = assertPosConfirmationSource(t.nguonXacNhan);
                     return {
                         phuongThucTT: t.phuongThucTT,
                         soTien: t.soTien,
@@ -2916,7 +3293,7 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
                         noiDungCK: t.noiDungCK || (t.idChungTu || reqIdChungTu ? `RECEIPT:${t.idChungTu || reqIdChungTu}` : null),
                         nguonXacNhan: laOfflineSync
                             ? 'POS_OFFLINE_SYNC'
-                            : t.nguonXacNhan || (t.phuongThucTT === 'CHUYEN_KHOAN' && (t.idChungTu || reqIdChungTu) ? 'POS_MANUAL_PROVISIONAL' : 'POS_MANUAL'),
+                            : verifiedRowSource || (t.phuongThucTT === 'CHUYEN_KHOAN' && (t.idChungTu || reqIdChungTu) ? 'POS_MANUAL_PROVISIONAL' : 'POS_MANUAL'),
                     };
                 });
             } else {
@@ -2927,14 +3304,18 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
                 autoFillSingleMethod = {
                     phuongThucTT,
                     tienKhachDua,
-                    ...(reqNguonXacNhan ? { nguonXacNhan: reqNguonXacNhan } : {}),
+                    ...(laOfflineSync
+                        ? { nguonXacNhan: 'POS_OFFLINE_SYNC' }
+                        : reqNguonXacNhan
+                        ? { nguonXacNhan: reqNguonXacNhan }
+                        : {}),
                     ...(reqIdChungTu ? { noiDungCK: `RECEIPT:${reqIdChungTu}` } : {}),
                 };
             }
 
             let voucherApprovedByManager = Number(req.user.vaiTro) === 1;
             if (hasVoucherTender && !voucherApprovedByManager && reqManagerPin) {
-                const mgr = await xacThucPinQuanLy(client, tenantId, reqManagerPin, req.ip, reqMaNVDuyet);
+                const mgr = await xacThucPinQuanLy(client, tenantId, reqManagerPin, req.ip, reqMaNVDuyet, 'order.discount.apply');
                 if (!mgr) {
                     throw new LoiNghiepVu(403, 'Mã PIN Quản lý duyệt VOUCHER không đúng!', {
                         code: 'VOUCHER_PIN_INVALID',
@@ -3101,7 +3482,7 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
             }
         }
 
-        res.json({
+        const payResponse = {
             message: ketQua.daHoanTat
                 ? 'Thanh toán hoàn tất!'
                 : `Đã ghi nhận thu trước ${ketQua.tongThuLanNay.toLocaleString('vi-VN')}đ (còn lại ${ketQua.conLai.toLocaleString('vi-VN')}đ)!`,
@@ -3111,8 +3492,22 @@ app.post('/api/order/thanhtoan', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSu
             tienThua: ketQua.tienThua,
             diemCong: ketQua.diemCong,
             trungLap: ketQua.trungLap,
-        });
+        };
+        if (idemLocked) {
+            await completeIdempotencyLock(pool, {
+                tenantId,
+                khoaIdem,
+                maHoaDon,
+                laHoaDonMoi: false,
+                responseJson: payResponse,
+                httpStatus: 200,
+            }).catch(() => {});
+        }
+        res.json(payResponse);
     } catch (error) {
+        if (idemLocked) {
+            await failIdempotencyLock(pool, { tenantId, khoaIdem });
+        }
         guiLoi(res, error, 'Lỗi API Thanh toán:');
     }
 });
@@ -3271,8 +3666,13 @@ app.put('/api/order/phucvu', kiemTraToken, choPhepVaiTro(3, 1), async (req, res)
 
 // [P0] Tạo bàn mới (cô lập tuyệt đối theo TenantId — chống chiếm đoạt bàn đã xóa chéo Tenant)
 app.post('/api/ban', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
-    const { maBan, tenBan, khuVuc = 'Khu chính', toadoX = 0, toadoY = 0 } = req.body || {};
+    const { maBan, tenBan, khuVuc = 'Khu chính', toadoX = 0, toadoY = 0, branchId = null } = req.body || {};
     const tenantId = layTenantId(req);
+    const rawBranchId = branchId || req.user?.branchId || null;
+    if (!rawBranchId) {
+        return res.status(400).json({ message: 'Thiếu mã chi nhánh (branchId)!' });
+    }
+    const cleanBranchId = normalizeBranchId(rawBranchId);
     const prefix = req.user.maTienTo && tenantId !== 'DEFAULT' ? `${req.user.maTienTo}_` : '';
     const rawMa = String(maBan || '').trim().toUpperCase();
     const ma = rawMa.startsWith(prefix) ? rawMa : `${prefix}${rawMa}`;
@@ -3291,27 +3691,27 @@ app.post('/api/ban', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
                 }
                 const upd = await client.query(
                     `UPDATE Ban
-                        SET TenBan = $2, KhuVuc = $3, TrangThai = 1, DaXoa = FALSE
+                        SET TenBan = $2, KhuVuc = $3, TrangThai = 1, DaXoa = FALSE, BranchId = $5
                       WHERE MaBan = $1 AND COALESCE(TenantId, 'DEFAULT') = $4
                       RETURNING MaBan`,
-                    [ma, ten, String(khuVuc).trim(), tenantId]
+                    [ma, ten, String(khuVuc).trim(), tenantId, cleanBranchId]
                 );
                 if (upd.rows.length === 0) throw new LoiNghiepVu(409, `Mã bàn ${ma} đã tồn tại!`);
                 return { restored: true };
             }
 
             await client.query(
-                `INSERT INTO Ban (MaBan, TenBan, TrangThai, KhuVuc, ToaDoX, ToaDoY, DaXoa, TenantId)
-                 VALUES ($1, $2, 1, $3, $4, $5, FALSE, $6)`,
-                [ma, ten, String(khuVuc).trim(), Number(toadoX) || 0, Number(toadoY) || 0, tenantId]
+                `INSERT INTO Ban (MaBan, TenBan, TrangThai, KhuVuc, ToaDoX, ToaDoY, DaXoa, TenantId, BranchId)
+                 VALUES ($1, $2, 1, $3, $4, $5, FALSE, $6, $7)`,
+                [ma, ten, String(khuVuc).trim(), Number(toadoX) || 0, Number(toadoY) || 0, tenantId, cleanBranchId]
             );
             return { restored: false };
         });
 
         if (outcome.restored) {
-            return res.status(200).json({ message: `Đã khôi phục bàn ${ten}!`, maBan: ma });
+            return res.status(200).json({ message: `Đã khôi phục bàn ${ten}!`, maBan: ma, branchId: cleanBranchId });
         }
-        res.status(201).json({ message: 'Thêm bàn mới thành công!', maBan: ma });
+        res.status(201).json({ message: 'Thêm bàn mới thành công!', maBan: ma, branchId: cleanBranchId });
     } catch (error) {
         if (error.code === '23505') return res.status(409).json({ message: `Mã bàn ${ma} đã tồn tại!` });
         guiLoi(res, error, 'Lỗi API Tạo bàn:');

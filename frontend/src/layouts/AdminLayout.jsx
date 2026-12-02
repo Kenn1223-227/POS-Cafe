@@ -186,7 +186,6 @@ export default function AdminLayout() {
 
       {/* Main View */}
       <div className="flex-1 flex flex-col min-w-0">
-        <TrialBanner />
         <main className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto">
           <Routes>
             <Route path="dashboard" element={<Dashboard />} />

@@ -35,16 +35,27 @@ END $$;
 -- Đảm bảo mọi BranchId xuất hiện trong NguyenLieu đều tồn tại ở ChiNhanh (nếu hợp lệ)
 INSERT INTO public.chinhanh (branchid, tenantid, machinhanh, tenchinhanh, khuvucgia, lakhotong, tylephinhuongquyen)
 SELECT DISTINCT
-    COALESCE(NULLIF(NULLIF(nl.branchid, ''), 'DEFAULT'), COALESCE(nl.tenantid, 'DEFAULT') || '_MAIN') AS branchid,
-    COALESCE(nl.tenantid, 'DEFAULT') AS tenantid,
-    'CN01',
-    'Chi nhánh chính (Kho tổng)',
+    b.branchid,
+    b.tenantid,
+    CASE
+        WHEN b.branchid = b.tenantid || '_MAIN' THEN 'CN01'
+        ELSE LEFT(REGEXP_REPLACE(b.branchid, '[^A-Za-z0-9_-]', '', 'g'), 32)
+    END AS machinhanh,
+    CASE
+        WHEN b.branchid = b.tenantid || '_MAIN' THEN 'Chi nhánh chính (Kho tổng)'
+        ELSE 'Chi nhánh ' || b.branchid
+    END AS tenchinhanh,
     'DEFAULT',
-    TRUE,
+    (b.branchid = b.tenantid || '_MAIN'),
     0
-FROM public.nguyenlieu nl
-WHERE COALESCE(nl.daxoa, FALSE) = FALSE
-ON CONFLICT (branchid) DO NOTHING;
+FROM (
+    SELECT DISTINCT
+        COALESCE(NULLIF(NULLIF(nl.branchid, ''), 'DEFAULT'), COALESCE(nl.tenantid, 'DEFAULT') || '_MAIN') AS branchid,
+        COALESCE(nl.tenantid, 'DEFAULT') AS tenantid
+    FROM public.nguyenlieu nl
+    WHERE COALESCE(nl.daxoa, FALSE) = FALSE
+) b
+ON CONFLICT DO NOTHING;
 
 -- Backfill đồng bộ tồn & WAC từ NguyenLieu sang TonKhoChiNhanh cho chi nhánh gốc
 INSERT INTO public.tonkhochinhanh (tenantid, branchid, manl, soluongton, hanmuccanhbao, giavondonvi)

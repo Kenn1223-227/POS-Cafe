@@ -1,6 +1,6 @@
 import axios from 'axios'
 import toast from 'react-hot-toast'
-import { useAuthStore } from '../store/authStore'
+import { useAuthStore, getActiveBranchId } from '../store/authStore'
 import { getOrCreatePosDeviceId } from '../offline/offlineDb'
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/+$/, '')
@@ -19,23 +19,31 @@ const refreshClient = axios.create({
   withCredentials: true,
 })
 
-// Tự gắn JWT ngắn hạn + mã định danh máy POS (X-Device-Id) vào mọi request
+// Tự gắn JWT ngắn hạn, mã định danh máy POS (X-Device-Id) & X-Branch-Id thực của người dùng (FS-041)
 axiosClient.interceptors.request.use((config) => {
-  const token = useAuthStore.getState().token
+  const { token, user } = useAuthStore.getState()
   if (token) config.headers.Authorization = `Bearer ${token}`
+  const branchId = getActiveBranchId(user)
+  if (branchId) config.headers['X-Branch-Id'] = branchId
   config.headers['X-Device-Id'] = getOrCreatePosDeviceId()
   return config
 })
 
 let dangChuyenTrang = false
-const hetPhienDangNhap = () => {
+const hetPhienDangNhap = (reasonMsg) => {
   if (dangChuyenTrang) return
   dangChuyenTrang = true
-  toast.error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập hoặc mở khóa bằng PIN')
+  toast.error(reasonMsg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập hoặc mở khóa bằng PIN')
   useAuthStore.getState().clearLocalAuth()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('pos:auth-expired'))
+  }
   setTimeout(() => {
     dangChuyenTrang = false
-    window.location.href = '/login'
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      window.history.pushState({}, '', '/login')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
   }, 800)
 }
 
@@ -50,10 +58,14 @@ export async function silentRefreshAccessToken() {
       .then((res) => {
         const body = res.data
         if (body?.token && body?.user) {
-          useAuthStore.getState().setAuth(body.token, {
-            ...body.user,
-            vaiTro: Number(body.user.vaiTro),
-          })
+          useAuthStore.getState().setAuth(
+            body.token,
+            {
+              ...body.user,
+              vaiTro: Number(body.user.vaiTro),
+            },
+            body.offlineSyncProof || null
+          )
           return body.token
         }
         return null
@@ -66,10 +78,26 @@ export async function silentRefreshAccessToken() {
   return pendingRefreshPromise
 }
 
+const FATAL_SESSION_CODES = new Set([
+  'TENANT_SUSPENDED',
+  'SUSPENDED',
+  'TENANT_LOCKED',
+  'STAFF_DISABLED',
+  'ACCOUNT_DISABLED',
+  'TOKEN_REVOKED',
+  'SESSION_REVOKED',
+])
+
 function isTokenExpiredResponse(err) {
   const status = err.response?.status
   const msg = String(err.response?.data?.message || '')
   return status === 401 || (status === 403 && /^Token/i.test(msg))
+}
+
+function isAccountLockedOrRevokedResponse(err) {
+  const status = err.response?.status
+  const code = String(err.response?.data?.code || '').trim().toUpperCase()
+  return (status === 401 || status === 403) && FATAL_SESSION_CODES.has(code)
 }
 
 function isAuthBypassUrl(url = '') {
@@ -104,13 +132,19 @@ axiosClient.interceptors.response.use(
       }
     }
 
-    // Service có thể tắt toast: axiosClient.get(url, { silent: true })
-    if (originalConfig.silent) return Promise.reject(err)
-
     const status = err.response?.status
     const code = err.response?.data?.code
     const message = err.response?.data?.message
     const laDangNhap = isAuthBypassUrl(reqUrl)
+
+    // [FS-106] Lỗi hết phiên hoặc bị khóa Tenant/Nhân viên không bao giờ bị nuốt bởi silent: true
+    if (!laDangNhap && (isTokenExpiredResponse(err) || isAccountLockedOrRevokedResponse(err))) {
+      hetPhienDangNhap(message)
+      return Promise.reject(err)
+    }
+
+    // Service có thể tắt toast lỗi nghiệp vụ/nền: axiosClient.get(url, { silent: true })
+    if (originalConfig.silent) return Promise.reject(err)
 
     if (!err.response) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -132,8 +166,6 @@ axiosClient.interceptors.response.use(
       toast.error(message || 'Tính năng này không nằm trong gói cước hiện tại — vui lòng nâng cấp gói!', {
         duration: 5000,
       })
-    } else if (!laDangNhap && isTokenExpiredResponse(err)) {
-      hetPhienDangNhap()
     } else {
       toast.error(message || 'Có lỗi xảy ra, vui lòng thử lại')
     }

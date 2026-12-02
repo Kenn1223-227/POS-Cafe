@@ -78,7 +78,8 @@ const entitlementCache = new Map(); // tenantId -> { goiCuoc, trangThai, flags, 
 const platformAdminCache = new Map(); // adminId -> { active, role, username, fullName, expiresAt }
 
 function hopNhatFeatureFlags(goiCuoc, rawFlags) {
-    const planKey = PLAN_FEATURES[goiCuoc] ? goiCuoc : 'PRO';
+    // Fail-closed: nếu gói không hợp lệ thì rơi về gói FREE hạn chế tối thiểu, không mở rộng lên PRO
+    const planKey = PLAN_FEATURES[goiCuoc] ? goiCuoc : 'FREE';
     const defaults = PLAN_FEATURES[planKey];
     const custom = rawFlags && typeof rawFlags === 'object' ? rawFlags : {};
 
@@ -285,78 +286,110 @@ function xoaCacheEntitlement(tenantId) {
 }
 
 async function layEntitlementTenant(pool, tenantId) {
-    const key = String(tenantId || 'DEFAULT');
+    const key = String(tenantId || '').trim();
+    if (!key) {
+        throw Object.assign(new Error('MISSING_TENANT_CONTEXT: layEntitlementTenant yêu cầu tenantId'), {
+            statusCode: 401,
+            code: 'MISSING_TENANT_CONTEXT',
+        });
+    }
     const cached = entitlementCache.get(key);
     if (cached && cached.expiresAt > Date.now()) {
         return cached;
     }
 
+    let r;
     try {
-        const r = await pool.query(
-            'SELECT GoiCuoc, TrangThai, FeatureFlags FROM Tenants WHERE TenantId = $1',
-            [key]
-        );
-        if (r.rows.length === 0) {
-            const fallback = {
-                goiCuoc: 'PRO',
-                trangThai: 'ACTIVE',
-                flags: hopNhatFeatureFlags('PRO', null),
-                expiresAt: Date.now() + ENTITLEMENT_TTL_MS,
-            };
-            entitlementCache.set(key, fallback);
-            return fallback;
+        try {
+            r = await pool.query('SELECT * FROM public.fn_get_tenant_entitlement($1)', [key]);
+        } catch (rpcErr) {
+            if (rpcErr && ['42883', '42P01'].includes(rpcErr.code)) {
+                r = await pool.query('SELECT GoiCuoc, TrangThai, FeatureFlags FROM Tenants WHERE TenantId = $1', [key]);
+            } else {
+                throw rpcErr;
+            }
         }
-        const row = r.rows[0];
-        const goiCuoc = PLAN_FEATURES[row.goicuoc] ? row.goicuoc : 'PRO';
-        const data = {
-            goiCuoc,
-            trangThai: row.trangthai || 'ACTIVE',
-            flags: hopNhatFeatureFlags(goiCuoc, row.featureflags),
-            expiresAt: Date.now() + ENTITLEMENT_TTL_MS,
-        };
-        entitlementCache.set(key, data);
-        return data;
-    } catch {
-        // Khi DB chưa khởi tạo xong bảng Tenants, không chặn sai luồng lõi
+    } catch (dbErr) {
+        // Fail-closed khi lỗi truy vấn DB (không fallback ngầm về PRO)
+        throw Object.assign(new Error('Không thể xác minh quyền gói cước từ CSDL!'), {
+            statusCode: 503,
+            code: 'ENTITLEMENT_CHECK_UNAVAILABLE',
+            cause: dbErr,
+        });
+    }
+
+    if (r.rows.length === 0) {
         return {
-            goiCuoc: 'PRO',
-            trangThai: 'ACTIVE',
-            flags: hopNhatFeatureFlags('PRO', null),
+            goiCuoc: 'FREE',
+            trangThai: 'SUSPENDED',
+            notFound: true,
+            flags: hopNhatFeatureFlags('FREE', null),
             expiresAt: Date.now() + 5000,
         };
     }
+
+    const row = r.rows[0];
+    const goiCuoc = PLAN_FEATURES[row.goicuoc] ? row.goicuoc : 'FREE';
+    const data = {
+        goiCuoc,
+        trangThai: row.trangthai || 'SUSPENDED',
+        notFound: false,
+        flags: hopNhatFeatureFlags(goiCuoc, row.featureflags),
+        expiresAt: Date.now() + ENTITLEMENT_TTL_MS,
+    };
+    entitlementCache.set(key, data);
+    return data;
 }
 
 function taoMiddlewareTinhNang(pool) {
     return (featureKey) => async (req, res, next) => {
-        const tenantId = String(req?.user?.tenantId || 'DEFAULT');
-        const ent = await layEntitlementTenant(pool, tenantId);
-        if (ent.flags[featureKey] === false) {
-            const meta = FEATURE_METADATA[featureKey] || {
-                label: featureKey,
-                requiredPlan: 'PRO',
-            };
-            return res.status(403).json({
-                code: 'FEATURE_NOT_IN_PLAN',
-                feature: featureKey,
-                currentPlan: ent.goiCuoc,
-                requiredPlan: meta.requiredPlan,
-                message: `Tính năng "${meta.label}" không nằm trong gói ${ent.goiCuoc} hiện tại. Vui lòng nâng cấp lên gói ${meta.requiredPlan} tại mục Bản quyền & Gói cước!`,
+        const tenantId = String(req?.user?.tenantId || '').trim();
+        if (!tenantId) {
+            return res.status(401).json({ code: 'MISSING_TENANT_CONTEXT', message: 'Thiếu thông tin quán (TenantId)!' });
+        }
+        try {
+            const ent = await layEntitlementTenant(pool, tenantId);
+            if (ent.notFound) {
+                return res.status(403).json({ code: 'TENANT_NOT_FOUND', message: 'Không tìm thấy hồ sơ quán hợp lệ!' });
+            }
+            if (ent.flags[featureKey] === false) {
+                const meta = FEATURE_METADATA[featureKey] || {
+                    label: featureKey,
+                    requiredPlan: 'PRO',
+                };
+                return res.status(403).json({
+                    code: 'FEATURE_NOT_IN_PLAN',
+                    feature: featureKey,
+                    currentPlan: ent.goiCuoc,
+                    requiredPlan: meta.requiredPlan,
+                    message: `Tính năng "${meta.label}" không nằm trong gói ${ent.goiCuoc} hiện tại. Vui lòng nâng cấp lên gói ${meta.requiredPlan} tại mục Bản quyền & Gói cước!`,
+                });
+            }
+            return next();
+        } catch (err) {
+            return res.status(err.statusCode || 503).json({
+                code: err.code || 'ENTITLEMENT_CHECK_UNAVAILABLE',
+                message: 'Hệ thống đang tạm gián đoạn kiểm tra quyền gói cước, vui lòng thử lại!',
             });
         }
-        return next();
     };
 }
 
 function taoMiddlewareHanMucDonThang(pool) {
     return async (req, res, next) => {
-        const tenantId = String(req?.user?.tenantId || 'DEFAULT');
+        const tenantId = String(req?.user?.tenantId || '').trim();
+        if (!tenantId) {
+            return res.status(401).json({ code: 'MISSING_TENANT_CONTEXT', message: 'Thiếu thông tin quán (TenantId)!' });
+        }
         if (tenantId === 'DEFAULT') return next();
         // Gọi thêm món vào hóa đơn đang mở không bị tính là đơn mới
         if (req.body?.maHoaDon) return next();
 
         try {
             const ent = await layEntitlementTenant(pool, tenantId);
+            if (ent.notFound) {
+                return res.status(403).json({ code: 'TENANT_NOT_FOUND', message: 'Không tìm thấy hồ sơ quán hợp lệ!' });
+            }
             const limit = Number(ent.flags.maxOrdersPerMonth);
             if (!Number.isFinite(limit) || limit <= 0) return next();
 
@@ -380,11 +413,14 @@ function taoMiddlewareHanMucDonThang(pool) {
                 if (openBan.rows.length > 0) return next();
             }
 
+            // Chỉ đếm đơn hợp lệ TrangThaiTT IN (0, 1), loại bỏ đơn tạm lưu (-1), hủy (2), gộp (3)
             const cnt = await runTenantQuery(
                 `SELECT COUNT(*) AS so_don
-                   FROM HoaDon
-                  WHERE COALESCE(TenantId, 'DEFAULT') = $1
-                    AND date_trunc('month', ThoiGianTao::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')
+                   FROM HoaDon h
+                  WHERE COALESCE(h.TenantId, 'DEFAULT') = $1
+                    AND h.TrangThaiTT IN (0, 1)
+                    AND UPPER(COALESCE(to_jsonb(h)->>'lifecycle_status', 'OPEN')) NOT IN ('VOIDED', 'CANCELLED', 'MERGED', 'REFUNDED')
+                    AND date_trunc('month', h.ThoiGianTao::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')
                         = date_trunc('month', now() AT TIME ZONE 'Asia/Ho_Chi_Minh')`,
                 [tenantId]
             );
@@ -405,8 +441,10 @@ function taoMiddlewareHanMucDonThang(pool) {
             }
             return next();
         } catch (err) {
-            console.warn('⚠️ Không kiểm tra được hạn mức đơn tháng:', err.message);
-            return next();
+            return res.status(503).json({
+                code: 'ORDER_QUOTA_UNAVAILABLE',
+                message: 'Không kiểm tra được hạn mức đơn tháng từ CSDL, vui lòng thử lại sau!',
+            });
         }
     };
 }
@@ -431,10 +469,14 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
 
         const countRes = await pool.query('SELECT COUNT(*) AS c FROM Platform_Admins');
         if (Number(countRes.rows[0]?.c || 0) === 0) {
+            const envPassword = String(process.env.PLATFORM_ADMIN_PASSWORD || '').trim();
+            if (!envPassword && process.env.NODE_ENV === 'production') {
+                throw new Error('SECURITY_CONFIG_ERROR: Bắt buộc cấu hình PLATFORM_ADMIN_PASSWORD trên môi trường Production!');
+            }
             const username = String(process.env.PLATFORM_ADMIN_USERNAME || 'superadmin')
                 .trim()
                 .toLowerCase();
-            const password = String(process.env.PLATFORM_ADMIN_PASSWORD || 'SuperAdmin@2026');
+            const password = envPassword || crypto.randomBytes(16).toString('base64url');
             const fullName = String(process.env.PLATFORM_ADMIN_NAME || 'Platform Super Admin').trim();
             const hash = await hashPassword(password);
 
@@ -444,9 +486,9 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
                  ON CONFLICT (Username) DO NOTHING`,
                 [username, fullName, hash]
             );
-            if (!process.env.PLATFORM_ADMIN_PASSWORD) {
+            if (!envPassword) {
                 console.warn(
-                    `⚠️ [Platform Admin] Đã khởi tạo tài khoản mặc định "${username}" (mật khẩu mặc định "SuperAdmin@2026"). Hãy đặt PLATFORM_ADMIN_PASSWORD trong .env hoặc đổi mật khẩu ngay tại /super-admin!`
+                    `⚠️ [Platform Admin] Đã khởi tạo tài khoản "${username}" với mật khẩu ngẫu nhiên tạm thời (không còn mật khẩu mặc định). Hãy đặt PLATFORM_ADMIN_PASSWORD trong .env!`
                 );
             } else {
                 console.log(`✅ [Platform Admin] Đã khởi tạo tài khoản Super Admin "${username}" từ biến môi trường.`);
@@ -457,10 +499,44 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
     }
 }
 
+function getPlatformCookieToken(req) {
+    const header = req?.headers?.cookie;
+    if (!header || typeof header !== 'string') return null;
+    for (const part of header.split(';')) {
+        const idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        if (part.slice(0, idx).trim() === 'platform_admin_token') {
+            try {
+                return decodeURIComponent(part.slice(idx + 1).trim()) || null;
+            } catch {
+                return null;
+            }
+        }
+    }
+    return null;
+}
+
+function setPlatformAdminCookie(res, req, token, maxAgeSec = 8 * 3600) {
+    const rawSameSite = String(process.env.COOKIE_SAME_SITE || '').trim().toLowerCase();
+    const sameSite = rawSameSite === 'none' ? 'None' : rawSameSite === 'strict' ? 'Strict' : 'Lax';
+    const isHttps = req?.secure || String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https';
+    const isSecure = sameSite === 'None' || process.env.NODE_ENV === 'production' || Boolean(isHttps);
+    const parts = [
+        `platform_admin_token=${token ? encodeURIComponent(token) : ''}`,
+        'HttpOnly',
+        `SameSite=${sameSite}`,
+        'Path=/api/platform',
+        `Max-Age=${maxAgeSec}`,
+    ];
+    if (isSecure) parts.push('Secure');
+    res.append ? res.append('Set-Cookie', parts.join('; ')) : res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
     return (req, res, next) => {
         const authHeader = req.headers['authorization'];
-        const token = authHeader && authHeader.split(' ')[1];
+        const bearerToken = authHeader && authHeader.split(' ')[1];
+        const token = getPlatformCookieToken(req) || bearerToken;
         if (!token) {
             return res.status(401).json({ message: 'Vui lòng đăng nhập tài khoản Platform Super Admin!' });
         }
@@ -482,6 +558,9 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
                 if (!cached.active) {
                     return res.status(401).json({ message: 'Tài khoản Platform Admin đã bị vô hiệu hóa!' });
                 }
+                if (payload.tokenVersion !== undefined && Number(payload.tokenVersion) !== Number(cached.tokenVersion || 1)) {
+                    return res.status(401).json({ code: 'PLATFORM_TOKEN_REVOKED', message: 'Phiên Platform Admin đã bị thu hồi, vui lòng đăng nhập lại!' });
+                }
                 req.platformAdmin = {
                     adminId: payload.adminId,
                     username: cached.username,
@@ -493,13 +572,15 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
 
             try {
                 const r = await pool.query(
-                    'SELECT Id, Username, FullName, Role, IsActive FROM Platform_Admins WHERE Id = $1',
+                    'SELECT Id, Username, FullName, Role, IsActive, COALESCE(token_version, 1) AS token_version FROM Platform_Admins WHERE Id = $1',
                     [payload.adminId]
                 );
                 const row = r.rows[0];
                 const active = Boolean(row && row.isactive);
+                const tokenVersion = Number(row?.token_version || 1);
                 platformAdminCache.set(key, {
                     active,
+                    tokenVersion,
                     username: row?.username || payload.username,
                     fullName: row?.fullname || payload.fullName,
                     role: row?.role || 'SUPER_ADMIN',
@@ -507,6 +588,9 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
                 });
                 if (!active) {
                     return res.status(401).json({ message: 'Tài khoản Platform Admin không tồn tại hoặc đã bị khóa!' });
+                }
+                if (payload.tokenVersion !== undefined && Number(payload.tokenVersion) !== tokenVersion) {
+                    return res.status(401).json({ code: 'PLATFORM_TOKEN_REVOKED', message: 'Phiên Platform Admin đã bị thu hồi, vui lòng đăng nhập lại!' });
                 }
                 req.platformAdmin = {
                     adminId: Number(row.id),
@@ -528,6 +612,8 @@ function registerPlatformAdminRoutes(
     {
         pool,
         platformPool,
+        io,
+        xoaCacheTrangThaiTenant,
         chayGiaoDich,
         gioiHanDangNhap,
         ghiNhanDangNhapSai,
@@ -555,7 +641,7 @@ function registerPlatformAdminRoutes(
 
         try {
             const r = await adminPool.query(
-                `SELECT Id, Username, FullName, PasswordHash, Role, IsActive
+                `SELECT Id, Username, FullName, PasswordHash, Role, IsActive, COALESCE(token_version, 1) AS token_version
                    FROM Platform_Admins
                   WHERE LOWER(Username) = $1`,
                 [username]
@@ -585,11 +671,13 @@ function registerPlatformAdminRoutes(
                     username: admin.username,
                     fullName: admin.fullname,
                     role: admin.role || 'SUPER_ADMIN',
+                    tokenVersion: Number(admin.token_version || 1),
                 },
                 process.env.JWT_SECRET,
                 { expiresIn: '8h' }
             );
 
+            setPlatformAdminCookie(res, req, token, 8 * 3600);
             res.json({
                 message: 'Đăng nhập Platform Super Admin thành công!',
                 token,
@@ -603,6 +691,11 @@ function registerPlatformAdminRoutes(
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Platform Admin Login:');
         }
+    });
+
+    app.post('/api/platform/auth/logout', (req, res) => {
+        setPlatformAdminCookie(res, req, '', 0);
+        res.json({ message: 'Đã đăng xuất Platform Super Admin!' });
     });
 
     // 2. Thông tin phiên Platform Admin hiện tại
@@ -629,10 +722,11 @@ function registerPlatformAdminRoutes(
             if (!ok) {
                 return res.status(401).json({ message: 'Mật khẩu hiện tại không đúng!' });
             }
-            await adminPool.query('UPDATE Platform_Admins SET PasswordHash = $1 WHERE Id = $2', [
-                await hashPassword(newPassword),
-                req.platformAdmin.adminId,
-            ]);
+            await adminPool.query(
+                'UPDATE Platform_Admins SET PasswordHash = $1, token_version = COALESCE(token_version, 1) + 1 WHERE Id = $2',
+                [await hashPassword(newPassword), req.platformAdmin.adminId]
+            );
+            platformAdminCache.delete(String(req.platformAdmin.adminId));
             res.json({ message: 'Đã đổi mật khẩu Platform Super Admin thành công!' });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Đổi mật khẩu Platform Admin:');
@@ -673,7 +767,12 @@ function registerPlatformAdminRoutes(
                 } else if (sub.trangThai === 'ACTIVE') {
                     activePaid += 1;
                     if (row.tenantid !== 'DEFAULT') {
-                        mrrEstimate += Number(PLAN_FEATURES[row.goicuoc]?.priceVnd || 0);
+                        const basePrice = Number(PLAN_FEATURES[row.goicuoc]?.priceVnd || 0);
+                        const isChainPlan = row.goicuoc === 'CHAIN' || row.goicuoc === 'ENTERPRISE';
+                        const minBranches = Number(PLAN_FEATURES[row.goicuoc]?.minBranches || 3);
+                        const activeBranches = Number(row.branch_count || 1);
+                        const branchMultiplier = isChainPlan ? Math.max(minBranches, activeBranches) : 1;
+                        mrrEstimate += basePrice * branchMultiplier;
                     }
                 } else if (sub.trangThai === 'TRIAL') {
                     activeTrial += 1;
@@ -751,46 +850,60 @@ function registerPlatformAdminRoutes(
         }
     });
 
-    // 5. Danh sách toàn bộ Tenants kèm Health Metrics 3 màu, Offline Telemetry & Feature Flags
+    // 5. Danh sách toàn bộ Tenants kèm Health Metrics 3 màu, Offline Telemetry & Feature Flags (Phân trang { items, total, page, limit, totalPages })
     app.get('/api/platform/tenants', kiemTraPlatformAdmin, async (req, res) => {
+        const page = Math.max(1, Number(req.query.page || 1));
+        const limit = Math.max(1, Math.min(200, Number(req.query.limit || 20)));
+        const offset = (page - 1) * limit;
+        const search = req.query?.q ? String(req.query.q).trim() : null;
         try {
-            const r = await adminPool.query('SELECT * FROM public.fn_platform_list_tenants($1)', [200]);
-
-            res.json(
-                r.rows.map((row) => {
-                    const sub = danhGiaTrangThaiGoi(row);
-                    const flags = hopNhatFeatureFlags(row.goicuoc, row.featureflags);
-                    const health = tinhSucKhoeTenant(row, sub, flags);
-                    return {
-                        tenantId: row.tenantid,
-                        maTienTo: row.matiento,
-                        tenQuan: row.tenquan,
-                        slug: row.slug,
-                        moHinh: row.mohinh,
-                        goiCuoc: row.goicuoc,
-                        trangThaiGoc: row.trangthai,
-                        trangThai: sub.trangThai,
-                        isFreeForever: Boolean(sub.isFreeForever),
-                        soNgayConLai: sub.soNgayConLai,
-                        trongAnHan: Boolean(sub.trongAnHan),
-                        trialEndsAt: sub.trialEndsAt,
-                        subscriptionEndsAt: sub.subscriptionEndsAt,
-                        lastPaymentAt: row.lastpaymentat || null,
-                        thoiGianTao: row.thoigiantao,
-                        featureFlags: flags,
-                        soMon: Number(row.so_mon || 0),
-                        soNV: Number(row.so_nv || 0),
-                        soDon: Number(row.so_don || 0),
-                        soDonThangNay: Number(row.so_don_thang_nay || 0),
-                        soDon3Ngay: Number(row.so_don_3_ngay || 0),
-                        soDon7Ngay: Number(row.so_don_7_ngay || 0),
-                        soDon14Ngay: Number(row.so_don_14_ngay || 0),
-                        tongDoanhThu: Number(row.tong_doanh_thu || 0),
-                        lanBanCuoi: row.lan_ban_cuoi || null,
-                        health,
-                    };
-                })
+            const r = await adminPool.query(
+                'SELECT * FROM public.fn_platform_list_tenants($1, $2, $3)',
+                [search, limit, offset]
             );
+            const total = r.rows.length > 0 ? Number(r.rows[0].total_count || r.rows.length) : 0;
+            const items = r.rows.map((row) => {
+                const sub = danhGiaTrangThaiGoi(row);
+                const flags = hopNhatFeatureFlags(row.goicuoc, row.featureflags);
+                const health = tinhSucKhoeTenant(row, sub, flags);
+                return {
+                    tenantId: row.tenantid,
+                    maTienTo: row.matiento,
+                    tenQuan: row.tenquan,
+                    slug: row.slug,
+                    moHinh: row.mohinh,
+                    goiCuoc: row.goicuoc,
+                    trangThaiGoc: row.trangthai,
+                    trangThai: sub.trangThai,
+                    isFreeForever: Boolean(sub.isFreeForever),
+                    soNgayConLai: sub.soNgayConLai,
+                    trongAnHan: Boolean(sub.trongAnHan),
+                    trialEndsAt: sub.trialEndsAt,
+                    subscriptionEndsAt: sub.subscriptionEndsAt,
+                    lastPaymentAt: row.lastpaymentat || null,
+                    thoiGianTao: row.thoigiantao,
+                    featureFlags: flags,
+                    branchCount: Number(row.branch_count || 1),
+                    soMon: Number(row.so_mon || 0),
+                    soNV: Number(row.so_nv || 0),
+                    soDon: Number(row.so_don || 0),
+                    soDonThangNay: Number(row.so_don_thang_nay || 0),
+                    soDon3Ngay: Number(row.so_don_3_ngay || 0),
+                    soDon7Ngay: Number(row.so_don_7_ngay || 0),
+                    soDon14Ngay: Number(row.so_don_14_ngay || 0),
+                    tongDoanhThu: Number(row.tong_doanh_thu || 0),
+                    lanBanCuoi: row.lan_ban_cuoi || null,
+                    health,
+                };
+            });
+
+            res.json({
+                items,
+                total,
+                page,
+                limit,
+                totalPages: Math.max(1, Math.ceil(total / limit)),
+            });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Platform Tenants:');
         }
@@ -824,104 +937,130 @@ function registerPlatformAdminRoutes(
         }
 
         try {
-            const result = await chayGiaoDich(async (client) => {
-                const cur = await client.query(
+            const adminClient = await adminPool.connect();
+            let result = null;
+            try {
+                await adminClient.query('BEGIN');
+                const cur = await adminClient.query(
                     `SELECT TenantId, TenQuan, GoiCuoc, TrangThai, TrialEndsAt, SubscriptionEndsAt, FeatureFlags
                        FROM Tenants WHERE TenantId = $1 FOR UPDATE`,
                     [tenantId]
                 );
-                if (cur.rows.length === 0) return null;
-                const old = cur.rows[0];
+                if (cur.rows.length > 0) {
+                    const old = cur.rows[0];
+                    const nextPlan = goiCuoc || old.goicuoc || 'PRO';
+                    const nextStatus =
+                        tenantId === 'DEFAULT' ? 'ACTIVE' : trangThai || old.trangthai || 'TRIAL';
 
-                const nextPlan = goiCuoc || old.goicuoc || 'PRO';
-                const nextStatus =
-                    tenantId === 'DEFAULT' ? 'ACTIVE' : trangThai || old.trangthai || 'TRIAL';
+                    const baseFlags =
+                        goiCuoc && goiCuoc !== old.goicuoc && !featureFlags
+                            ? hopNhatFeatureFlags(nextPlan, null)
+                            : hopNhatFeatureFlags(nextPlan, featureFlags || old.featureflags);
 
-                // Nếu đổi gói và không gửi featureFlags tùy chỉnh -> reset về mặc định gói mới; nếu có gửi featureFlags -> merge lên gói đích
-                const baseFlags =
-                    goiCuoc && goiCuoc !== old.goicuoc && !featureFlags
-                        ? hopNhatFeatureFlags(nextPlan, null)
-                        : hopNhatFeatureFlags(nextPlan, featureFlags || old.featureflags);
-
-                let nextTrialEndsAt = old.trialendsat;
-                let nextSubEndsAt = old.subscriptionendsat;
-                const extraDays = parseInt(extendDays, 10) || 0;
-                if (extraDays > 0 && extraDays <= 3650) {
-                    if (nextStatus === 'TRIAL') {
-                        const base =
-                            old.trialendsat && new Date(old.trialendsat).getTime() > Date.now()
-                                ? new Date(old.trialendsat).getTime()
-                                : Date.now();
-                        nextTrialEndsAt = new Date(base + extraDays * 86400000).toISOString();
-                    } else if (nextStatus === 'ACTIVE') {
-                        const base =
-                            old.subscriptionendsat && new Date(old.subscriptionendsat).getTime() > Date.now()
-                                ? new Date(old.subscriptionendsat).getTime()
-                                : Date.now();
-                        nextSubEndsAt = new Date(base + extraDays * 86400000).toISOString();
+                    let nextTrialEndsAt = old.trialendsat;
+                    let nextSubEndsAt = old.subscriptionendsat;
+                    const extraDays = parseInt(extendDays, 10) || 0;
+                    if (extraDays > 0 && extraDays <= 3650) {
+                        if (nextStatus === 'TRIAL') {
+                            const base =
+                                old.trialendsat && new Date(old.trialendsat).getTime() > Date.now()
+                                    ? new Date(old.trialendsat).getTime()
+                                    : Date.now();
+                            nextTrialEndsAt = new Date(base + extraDays * 86400000).toISOString();
+                        } else if (nextStatus === 'ACTIVE') {
+                            const base =
+                                old.subscriptionendsat && new Date(old.subscriptionendsat).getTime() > Date.now()
+                                    ? new Date(old.subscriptionendsat).getTime()
+                                    : Date.now();
+                            nextSubEndsAt = new Date(base + extraDays * 86400000).toISOString();
+                        }
                     }
-                }
 
-                await client.query(
-                    `UPDATE Tenants
-                        SET GoiCuoc = $2,
-                            TrangThai = $3,
-                            FeatureFlags = $4::jsonb,
-                            TrialEndsAt = $5,
-                            SubscriptionEndsAt = $6
-                      WHERE TenantId = $1`,
-                    [
+                    const isLockingTenant = ['SUSPENDED', 'LOCKED'].includes(String(nextStatus || '').toUpperCase());
+                    await adminClient.query(
+                        `UPDATE Tenants
+                            SET GoiCuoc = $2,
+                                TrangThai = $3,
+                                FeatureFlags = $4::jsonb,
+                                TrialEndsAt = $5,
+                                SubscriptionEndsAt = $6,
+                                token_version = CASE WHEN $7 THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END
+                          WHERE TenantId = $1`,
+                        [
+                            tenantId,
+                            nextPlan,
+                            nextStatus,
+                            JSON.stringify(baseFlags),
+                            nextTrialEndsAt,
+                            nextSubEndsAt,
+                            isLockingTenant,
+                        ]
+                    );
+
+                    if (isLockingTenant) {
+                        await adminClient.query(
+                            `UPDATE Refresh_Tokens SET RevokedAt = now() WHERE TenantId = $1 AND RevokedAt IS NULL`,
+                            [tenantId]
+                        ).catch(() => {});
+                    }
+
+                    await ghiAuditLog(adminClient, {
                         tenantId,
-                        nextPlan,
-                        nextStatus,
-                        JSON.stringify(baseFlags),
-                        nextTrialEndsAt,
-                        nextSubEndsAt,
-                    ]
-                );
+                        maNV: `PLATFORM:${req.platformAdmin.username}`,
+                        nguoiDuyet: req.platformAdmin.username,
+                        hanhDong: 'PLATFORM_TENANT_UPDATED',
+                        doiTuong: 'TENANT',
+                        maDoiTuong: tenantId,
+                        giaTriCu: {
+                            goiCuoc: old.goicuoc,
+                            trangThai: old.trangthai,
+                            featureFlags: old.featureflags,
+                        },
+                        giaTriMoi: {
+                            goiCuoc: nextPlan,
+                            trangThai: nextStatus,
+                            featureFlags: baseFlags,
+                            extendDays: extraDays,
+                        },
+                        lyDo: String(lyDo || '').trim() || 'Cập nhật quyền & gói cước từ Platform Console',
+                        ip: req.ip,
+                        batBuoc: true,
+                    });
 
-                await ghiAuditLog(client, {
-                    tenantId,
-                    maNV: `PLATFORM:${req.platformAdmin.username}`,
-                    nguoiDuyet: req.platformAdmin.username,
-                    hanhDong: 'PLATFORM_TENANT_UPDATED',
-                    doiTuong: 'TENANT',
-                    maDoiTuong: tenantId,
-                    giaTriCu: {
-                        goiCuoc: old.goicuoc,
-                        trangThai: old.trangthai,
-                        featureFlags: old.featureflags,
-                    },
-                    giaTriMoi: {
+                    result = {
+                        tenantId,
+                        tenQuan: old.tenquan,
                         goiCuoc: nextPlan,
                         trangThai: nextStatus,
                         featureFlags: baseFlags,
-                        extendDays: extraDays,
-                    },
-                    lyDo: String(lyDo || '').trim() || 'Cập nhật quyền & gói cước từ Platform Console',
-                    ip: req.ip,
-                    batBuoc: true,
-                });
-
-                return {
-                    tenantId,
-                    tenQuan: old.tenquan,
-                    goiCuoc: nextPlan,
-                    trangThai: nextStatus,
-                    featureFlags: baseFlags,
-                    subscription: danhGiaTrangThaiGoi({
-                        tenantId,
-                        trangThai: nextStatus,
-                        trialEndsAt: nextTrialEndsAt,
-                        subscriptionEndsAt: nextSubEndsAt,
-                    }),
-                };
-            }, tenantId);
+                        subscription: danhGiaTrangThaiGoi({
+                            tenantId,
+                            trangThai: nextStatus,
+                            trialEndsAt: nextTrialEndsAt,
+                            subscriptionEndsAt: nextSubEndsAt,
+                        }),
+                    };
+                }
+                await adminClient.query('COMMIT');
+            } catch (txErr) {
+                await adminClient.query('ROLLBACK').catch(() => {});
+                throw txErr;
+            } finally {
+                adminClient.release();
+            }
 
             if (!result) {
                 return res.status(404).json({ message: 'Không tìm thấy quán (Tenant)!' });
             }
             xoaCacheEntitlement(tenantId);
+            if (typeof xoaCacheTrangThaiTenant === 'function') {
+                xoaCacheTrangThaiTenant(tenantId);
+            }
+            if (['SUSPENDED', 'LOCKED'].includes(String(result.trangThai || '').toUpperCase()) && io) {
+                io.in(`t:${tenantId}:pos`).disconnectSockets(true);
+                io.in(`t:${tenantId}:kds`).disconnectSockets(true);
+                io.in(`t:${tenantId}:waiter`).disconnectSockets(true);
+            }
 
             res.json({
                 message: `✅ Đã cập nhật quyền tính năng & gói cước cho "${result.tenQuan}"!`,
@@ -932,27 +1071,40 @@ function registerPlatformAdminRoutes(
         }
     });
 
-    // 7. Danh sách tất cả đơn thanh toán gói bản quyền trên toàn nền tảng
+    // 7. Danh sách tất cả đơn thanh toán gói bản quyền trên toàn nền tảng (phân trang)
     app.get('/api/platform/billing/orders', kiemTraPlatformAdmin, async (req, res) => {
         try {
             const statusFilter = req.query?.status ? String(req.query.status).trim().toUpperCase() : null;
-            const r = await adminPool.query('SELECT * FROM public.fn_platform_list_billing_orders($1, $2)', [statusFilter, 100]);
-            res.json(
-                r.rows.map((o) => ({
-                    maDonThanhToan: o.madonthanhtoan,
-                    tenantId: o.tenantid,
-                    tenQuan: o.tenquan,
-                    goiCuoc: o.goicuoc,
-                    soThang: Number(o.sothang),
-                    soTien: Number(o.sotien),
-                    trangThai: o.trangthai,
-                    phuongThucTT: o.phuongthuctt,
-                    maGiaoDichNgoai: o.magiaodichngoai || null,
-                    ghiChu: o.ghichu || null,
-                    thoiGianTao: o.thoigiantao,
-                    thoiGianThanhToan: o.thoigianthanhtoan,
-                }))
+            const search = req.query?.q ? String(req.query.q).trim().slice(0, 120) : null;
+            const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
+            const limit = Math.min(500, Math.max(1, parseInt(req.query?.limit, 10) || 20));
+            const offset = (page - 1) * limit;
+            const r = await adminPool.query(
+                'SELECT * FROM public.fn_platform_list_billing_orders($1, $2, $3, $4)',
+                [statusFilter, search, limit, offset]
             );
+            const total = r.rows.length > 0 ? Number(r.rows[0].total_count || r.rows.length) : 0;
+            const items = r.rows.map((o) => ({
+                maDonThanhToan: o.madonthanhtoan,
+                tenantId: o.tenantid,
+                tenQuan: o.tenquan,
+                goiCuoc: o.goicuoc,
+                soThang: Number(o.sothang),
+                soTien: Number(o.sotien),
+                trangThai: o.trangthai,
+                phuongThucTT: o.phuongthuctt,
+                maGiaoDichNgoai: o.magiaodichngoai || null,
+                ghiChu: o.ghichu || null,
+                thoiGianTao: o.thoigiantao,
+                thoiGianThanhToan: o.thoigianthanhtoan,
+            }));
+            res.json({
+                items,
+                total,
+                page,
+                limit,
+                totalPages: total > 0 ? Math.ceil(total / limit) : 0,
+            });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Platform Billing Orders:');
         }
@@ -1053,11 +1205,13 @@ function registerPlatformAdminRoutes(
                     maNV: nv.manv,
                     vaiTro: 1,
                     tenantId: t.tenantid,
+                    branchId: `${t.tenantid}_MAIN`,
                     maTienTo: t.matiento || 'DEF',
                     tenQuan: t.tenquan,
                     goiCuoc: t.goicuoc || 'PRO',
                     trangThaiGoi: subscription.trangThai,
                     impersonatedBy: req.platformAdmin.username,
+                    impersonatedByAdminId: req.platformAdmin.adminId,
                     impersonatedExpiresAt,
                 },
                 process.env.JWT_SECRET,
@@ -1072,12 +1226,14 @@ function registerPlatformAdminRoutes(
                     tenNV: `${nv.tennv} [Hỗ trợ: ${req.platformAdmin.username}]`,
                     vaiTro: 1,
                     tenantId: t.tenantid,
+                    branchId: `${t.tenantid}_MAIN`,
                     maTienTo: t.matiento || 'DEF',
                     tenQuan: t.tenquan,
                     goiCuoc: t.goicuoc || 'PRO',
                     featureFlags,
                     subscription,
                     impersonatedBy: req.platformAdmin.username,
+                    impersonatedByAdminId: req.platformAdmin.adminId,
                     impersonatedExpiresAt,
                 },
             });
@@ -1094,7 +1250,7 @@ function registerPlatformAdminRoutes(
             return res.status(400).json({ message: 'TenantId không hợp lệ để tạo link gia hạn!' });
         }
         try {
-            const tRes = await pool.query(
+            const tRes = await adminPool.query(
                 `SELECT TenantId, TenQuan, GoiCuoc, to_jsonb(Tenants)->>'ownercontact' AS owner_contact
                    FROM Tenants WHERE TenantId = $1`,
                 [tenantId]

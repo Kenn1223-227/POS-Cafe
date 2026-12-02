@@ -57,15 +57,37 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_hoadon_tenant_lifecycle
     ON public.hoadon (tenantid, lifecycle_status, thoigiantao DESC);
 
--- Trigger bảo vệ chuyển trạng thái FSM (chặn mở lại VOIDED/MERGED, chặn quay ngược PAID/CLOSED)
+-- Trigger bảo vệ chuyển trạng thái FSM (chặn INSERT trạng thái kết thúc, chặn mở lại VOIDED/MERGED, chặn quay ngược PAID/CLOSED, kiểm soát AWAITING_PAYMENT)
 CREATE OR REPLACE FUNCTION public.fn_guard_hoadon_fsm()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_old_lc VARCHAR(32) := COALESCE(OLD.lifecycle_status, 'OPEN');
-    v_new_lc VARCHAR(32) := COALESCE(NEW.lifecycle_status, v_old_lc);
+    v_old_lc VARCHAR(32);
+    v_new_lc VARCHAR(32);
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.lifecycle_status IS NULL THEN
+            NEW.lifecycle_status := CASE
+                WHEN NEW.trangthaitt = -1 THEN 'PARKED'
+                WHEN NEW.trangthaitt = 1  THEN 'PAID'
+                WHEN NEW.trangthaitt = 2  THEN 'REFUNDED'
+                WHEN NEW.trangthaitt = 3  THEN 'MERGED'
+                ELSE 'OPEN'
+            END;
+        END IF;
+
+        IF NEW.lifecycle_status IN ('VOIDED', 'MERGED', 'REFUNDED', 'CLOSED') THEN
+            RAISE EXCEPTION 'FSM_VIOLATION: Không thể tạo mới hóa đơn ở trạng thái %', NEW.lifecycle_status
+                USING ERRCODE = '22023';
+        END IF;
+
+        RETURN NEW;
+    END IF;
+
+    v_old_lc := COALESCE(OLD.lifecycle_status, 'OPEN');
+    v_new_lc := COALESCE(NEW.lifecycle_status, v_old_lc);
+
     -- Đồng bộ tự động nếu câu UPDATE cũ chỉ đổi TrangThaiTT mà chưa đổi lifecycle_status
     IF NEW.lifecycle_status IS NOT DISTINCT FROM OLD.lifecycle_status
        AND NEW.trangthaitt IS DISTINCT FROM OLD.trangthaitt THEN
@@ -83,6 +105,12 @@ BEGIN
     -- Không có thay đổi trạng thái -> cho qua
     IF v_old_lc = v_new_lc THEN
         RETURN NEW;
+    END IF;
+
+    -- Kiểm soát chuyển trạng thái từ AWAITING_PAYMENT
+    IF v_old_lc = 'AWAITING_PAYMENT' AND v_new_lc NOT IN ('OPEN', 'PARTIALLY_PAID', 'PAID', 'VOIDED') THEN
+        RAISE EXCEPTION 'FSM_VIOLATION: Hóa đơn AWAITING_PAYMENT không thể chuyển sang %', v_new_lc
+            USING ERRCODE = '22023';
     END IF;
 
     -- Chặn mở lại đơn đã VOIDED hoặc MERGED
@@ -113,7 +141,7 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_guard_hoadon_fsm ON public.hoadon;
 CREATE TRIGGER trg_guard_hoadon_fsm
-    BEFORE UPDATE OF lifecycle_status, trangthaitt ON public.hoadon
+    BEFORE INSERT OR UPDATE OF lifecycle_status, trangthaitt ON public.hoadon
     FOR EACH ROW
     EXECUTE FUNCTION public.fn_guard_hoadon_fsm();
 

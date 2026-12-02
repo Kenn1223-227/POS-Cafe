@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Toaster } from 'react-hot-toast'
 import AppRouter from './routes/AppRouter'
+import GlobalErrorBoundary from './components/GlobalErrorBoundary'
 import { useAuthStore } from './store/authStore'
 import { silentRefreshAccessToken } from './api/axiosClient'
 
@@ -25,9 +26,9 @@ export default function App() {
   }, [token, user, setAuthBootstrapped])
 
   return (
-    <>
+    <GlobalErrorBoundary>
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
       <AppRouter />
-    </>
+    </GlobalErrorBoundary>
   )
 }

@@ -1,0 +1,135 @@
+'use strict';
+
+/**
+ * Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Super Admin Console
+ * Chạy trên PostgreSQL sạch (app_runtime NOBYPASSRLS) + Express HTTP thật.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('node:assert/strict');
+const { describe, it, before, after } = require('node:test');
+const dotenv = require('dotenv');
+
+const BACKEND_ROOT = path.resolve(__dirname, '../..');
+const envTestPath = path.join(BACKEND_ROOT, '.env.test');
+if (fs.existsSync(envTestPath)) {
+    dotenv.config({ path: envTestPath, override: true, quiet: true });
+} else {
+    dotenv.config({ quiet: true });
+}
+
+const RUNTIME_DB_URL = String(process.env.TEST_APP_RUNTIME_URL || process.env.APP_RUNTIME_DATABASE_URL || '').trim();
+const MIGRATION_DB_URL = String(process.env.MIGRATION_DATABASE_URL || '').trim();
+if (!RUNTIME_DB_URL || !MIGRATION_DB_URL) {
+    throw new Error('[Batch4.3 SaaS] Thiếu TEST_APP_RUNTIME_URL hoặc MIGRATION_DATABASE_URL!');
+}
+
+process.env.NODE_ENV = 'test';
+process.env.SKIP_AUTO_DDL = 'true';
+process.env.DATABASE_URL = RUNTIME_DB_URL;
+process.env.PLATFORM_DATABASE_URL = MIGRATION_DB_URL;
+process.env.PLATFORM_ADMIN_USERNAME = process.env.PLATFORM_ADMIN_USERNAME || 'superadmin_b43';
+process.env.PLATFORM_ADMIN_PASSWORD = process.env.PLATFORM_ADMIN_PASSWORD || 'StrongPlatformPass!B43';
+
+const { createMigrationPool, assertAppRuntimeNoBypassRls, withTenantTx } = require('../helpers/dbHarness');
+const serverMod = require('../../server');
+const { parseMoneyNumber } = require('../../modules/aiMenuImporter');
+
+let migPool;
+let baseUrl = '';
+const createdTenants = [];
+
+async function api(method, urlPath, { token = null, body = undefined } = {}) {
+    const res = await fetch(`${baseUrl}${urlPath}`, {
+        method,
+        headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        json = { raw: text };
+    }
+    return { status: res.status, json };
+}
+
+describe('Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Platform Admin', () => {
+    before(async () => {
+        migPool = createMigrationPool();
+        await assertAppRuntimeNoBypassRls(migPool);
+        await serverMod.startServer(0);
+        baseUrl = `http://127.0.0.1:${serverMod.server.address().port}`;
+    });
+
+    after(async () => {
+        if (serverMod.server && serverMod.server.listening) {
+            await new Promise((r) => serverMod.server.close(r));
+        }
+        if (migPool) {
+            for (const tid of createdTenants) {
+                await withTenantTx(migPool, tid, (c) => c.query(`DELETE FROM public.tenants WHERE tenantid = $1`, [tid])).catch(() => {});
+            }
+            await migPool.end().catch(() => {});
+        }
+    });
+
+    it('POST /api/saas/register tạo quán mới + Chi nhánh mặc định, chặn tự đăng ký gói CHAIN', async () => {
+        const slug = `b43-${Date.now().toString(36)}`;
+        const blockedChain = await api('POST', '/api/saas/register', {
+            body: {
+                tenQuan: 'Chain Attempt',
+                slug: `${slug}-c`,
+                tenDangNhap: `adm_${slug}`,
+                matKhau: 'StrongPass!123',
+                goiCuoc: 'CHAIN',
+            },
+        });
+        assert.ok(blockedChain.status === 400 || blockedChain.status === 403);
+
+        const okReg = await api('POST', '/api/saas/register', {
+            body: {
+                tenQuan: `Cafe ${slug}`,
+                slug,
+                tenDangNhap: `adm_${slug}`,
+                matKhau: 'StrongPass!123',
+                goiCuoc: 'FREE',
+            },
+        });
+        assert.equal(okReg.status, 201);
+        assert.ok(okReg.json.tenantId);
+        createdTenants.push(okReg.json.tenantId);
+    });
+
+    it('AI Menu Importer: parseMoneyNumber xử lý chuẩn 45.000 -> 45000 và giữ 0đ', () => {
+        assert.equal(parseMoneyNumber('45.000đ'), 45000);
+        assert.equal(parseMoneyNumber('0đ'), 0);
+        assert.equal(parseMoneyNumber('35,000 VND'), 35000);
+    });
+
+    it('Platform Admin Console: đăng nhập chuẩn + từ chối mật khẩu mặc định + phân trang /platform/tenants', async () => {
+        const bad = await api('POST', '/api/platform/auth/login', {
+            body: { username: 'superadmin', password: 'SuperAdmin@2026' },
+        });
+        assert.equal(bad.status, 401);
+
+        const ok = await api('POST', '/api/platform/auth/login', {
+            body: {
+                username: process.env.PLATFORM_ADMIN_USERNAME,
+                password: process.env.PLATFORM_ADMIN_PASSWORD,
+            },
+        });
+        assert.equal(ok.status, 200);
+        const pTok = ok.json.token;
+
+        const tenantsPage = await api('GET', '/api/platform/tenants?page=1&limit=10', { token: pTok });
+        assert.equal(tenantsPage.status, 200);
+        assert.ok(Array.isArray(tenantsPage.json.items));
+        assert.equal(typeof tenantsPage.json.total, 'number');
+    });
+});

@@ -12,10 +12,11 @@
 const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { buildReceiptK80, buildRasterReceiptBuffer, buildZReportK80, buildCashDrawerKickBuffer } = require('./escposBuilder');
-const { buildCupLabelsTspl } = require('./tsplBuilder');
+const { buildCupLabelsTspl, coerceTsplDimensionMm } = require('./tsplBuilder');
 const {
     dispatchRawBuffer,
     queryEscPosStatus,
@@ -27,8 +28,13 @@ const {
 
 const PORT = Number(process.env.PRINT_BRIDGE_PORT || 9100);
 const CONFIG_PATH = process.env.PRINT_BRIDGE_CONFIG_PATH || path.join(__dirname, 'bridge-config.json');
-const LAN_ORDERS_PATH = path.join(__dirname, 'lan-orders.json');
+const LAN_ORDERS_PATH = process.env.LAN_ORDERS_PATH || path.join(__dirname, 'lan-orders.json');
 const SPOOL_PATH = process.env.PRINT_SPOOL_PATH || path.join(__dirname, 'spool-queue.json');
+
+const MAX_LAN_SYNCED_RETAINED = 120;
+const MAX_LAN_ORDERS_TOTAL = 500;
+const DEFAULT_RELAY_TIMEOUT_MS = 8000;
+const MAX_RELAY_BACKOFF_MS = 60000;
 
 const LOCAL_LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -125,6 +131,7 @@ const DEFAULT_CONFIG = {
         enabled: Boolean(process.env.CLOUD_RELAY_URL && process.env.CLOUD_RELAY_TOKEN),
         backendUrl: process.env.CLOUD_RELAY_URL || 'http://localhost:3000',
         token: process.env.CLOUD_RELAY_TOKEN || '',
+        branchId: process.env.CLOUD_RELAY_BRANCH_ID || '',
         pollIntervalMs: 1500,
     },
     lanHub: {
@@ -191,8 +198,172 @@ function loadConfig() {
     return merged;
 }
 
+function writeJsonAtomicSync(filePath, data) {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+        fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+        fs.renameSync(tmpPath, filePath);
+    } catch (err) {
+        try {
+            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+            // ignore cleanup error
+        }
+        throw err;
+    }
+}
+
+function normalizeHostForIpCheck(rawHost) {
+    return String(rawHost || '')
+        .trim()
+        .replace(/^\[|\]$/g, '')
+        .split('%')[0]
+        .toLowerCase();
+}
+
+function classifyIpv4Address(ip) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return { valid: false };
+    }
+    const [a, b] = parts;
+    const isLoopback = a === 127;
+    const isLinkLocal = a === 169 && b === 254;
+    const isUnspecified = a === 0;
+    const isPrivate =
+        a === 10 ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 100 && b >= 64 && b <= 127);
+    const isMulticastOrReserved = a >= 224;
+    return { valid: true, isLoopback, isLinkLocal, isUnspecified, isPrivate, isMulticastOrReserved };
+}
+
+function classifyIpOrHostname(rawHost) {
+    const host = normalizeHostForIpCheck(rawHost);
+    if (!host) return { valid: false };
+    const ipType = net.isIP(host);
+    if (ipType === 4) {
+        return { isIp: true, version: 4, ...classifyIpv4Address(host) };
+    }
+    if (ipType === 6) {
+        if (host.startsWith('::ffff:')) {
+            const v4 = host.slice(7);
+            if (net.isIP(v4) === 4) {
+                return { isIp: true, version: 6, ...classifyIpv4Address(v4) };
+            }
+        }
+        const isLoopback = host === '::1';
+        const isUnspecified = host === '::';
+        const isLinkLocal = /^fe[89ab][0-9a-f]:/i.test(host) || host === 'fe80::';
+        const isPrivate = /^f[cd][0-9a-f]{2}:/i.test(host);
+        const isMulticastOrReserved = host.startsWith('ff');
+        return { valid: true, isIp: true, version: 6, isLoopback, isLinkLocal, isUnspecified, isPrivate, isMulticastOrReserved };
+    }
+    const isLoopback = host === 'localhost' || host.endsWith('.localhost');
+    const isInternalName =
+        host === 'metadata.google.internal' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.endsWith('.arpa');
+    return {
+        valid: /^[a-z0-9.-]+$/.test(host),
+        isIp: false,
+        isLoopback,
+        isLinkLocal: false,
+        isUnspecified: false,
+        isPrivate: isInternalName,
+        isMulticastOrReserved: false,
+    };
+}
+
+function validateCloudRelayUrl(rawUrl, { allowLocalRelay = process.env.PRINT_BRIDGE_ALLOW_LOCAL_RELAY === 'true' } = {}) {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) {
+        return { ok: false, code: 'SSRF_BLOCKED', error: 'cloudRelay.backendUrl không được để trống!' };
+    }
+    let parsed;
+    try {
+        parsed = new URL(trimmed);
+    } catch {
+        return { ok: false, code: 'SSRF_BLOCKED', error: 'cloudRelay.backendUrl không đúng định dạng URL!' };
+    }
+    if (parsed.username || parsed.password) {
+        return { ok: false, code: 'SSRF_BLOCKED', error: 'cloudRelay.backendUrl không được chứa thông tin xác thực nhúng!' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, code: 'SSRF_BLOCKED', error: `Giao thức ${parsed.protocol} bị cấm trên cloudRelay.backendUrl!` };
+    }
+    const cls = classifyIpOrHostname(parsed.hostname);
+    if (!cls.valid) {
+        return { ok: false, code: 'SSRF_BLOCKED', error: 'Hostname của cloudRelay.backendUrl không hợp lệ!' };
+    }
+    if (cls.isLinkLocal || cls.isUnspecified || cls.isPrivate || cls.isMulticastOrReserved) {
+        return {
+            ok: false,
+            code: 'SSRF_BLOCKED',
+            error: `Cấm SSRF: Không được trỏ cloudRelay.backendUrl tới địa chỉ nội bộ/metadata (${parsed.hostname})!`,
+        };
+    }
+    if (cls.isLoopback) {
+        if (!allowLocalRelay) {
+            return {
+                ok: false,
+                code: 'SSRF_BLOCKED',
+                error: 'Cấm SSRF: Không được trỏ cloudRelay.backendUrl về loopback khi chưa bật PRINT_BRIDGE_ALLOW_LOCAL_RELAY!',
+            };
+        }
+    } else if (parsed.protocol !== 'https:') {
+        return {
+            ok: false,
+            code: 'SSRF_BLOCKED',
+            error: 'cloudRelay.backendUrl bên ngoài bắt buộc dùng HTTPS!',
+        };
+    }
+    const allowedHosts = parseAllowedOrigins(process.env.PRINT_BRIDGE_ALLOWED_RELAY_HOSTS).map((h) => h.toLowerCase());
+    if (allowedHosts.length > 0 && !allowedHosts.includes(normalizeHostForIpCheck(parsed.hostname))) {
+        return {
+            ok: false,
+            code: 'SSRF_BLOCKED',
+            error: 'Hostname của cloudRelay.backendUrl không nằm trong allowlist quản trị!',
+        };
+    }
+    return { ok: true, url: parsed.toString() };
+}
+
+function validatePrinterHost(rawHost, label = 'printer') {
+    const host = String(rawHost || '').trim();
+    if (!host || /[\s\x00-\x1f\x7f]/.test(host)) {
+        return { ok: false, error: `${label}.host không hợp lệ!` };
+    }
+    const cls = classifyIpOrHostname(host);
+    if (!cls.valid || cls.isLinkLocal || cls.isUnspecified || cls.isMulticastOrReserved) {
+        return { ok: false, error: `${label}.host (${host}) bị chặn vì nằm trong dải link-local/metadata/không hợp lệ!` };
+    }
+    return { ok: true, host };
+}
+
+function validateTsplDimensionStrict(value, fieldName, { min = 20, max = 120 } = {}) {
+    if (value === undefined || value === null || value === '') return { ok: true, provided: false };
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!/^[0-9]+(?:\.[0-9]+)?$/.test(trimmed)) {
+            return { ok: false, error: `${fieldName} phải là số dương hợp lệ (${min}-${max}mm)!` };
+        }
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < min || num > max) {
+        return { ok: false, error: `${fieldName} phải nằm trong khoảng ${min}..${max}mm!` };
+    }
+    return { ok: true, provided: true, value: Math.round(num) };
+}
+
 function saveConfig(cfg) {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
+    writeJsonAtomicSync(CONFIG_PATH, cfg);
 }
 
 let bridgeConfig = loadConfig();
@@ -217,7 +388,7 @@ function loadSpoolQueue() {
 function saveSpoolQueue(jobs) {
     try {
         const clean = jobs.slice(0, 80).map(sanitizeJob);
-        fs.writeFileSync(SPOOL_PATH, JSON.stringify(clean, null, 2), 'utf8');
+        writeJsonAtomicSync(SPOOL_PATH, clean);
     } catch {
         // ignore write errors in read-only env
     }
@@ -231,11 +402,30 @@ let jobSeq = printJobs.reduce((max, j) => Math.max(max, Number(j.id || 0)), 0) +
 // =============================================================================
 const lanSseClients = new Set();
 
+/**
+ * [FS-010] Giữ nguyên 100% đơn LAN chưa đồng bộ lên Cloud (syncedToCloud === false) dù vượt 120 đơn;
+ * chỉ cắt tỉa dần các đơn đã syncedToCloud === true (cũ nhất trước) khi tổng số vượt ngưỡng lưu trữ.
+ */
+function pruneLanOrders(orders, { maxSynced = MAX_LAN_SYNCED_RETAINED, maxTotal = MAX_LAN_ORDERS_TOTAL } = {}) {
+    const list = Array.isArray(orders) ? orders : [];
+    const unsynced = [];
+    const synced = [];
+    for (const ord of list) {
+        if (!ord || typeof ord !== 'object') continue;
+        if (ord.syncedToCloud) synced.push(ord);
+        else unsynced.push(ord);
+    }
+    const maxSyncedAllowed = Math.max(0, Math.min(maxSynced, maxTotal - unsynced.length));
+    const keptSynced = synced.slice(0, maxSyncedAllowed);
+    const keptSet = new Set([...unsynced, ...keptSynced]);
+    return list.filter((o) => keptSet.has(o));
+}
+
 function loadLanOrders() {
     try {
         if (fs.existsSync(LAN_ORDERS_PATH)) {
             const parsed = JSON.parse(fs.readFileSync(LAN_ORDERS_PATH, 'utf8'));
-            if (Array.isArray(parsed)) return parsed.slice(0, 120);
+            if (Array.isArray(parsed)) return pruneLanOrders(parsed);
         }
     } catch {
         // ignore
@@ -245,13 +435,15 @@ function loadLanOrders() {
 
 function saveLanOrders(orders) {
     try {
-        fs.writeFileSync(LAN_ORDERS_PATH, JSON.stringify(orders.slice(0, 120), null, 2), 'utf8');
+        const pruned = pruneLanOrders(orders);
+        writeJsonAtomicSync(LAN_ORDERS_PATH, pruned);
+        return pruned;
     } catch {
-        // ignore
+        return orders;
     }
 }
 
-const lanOrders = loadLanOrders();
+let lanOrders = loadLanOrders();
 
 function getLocalLanAddresses() {
     const nets = os.networkInterfaces();
@@ -302,9 +494,35 @@ function verifyBridgeAuth(req, url, { allowQuery = false, allowLanToken = false 
     return false;
 }
 
-function verifyLanHubAuth(req, url) {
+function verifyLanHubAuth(req, url, { allowQuery = false } = {}) {
     // Luôn yêu cầu token hợp lệ (lanHub.token hoặc security.apiToken), không bao giờ mở không xác thực
-    return verifyBridgeAuth(req, url, { allowQuery: true, allowLanToken: true });
+    return verifyBridgeAuth(req, url, { allowQuery, allowLanToken: true });
+}
+
+function extractLanTenantId(req, url, body = null) {
+    const raw =
+        req?.headers?.['x-tenant-id'] ??
+        (body && body.tenantId !== undefined ? body.tenantId : undefined) ??
+        (url?.searchParams ? url.searchParams.get('tenantId') : undefined);
+    const clean = String(raw || '').trim();
+    if (!clean || !/^[A-Za-z0-9_-]{1,64}$/.test(clean)) {
+        return {
+            ok: false,
+            status: 400,
+            code: 'TENANT_ID_REQUIRED',
+            error: 'Thiếu hoặc sai định dạng tenantId bắt buộc cho Local-LAN POS Hub!',
+        };
+    }
+    const pinnedTenant = String(bridgeConfig.lanHub?.tenantId || '').trim();
+    if (pinnedTenant && clean !== pinnedTenant) {
+        return {
+            ok: false,
+            status: 403,
+            code: 'TENANT_MISMATCH',
+            error: 'tenantId không khớp với phạm vi Local-LAN POS Hub được cấu hình!',
+        };
+    }
+    return { ok: true, tenantId: clean };
 }
 
 function sanitizeConfigForClient(cfg) {
@@ -318,6 +536,7 @@ function sanitizeConfigForClient(cfg) {
         },
         lanHub: {
             enabled: Boolean(cfg.lanHub?.enabled),
+            tenantId: cfg.lanHub?.tenantId || null,
             hasToken: Boolean(cfg.lanHub?.token || cfg.security?.apiToken),
         },
         security: {
@@ -702,9 +921,11 @@ async function enqueuePrintJob(kind, body = {}, { sync = false } = {}) {
         if (!built || built.cupCount === 0) {
             return { ok: false, statusHttp: 400, error: 'Hóa đơn không có ly hợp lệ (InTemCoc=true) để in tem!' };
         }
+        const safeW = coerceTsplDimensionMm(body.widthMm || bridgeConfig.labelPrinter.widthMm, 50, { min: 20, max: 120 });
+        const safeH = coerceTsplDimensionMm(body.heightMm || bridgeConfig.labelPrinter.heightMm, 30, { min: 15, max: 120 });
         job.label = body.onlyCupIndex
             ? `In lại Tem ly #${body.onlyCupIndex}/${built.totalCups} — HĐ #${job.maHoaDon}`
-            : `In ${built.cupCount} Tem cốc (${body.widthMm || bridgeConfig.labelPrinter.widthMm || 50}x${body.heightMm || bridgeConfig.labelPrinter.heightMm || 30}mm) — HĐ #${job.maHoaDon}`;
+            : `In ${built.cupCount} Tem cốc (${safeW}x${safeH}mm) — HĐ #${job.maHoaDon}`;
     } else if (cleanKind === 'RECEIPT') {
         const kickDrawer =
             body.kickDrawer !== undefined
@@ -812,7 +1033,74 @@ async function handleBridgeRequest(req, res) {
             if (nextCloudRelay.token === '***CONFIGURED***') {
                 nextCloudRelay.token = bridgeConfig.cloudRelay.token;
             }
+            // [FS-010] Chặn SSRF trên cloudRelay.backendUrl khi chỉnh sửa URL hoặc bật Cloud Relay
+            if ((body.cloudRelay && body.cloudRelay.backendUrl !== undefined) || nextCloudRelay.enabled === true) {
+                const urlCheck = validateCloudRelayUrl(nextCloudRelay.backendUrl);
+                if (!urlCheck.ok) {
+                    return respond(400, { ok: false, code: urlCheck.code || 'SSRF_BLOCKED', error: urlCheck.error });
+                }
+            }
+            if (nextCloudRelay.pollIntervalMs !== undefined) {
+                const pi = Number(nextCloudRelay.pollIntervalMs);
+                if (!Number.isFinite(pi) || pi < 500 || pi > 60000) {
+                    return respond(400, { ok: false, error: 'cloudRelay.pollIntervalMs phải nằm trong 500..60000ms!' });
+                }
+                nextCloudRelay.pollIntervalMs = Math.round(pi);
+            }
+
+            // [FS-010] Chặn bật bindAllInterfaces=true từ xa qua HTTP
+            if (body.lanHub && body.lanHub.bindAllInterfaces === true && bridgeConfig.lanHub?.bindAllInterfaces !== true) {
+                return respond(403, {
+                    ok: false,
+                    code: 'FORBIDDEN_REMOTE_BIND',
+                    error: 'Không cho phép bật bindAllInterfaces=true (0.0.0.0) từ xa qua API HTTP!',
+                });
+            }
             const nextLanHub = { ...bridgeConfig.lanHub, ...(body.lanHub || {}) };
+            if (body.lanHub && body.lanHub.tenantId !== undefined && body.lanHub.tenantId !== null && body.lanHub.tenantId !== '') {
+                const cleanTid = String(body.lanHub.tenantId).trim();
+                if (!/^[A-Za-z0-9_-]{1,64}$/.test(cleanTid)) {
+                    return respond(400, { ok: false, error: 'lanHub.tenantId không hợp lệ!' });
+                }
+                nextLanHub.tenantId = cleanTid;
+            }
+
+            const VALID_MODES = new Set(['SIMULATOR', 'LAN_TCP', 'WINDOWS_SHARE']);
+            const nextReceipt = { ...bridgeConfig.receiptPrinter, ...(body.receiptPrinter || {}) };
+            const nextLabel = { ...bridgeConfig.labelPrinter, ...(body.labelPrinter || {}) };
+            const nextFallback = { ...bridgeConfig.fallbackPrinter, ...(body.fallbackPrinter || {}) };
+
+            for (const [labelName, pCfg] of [
+                ['receiptPrinter', nextReceipt],
+                ['labelPrinter', nextLabel],
+                ['fallbackPrinter', nextFallback],
+            ]) {
+                if (pCfg.mode && !VALID_MODES.has(String(pCfg.mode).toUpperCase())) {
+                    return respond(400, { ok: false, error: `${labelName}.mode không hợp lệ!` });
+                }
+                if (pCfg.host !== undefined && pCfg.host !== null && pCfg.host !== '') {
+                    const hostCheck = validatePrinterHost(pCfg.host, labelName);
+                    if (!hostCheck.ok) {
+                        return respond(400, { ok: false, code: 'INVALID_PRINTER_HOST', error: hostCheck.error });
+                    }
+                    pCfg.host = hostCheck.host;
+                }
+                if (pCfg.port !== undefined) {
+                    const portNum = Number(pCfg.port);
+                    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+                        return respond(400, { ok: false, error: `${labelName}.port phải là số nguyên 1..65535!` });
+                    }
+                    pCfg.port = portNum;
+                }
+            }
+
+            const wCheck = validateTsplDimensionStrict(nextLabel.widthMm, 'labelPrinter.widthMm', { min: 20, max: 120 });
+            if (!wCheck.ok) return respond(400, { ok: false, error: wCheck.error });
+            if (wCheck.provided) nextLabel.widthMm = wCheck.value;
+            const hCheck = validateTsplDimensionStrict(nextLabel.heightMm, 'labelPrinter.heightMm', { min: 15, max: 120 });
+            if (!hCheck.ok) return respond(400, { ok: false, error: hCheck.error });
+            if (hCheck.provided) nextLabel.heightMm = hCheck.value;
+
             const nextAllowedOrigins =
                 body.security && body.security.allowedOrigins !== undefined
                     ? parseAllowedOrigins(body.security.allowedOrigins)
@@ -823,9 +1111,9 @@ async function handleBridgeRequest(req, res) {
                     : bridgeConfig.security.apiToken;
 
             bridgeConfig = {
-                receiptPrinter: { ...bridgeConfig.receiptPrinter, ...(body.receiptPrinter || {}) },
-                labelPrinter: { ...bridgeConfig.labelPrinter, ...(body.labelPrinter || {}) },
-                fallbackPrinter: { ...bridgeConfig.fallbackPrinter, ...(body.fallbackPrinter || {}) },
+                receiptPrinter: nextReceipt,
+                labelPrinter: nextLabel,
+                fallbackPrinter: nextFallback,
                 cloudRelay: nextCloudRelay,
                 lanHub: nextLanHub,
                 security: {
@@ -896,24 +1184,35 @@ async function handleBridgeRequest(req, res) {
 
         // ==================== LOCAL-LAN POS HUB ENDPOINTS ====================
         if (pathname.startsWith('/lan/')) {
-            if (!verifyLanHubAuth(req, url)) {
+            const isSse = req.method === 'GET' && pathname === '/lan/events';
+            if (!verifyLanHubAuth(req, url, { allowQuery: isSse })) {
                 return respond(401, { ok: false, error: 'Sai hoặc thiếu X-Lan-Hub-Token!' });
             }
 
             if (req.method === 'GET' && pathname === '/lan/status') {
+                const tCheck = extractLanTenantId(req, url);
+                if (!tCheck.ok) return respond(tCheck.status, { ok: false, code: tCheck.code, error: tCheck.error });
+                const tenantOrders = lanOrders.filter((o) => String(o.tenantId) === tCheck.tenantId);
+                let tenantClients = 0;
+                for (const c of lanSseClients) {
+                    if (c.tenantId === tCheck.tenantId) tenantClients += 1;
+                }
                 return respond(200, {
                     ok: true,
+                    tenantId: tCheck.tenantId,
                     enabled: Boolean(bridgeConfig.lanHub?.enabled),
                     lanIps: getLocalLanAddresses(),
                     port: PORT,
-                    connectedBaristas: lanSseClients.size,
-                    totalOrders: lanOrders.length,
-                    pendingCloudSync: lanOrders.filter((o) => !o.syncedToCloud).length,
+                    connectedBaristas: tenantClients,
+                    totalOrders: tenantOrders.length,
+                    pendingCloudSync: tenantOrders.filter((o) => !o.syncedToCloud).length,
                 });
             }
 
             if (req.method === 'GET' && pathname === '/lan/events') {
-                const tenantId = String(url.searchParams.get('tenantId') || 'DEFAULT');
+                const tCheck = extractLanTenantId(req, url);
+                if (!tCheck.ok) return respond(tCheck.status, { ok: false, code: tCheck.code, error: tCheck.error });
+                const tenantId = tCheck.tenantId;
                 res.writeHead(200, {
                     'Content-Type': 'text/event-stream; charset=utf-8',
                     'Cache-Control': 'no-cache, no-transform',
@@ -923,7 +1222,7 @@ async function handleBridgeRequest(req, res) {
                 const clientObj = { res, tenantId };
                 lanSseClients.add(clientObj);
                 const activeForTenant = lanOrders.filter(
-                    (o) => !o.syncedToCloud && String(o.tenantId || 'DEFAULT') === tenantId
+                    (o) => !o.syncedToCloud && String(o.tenantId) === tenantId
                 );
                 res.write(`event: LAN_SNAPSHOT\ndata: ${JSON.stringify({ orders: activeForTenant })}\n\n`);
                 const pingTimer = setInterval(() => {
@@ -942,10 +1241,12 @@ async function handleBridgeRequest(req, res) {
             }
 
             if (req.method === 'GET' && pathname === '/lan/orders') {
-                const tenantId = url.searchParams.get('tenantId');
+                const tCheck = extractLanTenantId(req, url);
+                if (!tCheck.ok) return respond(tCheck.status, { ok: false, code: tCheck.code, error: tCheck.error });
+                const tenantId = tCheck.tenantId;
                 const includeSynced = url.searchParams.get('includeSynced') === '1';
                 const list = lanOrders.filter((o) => {
-                    if (tenantId && String(o.tenantId || 'DEFAULT') !== String(tenantId)) return false;
+                    if (String(o.tenantId) !== tenantId) return false;
                     if (!includeSynced && o.syncedToCloud) return false;
                     return true;
                 });
@@ -954,12 +1255,14 @@ async function handleBridgeRequest(req, res) {
 
             if (req.method === 'POST' && pathname === '/lan/orders') {
                 const body = await readJsonBody(req);
-                const tenantId = String(body.tenantId || 'DEFAULT');
+                const tCheck = extractLanTenantId(req, url, body);
+                if (!tCheck.ok) return respond(tCheck.status, { ok: false, code: tCheck.code, error: tCheck.error });
+                const tenantId = tCheck.tenantId;
                 const clientOrderUid = String(body.clientOrderUid || body.idempotencyKey || body.offlineClientId || '').trim() || null;
                 const offlineId = String(body.offlineClientId || body.localInvoice?.maHoaDon || `LAN-${Date.now()}`);
                 const existingIdx = lanOrders.findIndex(
                     (o) =>
-                        o.tenantId === tenantId &&
+                        String(o.tenantId) === tenantId &&
                         (o.offlineClientId === offlineId || (clientOrderUid && o.clientOrderUid === clientOrderUid))
                 );
                 const items = (body.localInvoice?.danhSachMon || body.danhSachMon || []).map((m, idx) => ({
@@ -995,8 +1298,7 @@ async function handleBridgeRequest(req, res) {
                 };
                 if (existingIdx >= 0) lanOrders[existingIdx] = record;
                 else lanOrders.unshift(record);
-                if (lanOrders.length > 120) lanOrders.pop();
-                saveLanOrders(lanOrders);
+                lanOrders = saveLanOrders(lanOrders);
 
                 broadcastLanEvent(tenantId, 'LAN_ORDER_CREATED', record);
                 return respond(201, { ok: true, order: record });
@@ -1007,15 +1309,20 @@ async function handleBridgeRequest(req, res) {
                 const orderId = decodeURIComponent(lanItemStatusMatch[1]);
                 const itemId = decodeURIComponent(lanItemStatusMatch[2]);
                 const body = await readJsonBody(req);
+                const tCheck = extractLanTenantId(req, url, body);
+                if (!tCheck.ok) return respond(tCheck.status, { ok: false, code: tCheck.code, error: tCheck.error });
+                const tenantId = tCheck.tenantId;
                 const nextStatus = String(body.trangThaiPhaChe || body.status || 'DaXong');
-                const order = lanOrders.find((o) => o.id === orderId || o.offlineClientId === orderId);
-                if (!order) return respond(404, { ok: false, error: 'Không tìm thấy đơn LAN!' });
+                const order = lanOrders.find(
+                    (o) => String(o.tenantId) === tenantId && (o.id === orderId || o.offlineClientId === orderId)
+                );
+                if (!order) return respond(404, { ok: false, error: 'Không tìm thấy đơn LAN thuộc tenant này!' });
                 const item = (order.items || []).find((i) => String(i.maCTHD) === itemId);
                 if (!item) return respond(404, { ok: false, error: 'Không tìm thấy món trong đơn LAN!' });
                 item.trangThaiPhaChe = nextStatus;
                 if (nextStatus === 'DaXong') item.thoiGianXong = new Date().toISOString();
                 order.updatedAt = new Date().toISOString();
-                saveLanOrders(lanOrders);
+                lanOrders = saveLanOrders(lanOrders);
                 broadcastLanEvent(order.tenantId, 'LAN_ITEM_UPDATED', { orderId: order.id, itemId, trangThaiPhaChe: nextStatus });
                 return respond(200, { ok: true, order, item });
             }
@@ -1023,13 +1330,20 @@ async function handleBridgeRequest(req, res) {
             const lanSyncedMatch = pathname.match(/^\/lan\/orders\/([^/]+)\/synced$/);
             if (req.method === 'POST' && lanSyncedMatch) {
                 const orderId = decodeURIComponent(lanSyncedMatch[1]);
-                const order = lanOrders.find((o) => o.id === orderId || o.offlineClientId === orderId || o.clientOrderUid === orderId);
-                if (order) {
-                    order.syncedToCloud = true;
-                    order.syncedAt = new Date().toISOString();
-                    saveLanOrders(lanOrders);
-                    broadcastLanEvent(order.tenantId, 'LAN_ORDER_SYNCED', { orderId: order.id, clientOrderUid: order.clientOrderUid });
-                }
+                const body = await readJsonBody(req);
+                const tCheck = extractLanTenantId(req, url, body);
+                if (!tCheck.ok) return respond(tCheck.status, { ok: false, code: tCheck.code, error: tCheck.error });
+                const tenantId = tCheck.tenantId;
+                const order = lanOrders.find(
+                    (o) =>
+                        String(o.tenantId) === tenantId &&
+                        (o.id === orderId || o.offlineClientId === orderId || o.clientOrderUid === orderId)
+                );
+                if (!order) return respond(404, { ok: false, error: 'Không tìm thấy đơn LAN thuộc tenant này!' });
+                order.syncedToCloud = true;
+                order.syncedAt = new Date().toISOString();
+                lanOrders = saveLanOrders(lanOrders);
+                broadcastLanEvent(order.tenantId, 'LAN_ORDER_SYNCED', { orderId: order.id, clientOrderUid: order.clientOrderUid });
                 return respond(200, { ok: true });
             }
         }
@@ -1072,6 +1386,10 @@ async function handleBridgeRequest(req, res) {
 
         if (req.method === 'POST' && pathname === '/print/labels') {
             const body = await readJsonBody(req);
+            const wCheck = validateTsplDimensionStrict(body.widthMm, 'widthMm', { min: 20, max: 120 });
+            if (!wCheck.ok) return respond(400, { ok: false, code: 'INVALID_TSPL_DIMENSION', error: wCheck.error });
+            const hCheck = validateTsplDimensionStrict(body.heightMm, 'heightMm', { min: 15, max: 120 });
+            if (!hCheck.ok) return respond(400, { ok: false, code: 'INVALID_TSPL_DIMENSION', error: hCheck.error });
             const outcome = await enqueuePrintJob('LABEL', body, { sync: Boolean(body.sync) });
             return respond(outcome.ok ? outcome.statusHttp || 202 : outcome.statusHttp || 502, outcome);
         }
@@ -1122,48 +1440,128 @@ if (require.main === module) {
     });
 }
 
-// Outbound Cloud-to-Local Print Relay Poller
+// Outbound Cloud-to-Local Print Relay Poller (kèm AbortSignal timeout + backoff chống treo vĩnh viễn)
 let relayBusy = false;
-if (require.main === module) {
-    setInterval(async () => {
-        const relay = bridgeConfig.cloudRelay;
-        if (relayBusy || !relay || !relay.enabled || !relay.backendUrl || !relay.token || typeof fetch === 'undefined') {
-            return;
+let relayConsecutiveFailures = 0;
+
+function getCloudRelayState() {
+    return {
+        relayBusy,
+        relayConsecutiveFailures,
+    };
+}
+
+function getLanOrders() {
+    return lanOrders;
+}
+
+async function pollCloudRelayOnce({ timeoutMs = DEFAULT_RELAY_TIMEOUT_MS, fetchImpl = fetch } = {}) {
+    const relay = bridgeConfig.cloudRelay;
+    if (relayBusy || !relay || !relay.enabled || !relay.backendUrl || !relay.token || typeof fetchImpl !== 'function') {
+        return { skipped: true, ok: false };
+    }
+    const urlCheck = validateCloudRelayUrl(relay.backendUrl);
+    if (!urlCheck.ok) {
+        relayConsecutiveFailures += 1;
+        return { ok: false, blockedSsrf: true, error: urlCheck.error, consecutiveFailures: relayConsecutiveFailures };
+    }
+
+    const safeTimeout = Math.max(50, Math.min(30000, Number(timeoutMs || relay.requestTimeoutMs || DEFAULT_RELAY_TIMEOUT_MS)));
+    relayBusy = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('CLOUD_RELAY_TIMEOUT')), safeTimeout);
+    if (typeof timer.unref === 'function') timer.unref();
+
+    let pulled = 0;
+    let acked = 0;
+    try {
+        const base = String(relay.backendUrl).replace(/\/+$/, '');
+        const relayBranch = relay.branchId ? String(relay.branchId).trim() : '';
+        const pullBase = base.endsWith('/api') ? `${base}/print-relay/pull` : `${base}/api/print-relay/pull`;
+        const pullUrl = relayBranch ? `${pullBase}?branchId=${encodeURIComponent(relayBranch)}` : pullBase;
+        const ackUrl = base.endsWith('/api') ? `${base}/print-relay/ack` : `${base}/api/print-relay/ack`;
+        const signal =
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' && typeof AbortSignal.any === 'function'
+                ? AbortSignal.any([controller.signal, AbortSignal.timeout(safeTimeout)])
+                : controller.signal;
+
+        const pullHeaders = { Authorization: `Bearer ${relay.token}` };
+        if (relayBranch) pullHeaders['X-Branch-Id'] = relayBranch;
+        const res = await fetchImpl(pullUrl, {
+            headers: pullHeaders,
+            signal,
+        });
+        if (!res.ok) {
+            relayConsecutiveFailures += 1;
+            return { ok: false, status: res.status, consecutiveFailures: relayConsecutiveFailures };
         }
-        relayBusy = true;
-        try {
-            const base = String(relay.backendUrl).replace(/\/+$/, '');
-            const pullUrl = base.endsWith('/api') ? `${base}/print-relay/pull` : `${base}/api/print-relay/pull`;
-            const ackUrl = base.endsWith('/api') ? `${base}/print-relay/ack` : `${base}/api/print-relay/ack`;
-            const res = await fetch(pullUrl, {
-                headers: { Authorization: `Bearer ${relay.token}` },
-            });
-            if (!res.ok) return;
-            const data = await res.json();
-            const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
-            for (const rJob of jobs) {
-                const outcome = await enqueuePrintJob(rJob.kind, rJob.payload || {}, { sync: true });
-                await fetch(ackUrl, {
+        const data = await res.json();
+        const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+        pulled = jobs.length;
+
+        for (const rJob of jobs) {
+            const outcome = await enqueuePrintJob(rJob.kind, rJob.payload || {}, { sync: true });
+            const ackController = new AbortController();
+            const ackTimer = setTimeout(() => ackController.abort(new Error('CLOUD_RELAY_ACK_TIMEOUT')), safeTimeout);
+            if (typeof ackTimer.unref === 'function') ackTimer.unref();
+            try {
+                const ackHeaders = {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${relay.token}`,
+                };
+                if (relayBranch) ackHeaders['X-Branch-Id'] = relayBranch;
+                const ackRes = await fetchImpl(ackUrl, {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: `Bearer ${relay.token}`,
-                    },
+                    headers: ackHeaders,
+                    signal: ackController.signal,
                     body: JSON.stringify({
                         jobId: rJob.id,
+                        ...(relayBranch ? { branchId: relayBranch } : {}),
                         status: outcome.ok ? 'DONE' : 'FAILED',
                         error: outcome.error || null,
                         transport: outcome.job?.transport || null,
                         bytes: outcome.job?.bytes || 0,
                     }),
-                }).catch(() => {});
+                });
+                if (ackRes.ok) acked += 1;
+            } catch {
+                // ignore individual ack timeout/error so worker advances cleanly
+            } finally {
+                clearTimeout(ackTimer);
             }
-        } catch {
-            // ignore transient errors
-        } finally {
-            relayBusy = false;
         }
-    }, 1500).unref();
+        relayConsecutiveFailures = 0;
+        return { ok: true, pulled, acked, consecutiveFailures: 0 };
+    } catch (err) {
+        relayConsecutiveFailures += 1;
+        const timedOut = err?.name === 'AbortError' || err?.name === 'TimeoutError' || String(err?.message || '').includes('TIMEOUT');
+        return {
+            ok: false,
+            timedOut,
+            error: err?.message || 'Cloud Relay error',
+            consecutiveFailures: relayConsecutiveFailures,
+        };
+    } finally {
+        clearTimeout(timer);
+        relayBusy = false;
+    }
+}
+
+function scheduleNextCloudRelayPoll() {
+    const baseMs = Math.max(500, Number(bridgeConfig.cloudRelay?.pollIntervalMs || 1500));
+    const delay =
+        relayConsecutiveFailures > 0
+            ? Math.min(MAX_RELAY_BACKOFF_MS, baseMs * Math.pow(2, Math.min(5, relayConsecutiveFailures)))
+            : baseMs;
+    const t = setTimeout(async () => {
+        await pollCloudRelayOnce();
+        scheduleNextCloudRelayPoll();
+    }, delay);
+    if (typeof t.unref === 'function') t.unref();
+}
+
+if (require.main === module) {
+    scheduleNextCloudRelayPoll();
 }
 
 module.exports = {
@@ -1178,4 +1576,10 @@ module.exports = {
     buildCorsHeaders,
     parseAllowedOrigins,
     DEFAULT_ALLOWED_ORIGINS,
+    pollCloudRelayOnce,
+    getCloudRelayState,
+    validateCloudRelayUrl,
+    validatePrinterHost,
+    pruneLanOrders,
+    getLanOrders,
 };

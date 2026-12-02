@@ -238,24 +238,27 @@ export default function AiMenuImporterModal({ isOpen, onClose, onImported }) {
                         <td className="p-1.5">
                           <input
                             type="number"
+                            min={0}
                             value={it.giaS}
-                            onChange={(e) => updateRow(idx, 'giaS', Number(e.target.value))}
+                            onChange={(e) => updateRow(idx, 'giaS', Math.max(0, Number(e.target.value) || 0))}
                             className="w-20 px-2 py-1 border rounded text-right"
                           />
                         </td>
                         <td className="p-1.5">
                           <input
                             type="number"
+                            min={0}
                             value={it.giaM}
-                            onChange={(e) => updateRow(idx, 'giaM', Number(e.target.value))}
+                            onChange={(e) => updateRow(idx, 'giaM', Math.max(0, Number(e.target.value) || 0))}
                             className="w-20 px-2 py-1 border rounded text-right"
                           />
                         </td>
                         <td className="p-1.5">
                           <input
                             type="number"
+                            min={0}
                             value={it.giaL}
-                            onChange={(e) => updateRow(idx, 'giaL', Number(e.target.value))}
+                            onChange={(e) => updateRow(idx, 'giaL', Math.max(0, Number(e.target.value) || 0))}
                             className="w-20 px-2 py-1 border rounded text-right"
                           />
                         </td>

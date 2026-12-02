@@ -2,9 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useSocketEvents } from '../../socket/useSocketEvents'
-import { getSocket } from '../../socket/socketClient'
 import { orderService } from '../../services/orderService'
-import { useAuthStore } from '../../store/authStore'
+import { useAuthStore, getActiveBranchId } from '../../store/authStore'
 import { playNewOrderSound } from '../../utils/sound'
 
 // Dọn khóa hàng đợi cũ từng lưu sai nguồn sự thật ở localStorage
@@ -81,31 +80,9 @@ export default function WaiterPage() {
     }
   }, [dongBo])
 
-  useEffect(() => {
-    try {
-      const sock = getSocket()
-      if (sock?.connected) {
-        sock.emit('room:subscribe', {
-          branchId: user?.branchId || 'DEFAULT',
-          role: 'WAITER',
-        })
-      }
-    } catch {
-      // ignore
-    }
-  }, [user?.branchId])
-
   // Socket làm tín hiệu kéo lại dữ liệu mới nhất từ server (không cộng tay payload)
   useSocketEvents({
     connect: () => {
-      try {
-        getSocket()?.emit('room:subscribe', {
-          branchId: user?.branchId || 'DEFAULT',
-          role: 'WAITER',
-        })
-      } catch {
-        // ignore
-      }
       dongBo()
     },
     'menu:86_updated': (payload) => {
@@ -125,6 +102,24 @@ export default function WaiterPage() {
     MON_DA_PHUC_VU: dongBo,
     MON_BI_HUY: dongBo,
     BAN_CHUYEN: dongBo,
+    DATBAN_CAP_NHAT: dongBo,
+    MODIFIER_TAM_HET: ({ tenOption, tamHet } = {}) => {
+      if (tenOption) {
+        toast(tamHet ? `🚫 Tạm hết tùy chọn: ${tenOption}` : `✅ Đã mở lại tùy chọn: ${tenOption}`)
+      }
+    },
+    ORDER_ALL_READY: (info) => {
+      toast.success(
+        `✅ ĐỦ 100% MÓN — ${info?.tenBan || `Đơn #${info?.soThuTuHienThi || info?.maHoaDon}`} sẵn sàng bưng!`,
+        { duration: 6000 }
+      )
+      dongBo()
+    },
+  }, {
+    subscribe: {
+      branchId: getActiveBranchId(user),
+      role: 'WAITER',
+    },
   })
 
   const handleToggleRush = async (item) => {

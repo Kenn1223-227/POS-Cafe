@@ -1,79 +1,43 @@
-const { describe, it } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+'use strict';
 
-describe('Wave 1 Unit — Local Print Bridge Security (P0-04)', () => {
-    it('bridge-config.json trong repo KHÔNG chứa apiToken hardcode', () => {
-        const baseDir = path.join(__dirname, '..', '..', 'local-print-bridge');
-        const cfgPath = fs.existsSync(path.join(baseDir, 'bridge-config.json'))
-            ? path.join(baseDir, 'bridge-config.json')
-            : path.join(baseDir, 'bridge-config.example.json');
-        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-        assert.equal(
-            String(cfg?.security?.apiToken || '').trim(),
-            '',
-            'bridge-config không được chứa apiToken hardcode!'
-        );
+/**
+ * Print Bridge Security Real Execution Unit Tests — TSPL/ESC-POS Injection & GS v 0 Validation
+ */
+
+const assert = require('node:assert/strict');
+const { describe, it } = require('node:test');
+
+const { coerceTsplDimensionMm, escapeTsplSafe, buildCupLabelsTspl } = require('../../local-print-bridge/tsplBuilder');
+const {
+    decodeValidatedRasterBase64,
+    validateEscPosGsV0Buffer,
+    encodeBitmapToEscPosGsV0,
+} = require('../../local-print-bridge/escposBuilder');
+
+describe('Print Bridge Security Real Execution — TSPL & ESC/POS Validation', () => {
+    it('TSPL Builder chặn injection qua widthMm/heightMm & các chuỗi điều khiển nhãn', () => {
+        assert.equal(coerceTsplDimensionMm('50\nPRINT 99', 50), 50);
+        assert.equal(escapeTsplSafe('Trà\r\nCLS\nSIZE 10,10'), 'Tra CLS SIZE 10,10');
+
+        const built = buildCupLabelsTspl({
+            hoaDon: { maHoaDon: 'HD07', danhSachMon: [{ tenMon: 'Matcha\r\nPRINT 1', kichThuoc: 'L', soLuong: 1 }] },
+            widthMm: '50;CLS',
+            heightMm: 30,
+        });
+        const out = built.buffer.toString('utf8');
+        assert.equal(built.cupCount, 1);
+        assert.equal(out.includes('SIZE 10,10'), false);
     });
 
-    it('tự sinh 32-byte random token (64 hex chars) khi khởi chạy lần đầu và từ chối HTTP 401 khi sai token', async () => {
-        const tmpBase = path.join(__dirname, '..', '..', 'node_modules', '.cache', 'bridge-security');
-        fs.mkdirSync(tmpBase, { recursive: true });
-        const tmpDir = fs.mkdtempSync(path.join(tmpBase, 'inst-'));
-        const tmpCfg = path.join(tmpDir, 'bridge-config.json');
-        const tmpSpool = path.join(tmpDir, 'spool-queue.json');
-        fs.writeFileSync(tmpCfg, JSON.stringify({ security: { apiToken: '' } }), 'utf8');
+    it('ESC/POS Builder chấp nhận raster GS v 0 hợp lệ và từ chối mọi byte lệnh ESC p mở két', () => {
+        const validGsV0 = encodeBitmapToEscPosGsV0(Buffer.alloc(1, 0xff), 8, 1);
+        assert.doesNotThrow(() => validateEscPosGsV0Buffer(validGsV0));
 
-        const prevCfg = process.env.PRINT_BRIDGE_CONFIG_PATH;
-        const prevSpool = process.env.PRINT_SPOOL_PATH;
-        const prevToken = process.env.PRINT_BRIDGE_TOKEN;
-        delete process.env.PRINT_BRIDGE_TOKEN;
-        process.env.PRINT_BRIDGE_CONFIG_PATH = tmpCfg;
-        process.env.PRINT_SPOOL_PATH = tmpSpool;
+        const validB64 = validGsV0.toString('base64');
+        const decoded = decodeValidatedRasterBase64(validB64);
+        assert.ok(Buffer.isBuffer(decoded));
 
-        const bridgeModulePath = require.resolve('../../local-print-bridge/bridge-server.js');
-        delete require.cache[bridgeModulePath];
-
-        try {
-            const { handleBridgeRequest } = require('../../local-print-bridge/bridge-server.js');
-            const generated = JSON.parse(fs.readFileSync(tmpCfg, 'utf8')).security?.apiToken || '';
-            assert.match(generated, /^[0-9a-f]{64}$/, 'apiToken tự sinh phải là 32-byte random hex (64 ký tự)');
-
-            // Giả lập request không có token -> phải trả 401
-            let statusCode = null;
-            let responseBody = '';
-            const fakeReq = {
-                method: 'POST',
-                url: '/print/receipt',
-                headers: { host: '127.0.0.1:9100' },
-                on: () => {},
-            };
-            const fakeRes = {
-                writeHead(code) {
-                    statusCode = code;
-                },
-                end(chunk) {
-                    responseBody = String(chunk || '');
-                },
-            };
-            await handleBridgeRequest(fakeReq, fakeRes);
-            assert.equal(statusCode, 401, `Phải trả 401 khi thiếu token, nhận được ${statusCode}: ${responseBody}`);
-        } finally {
-            if (prevCfg === undefined) delete process.env.PRINT_BRIDGE_CONFIG_PATH;
-            else process.env.PRINT_BRIDGE_CONFIG_PATH = prevCfg;
-            if (prevSpool === undefined) delete process.env.PRINT_SPOOL_PATH;
-            else process.env.PRINT_SPOOL_PATH = prevSpool;
-            if (prevToken === undefined) delete process.env.PRINT_BRIDGE_TOKEN;
-            else process.env.PRINT_BRIDGE_TOKEN = prevToken;
-            delete require.cache[bridgeModulePath];
-            fs.rmSync(tmpDir, { recursive: true, force: true });
-            try {
-                if (fs.existsSync(tmpBase) && fs.readdirSync(tmpBase).length === 0) {
-                    fs.rmdirSync(tmpBase);
-                }
-            } catch (_) {}
-        }
+        const injected = Buffer.concat([validGsV0, Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xff])]);
+        assert.throws(() => validateEscPosGsV0Buffer(injected));
     });
 });

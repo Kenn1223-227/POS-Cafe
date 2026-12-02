@@ -497,14 +497,43 @@ export default function Kho() {
             ngayChungTu: ngayChungTu || undefined,
             ghiChu: ghiChu.trim() || 'Kiểm kho mù 60s cuối ca',
             recountConfirmed: Boolean(blindSession.recountItems),
-            danhSachNguyenLieu: validRows.map((r) => ({
-              maNL: r.maNL,
-              soLuong: Number(r.soLuong),
-              donViNhap: r.donViNhap || null,
-              heSoQuyDoi: Number(r.heSoQuyDoi) > 0 ? Number(r.heSoQuyDoi) : 1,
-            })),
+            danhSachNguyenLieu: validRows.map((r) => {
+              const nl = nguyenLieuList.find((x) => x.maNL === r.maNL)
+              const uomsForRow = quyDoiList.filter((q) => q.maNL === r.maNL)
+              const chiTietDonVi = []
+              for (const u of uomsForRow.slice(0, 2)) {
+                const q = Number(r.compoundQtys?.[String(u.id)] || 0)
+                if (q > 0) {
+                  chiTietDonVi.push({
+                    tenDonVi: u.tenDonVi,
+                    soLuong: q,
+                    heSoQuyDoi: Number(u.heSoQuyDoi || 1),
+                  })
+                }
+              }
+              const baseVal = Number(r.compoundQtys?.__BASE__ || 0)
+              if (chiTietDonVi.length > 0 && baseVal > 0) {
+                chiTietDonVi.push({
+                  tenDonVi: nl?.donViTinh || r.donViNhap || 'ĐVT',
+                  soLuong: baseVal,
+                  heSoQuyDoi: 1,
+                })
+              }
+              return chiTietDonVi.length > 0
+                ? { maNL: r.maNL, chiTietDonVi }
+                : {
+                    maNL: r.maNL,
+                    soLuong: Number(r.soLuong),
+                    donViNhap: r.donViNhap || null,
+                    heSoQuyDoi: Number(r.heSoQuyDoi) > 0 ? Number(r.heSoQuyDoi) : 1,
+                  }
+            }),
           })
-          toast.success(res.message)
+          if (res?.trangThaiDuyet === 'PENDING_APPROVAL') {
+            toast(res.message || '⏳ Phiếu kiểm kê đang chờ Quản lý duyệt!', { icon: '⏳' })
+          } else {
+            toast.success(res.message)
+          }
           setBlindSession(null)
         } catch (err) {
           const data = err?.response?.data
@@ -618,24 +647,29 @@ export default function Kho() {
 
         {canhBaoList.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {canhBaoList.map((nl) => (
-              <div
-                key={nl.maNL}
-                className="bg-white p-3 rounded-xl border border-red-200 flex items-center justify-between text-xs"
-              >
-                <div>
-                  <p className="font-bold text-gray-800">
-                    {nl.tenNL} ({nl.maNL})
-                  </p>
-                  <p className="text-gray-500">
-                    Định mức tối thiểu: {formatNumber(nl.hanMuc)} {nl.donViTinh}
-                  </p>
+            {canhBaoList.map((nl) => {
+              const showSystemStock = isManager && mode !== 'KIEMKE'
+              return (
+                <div
+                  key={nl.maNL}
+                  className="bg-white p-3 rounded-xl border border-red-200 flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <p className="font-bold text-gray-800">
+                      {nl.tenNL} ({nl.maNL})
+                    </p>
+                    <p className="text-gray-500">
+                      {showSystemStock && nl.tonKho !== null
+                        ? `Định mức tối thiểu: ${formatNumber(nl.hanMuc)} ${nl.donViTinh}`
+                        : `Đơn vị: ${nl.donViTinh}`}
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 font-extrabold">
+                    {showSystemStock && nl.tonKho !== null ? `Còn ${formatNumber(nl.tonKho)} ${nl.donViTinh}` : 'Dưới định mức'}
+                  </span>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 font-extrabold">
-                  Còn {formatNumber(nl.tonKho)} {nl.donViTinh}
-                </span>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -748,9 +782,9 @@ export default function Kho() {
                   >
                     {nguyenLieuList.map((n) => (
                       <option key={n.maNL} value={n.maNL}>
-                        {mode === 'KIEMKE'
-                          ? `${n.maNL} - ${n.tenNL} (${n.donViTinh})`
-                          : `${n.maNL} - ${n.tenNL} (Tồn: ${formatNumber(n.tonKho)} ${n.donViTinh} • Vốn: ${formatVND(n.giaVonDonVi)})`}
+                        {isManager && mode !== 'KIEMKE'
+                          ? `${n.maNL} - ${n.tenNL} (Tồn: ${formatNumber(n.tonKho)} ${n.donViTinh} • Vốn: ${formatVND(n.giaVonDonVi)})`
+                          : `${n.maNL} - ${n.tenNL} (${n.donViTinh})`}
                       </option>
                     ))}
                   </select>
@@ -977,81 +1011,87 @@ export default function Kho() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-gray-50 text-gray-600 uppercase">
-              <tr>
-                <th className="p-3">Nguyên liệu</th>
-                <th className="p-3 text-right">Giá vốn (WAC)</th>
-                <th className="p-3 text-right">Tồn hiện tại</th>
-                <th className="p-3 text-right">Nhập (+1)</th>
-                <th className="p-3 text-right">Tiêu hao (-6)</th>
-                <th className="p-3 text-right">Hoàn hủy (+7)</th>
-                <th className="p-3 text-right">Xuất hủy (-2)</th>
-                <th className="p-3 text-right">Lệch kiểm kê (±3)</th>
-                <th className="p-3 text-right">Thất thoát (VNĐ / %)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {canDoiList.map((r) => (
-                <tr key={r.maNL} className="hover:bg-gray-50">
-                  <td className="p-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const found = nguyenLieuList.find((x) => x.maNL === r.maNL) || r
-                        void handleToggleKeyItem(found)
-                      }}
-                      title="Đánh dấu mặt hàng nhạy cảm thất thoát cao để Kiểm kê nhanh 60s cuối ca"
-                      className="mr-1.5 cursor-pointer"
-                    >
-                      {nguyenLieuList.find((x) => x.maNL === r.maNL)?.isKeyItem ? '⭐' : '☆'}
-                    </button>
-                    <span className="font-bold text-gray-800">{r.tenNL}</span>
-                    <span className="ml-1.5 font-mono text-[10px] text-gray-400">
-                      ({r.maNL} • {r.donViTinh})
-                    </span>
-                  </td>
-                  <td className="p-3 text-right font-semibold text-stone-700">
-                    {formatVND(r.giaVonDonVi)}
-                  </td>
-                  <td
-                    className={`p-3 text-right font-extrabold ${
-                      r.tonKho < 0 ? 'text-red-600' : 'text-amber-800'
-                    }`}
-                  >
-                    {formatNumber(r.tonKho)}
-                  </td>
-                  <td className="p-3 text-right font-semibold text-emerald-600">
-                    +{formatNumber(r.tongNhap)}
-                  </td>
-                  <td className="p-3 text-right font-semibold text-blue-600">
-                    -{formatNumber(r.tongTieuHaoBanHang)}
-                  </td>
-                  <td className="p-3 text-right font-semibold text-teal-600">
-                    +{formatNumber(r.tongHoanKhoHuyMon)}
-                  </td>
-                  <td className="p-3 text-right font-semibold text-red-600">
-                    -{formatNumber(r.tongXuatHuy)}
-                  </td>
-                  <td className="p-3 text-right font-semibold">
-                    {r.chenhLechKiemKe > 0
-                      ? `+${formatNumber(r.chenhLechKiemKe)}`
-                      : formatNumber(r.chenhLechKiemKe)}
-                  </td>
-                  <td className="p-3 text-right">
-                    {r.giaTriThatThoat > 0 ? (
-                      <span className="font-extrabold text-red-700">
-                        {formatVND(r.giaTriThatThoat)}{' '}
-                        <span className="text-[10px] font-bold">({r.tyLeThatThoatPct}%)</span>
-                      </span>
-                    ) : (
-                      <span className="text-emerald-700 font-semibold">0đ</span>
-                    )}
-                  </td>
+          {isManager && mode !== 'KIEMKE' ? (
+            <table className="w-full text-xs text-left">
+              <thead className="bg-gray-50 text-gray-600 uppercase">
+                <tr>
+                  <th className="p-3">Nguyên liệu</th>
+                  <th className="p-3 text-right">Giá vốn (WAC)</th>
+                  <th className="p-3 text-right">Tồn hiện tại</th>
+                  <th className="p-3 text-right">Nhập (+1)</th>
+                  <th className="p-3 text-right">Tiêu hao (-6)</th>
+                  <th className="p-3 text-right">Hoàn hủy (+7)</th>
+                  <th className="p-3 text-right">Xuất hủy (-2)</th>
+                  <th className="p-3 text-right">Lệch kiểm kê (±3)</th>
+                  <th className="p-3 text-right">Thất thoát (VNĐ / %)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y">
+                {canDoiList.map((r) => (
+                  <tr key={r.maNL} className="hover:bg-gray-50">
+                    <td className="p-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const found = nguyenLieuList.find((x) => x.maNL === r.maNL) || r
+                          void handleToggleKeyItem(found)
+                        }}
+                        title="Đánh dấu mặt hàng nhạy cảm thất thoát cao để Kiểm kê nhanh 60s cuối ca"
+                        className="mr-1.5 cursor-pointer"
+                      >
+                        {nguyenLieuList.find((x) => x.maNL === r.maNL)?.isKeyItem ? '⭐' : '☆'}
+                      </button>
+                      <span className="font-bold text-gray-800">{r.tenNL}</span>
+                      <span className="ml-1.5 font-mono text-[10px] text-gray-400">
+                        ({r.maNL} • {r.donViTinh})
+                      </span>
+                    </td>
+                    <td className="p-3 text-right font-semibold text-stone-700">
+                      {formatVND(r.giaVonDonVi)}
+                    </td>
+                    <td
+                      className={`p-3 text-right font-extrabold ${
+                        r.tonKho < 0 ? 'text-red-600' : 'text-amber-800'
+                      }`}
+                    >
+                      {formatNumber(r.tonKho)}
+                    </td>
+                    <td className="p-3 text-right font-semibold text-emerald-600">
+                      +{formatNumber(r.tongNhap)}
+                    </td>
+                    <td className="p-3 text-right font-semibold text-blue-600">
+                      -{formatNumber(r.tongTieuHaoBanHang)}
+                    </td>
+                    <td className="p-3 text-right font-semibold text-teal-600">
+                      +{formatNumber(r.tongHoanKhoHuyMon)}
+                    </td>
+                    <td className="p-3 text-right font-semibold text-red-600">
+                      -{formatNumber(r.tongXuatHuy)}
+                    </td>
+                    <td className="p-3 text-right font-semibold">
+                      {r.chenhLechKiemKe > 0
+                        ? `+${formatNumber(r.chenhLechKiemKe)}`
+                        : formatNumber(r.chenhLechKiemKe)}
+                    </td>
+                    <td className="p-3 text-right">
+                      {r.giaTriThatThoat > 0 ? (
+                        <span className="font-extrabold text-red-700">
+                          {formatVND(r.giaTriThatThoat)}{' '}
+                          <span className="text-[10px] font-bold">({r.tyLeThatThoatPct}%)</span>
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700 font-semibold">0đ</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="p-5 bg-stone-50 border border-dashed border-stone-300 rounded-xl text-center text-xs text-stone-600">
+              🔒 Bảng tồn kho hệ thống &amp; giá vốn WAC đang được ẩn để bảo mật quy trình kiểm kho mù / phân quyền nhân sự.
+            </div>
+          )}
         </div>
       </div>
 
@@ -1326,7 +1366,9 @@ export default function Kho() {
                       {lot.tenNL} <span className="text-indigo-700">({lot.maLo})</span>
                     </p>
                     <p className="text-[11px] text-gray-500">
-                      Còn: {formatNumber(lot.soLuongConLai)} {lot.donViTinh} • Vốn lô: {formatNumber(lot.giaVonLo)}đ
+                      {isManager && mode !== 'KIEMKE'
+                        ? `Còn: ${formatNumber(lot.soLuongConLai)} ${lot.donViTinh} • Vốn lô: ${formatNumber(lot.giaVonLo)}đ`
+                        : `ĐVT: ${lot.donViTinh}`}
                       {lot.thoiGianHetHan ? ` • HSD: ${new Date(lot.thoiGianHetHan).toLocaleString('vi-VN')}` : ''}
                     </p>
                   </div>

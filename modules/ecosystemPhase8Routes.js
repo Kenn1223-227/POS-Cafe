@@ -1,16 +1,26 @@
 const crypto = require('crypto');
 const {
+    lam2,
     lam3,
     lam4,
     todayDateVN,
     computeSafeWacOnStockIn,
     lockBranchStockOrdered,
+    lockTwoBranchesStockOrdered,
     updateBranchStockRow,
     insertLedgerLine,
 } = require('./inventoryCogsPhase4Engine');
 const { maskPhoneForRole } = require('./vnTaxAndEInvoiceService');
 const { loadBranchAvailability86Map, normalizeBranchId } = require('./kdsPhase2Engine');
 const { emitToBranch } = require('../src/core/socketRooms');
+const { danhGiaModifiersChoMon } = require('./fohEngineService');
+const { hopNhatFeatureFlags } = require('./platformAdminRoutes');
+const { danhGiaTrangThaiGoi } = require('./saasRoutes');
+const { createRateLimitStore } = require('./redisCluster');
+
+const crmDirectoryLimiter = createRateLimitStore('crm_directory_list', { maxEntries: 5000 });
+const CRM_DIRECTORY_MAX_PER_MIN = 30;
+setInterval(() => crmDirectoryLimiter.cleanup(), 5 * 60 * 1000).unref();
 
 // =============================================================================
 // PHÂN HỆ 8: CHIẾN LƯỢC MỞ RỘNG TỆP KHÁCH HÀNG & HỆ SINH THÁI TÍNH NĂNG
@@ -117,11 +127,13 @@ function tinhTienPhienGio({
     donGiaTheoGio = 60000,
     khungGioCaoDiem = null,
     soPhutTamDung = 0,
+    pausedIntervals = null,
 }) {
     const startMs = new Date(batDauLuc).getTime();
     const endMs = new Date(ketThucLuc).getTime();
-    const rawMinutes = Math.max(1, Math.ceil((endMs - startMs) / 60000) - Math.max(0, Number(soPhutTamDung || 0)));
-    const billableMinutes = Math.max(1, rawMinutes);
+    const totalSpanMinutes = Math.max(1, Math.ceil((endMs - startMs) / 60000));
+    const pauseMins = Math.max(0, Number(soPhutTamDung || 0));
+    const billableMinutes = Math.max(1, totalSpanMinutes - pauseMins);
     const rate = Math.max(0, Number(donGiaTheoGio || 0));
 
     const peakCfg = khungGioCaoDiem && typeof khungGioCaoDiem === 'object' ? khungGioCaoDiem : null;
@@ -129,19 +141,44 @@ function tinhTienPhienGio({
     const peakEnd = peakCfg && Number.isFinite(Number(peakCfg.endHour)) ? Number(peakCfg.endHour) : 23;
     const peakMult = peakCfg && Number(peakCfg.multiplier) > 1 ? Number(peakCfg.multiplier) : 1;
 
+    const isVnHourInPeak = (vnHour) => {
+        if (peakStart === peakEnd) return false;
+        return peakStart < peakEnd
+            ? vnHour >= peakStart && vnHour < peakEnd
+            : vnHour >= peakStart || vnHour < peakEnd;
+    };
+
     let peakMinutes = 0;
     let regularMinutes = billableMinutes;
 
     if (peakMult > 1) {
-        // Tính số phút giao với khung giờ cao điểm theo giờ Việt Nam (UTC+7)
         const stepStart = Math.floor(startMs / 60000);
-        const totalSteps = Math.min(billableMinutes, 24 * 60 * 7); // giới hạn tối đa 7 ngày để tránh vòng lặp cực lớn
-        peakMinutes = 0;
-        for (let i = 0; i < totalSteps; i += 1) {
-            const vnHour = new Date((stepStart + i) * 60000 + 7 * 3600000).getUTCHours();
-            if (vnHour >= peakStart && vnHour < peakEnd) {
-                peakMinutes += 1;
+        const totalSpanSteps = Math.min(totalSpanMinutes, 24 * 60 * 7);
+        if (Array.isArray(pausedIntervals) && pausedIntervals.length > 0) {
+            const normIntervals = pausedIntervals
+                .map((iv) => ({
+                    s: new Date(iv.start || iv.pausedAt || iv.tuLuc).getTime(),
+                    e: new Date(iv.end || iv.resumedAt || iv.denLuc).getTime(),
+                }))
+                .filter((iv) => Number.isFinite(iv.s) && Number.isFinite(iv.e) && iv.e > iv.s);
+            let activeChecked = 0;
+            for (let i = 0; i < totalSpanSteps && activeChecked < billableMinutes; i += 1) {
+                const minTs = (stepStart + i) * 60000;
+                const isPaused = normIntervals.some((iv) => minTs >= iv.s && minTs < iv.e);
+                if (isPaused) continue;
+                activeChecked += 1;
+                const vnHour = new Date(minTs + 7 * 3600000).getUTCHours();
+                if (isVnHourInPeak(vnHour)) peakMinutes += 1;
             }
+        } else {
+            let spanPeakMinutes = 0;
+            for (let i = 0; i < totalSpanSteps; i += 1) {
+                const vnHour = new Date((stepStart + i) * 60000 + 7 * 3600000).getUTCHours();
+                if (isVnHourInPeak(vnHour)) spanPeakMinutes += 1;
+            }
+            peakMinutes = pauseMins > 0 && totalSpanMinutes > 0
+                ? Math.min(billableMinutes, Math.round((spanPeakMinutes * billableMinutes) / totalSpanMinutes))
+                : Math.min(billableMinutes, spanPeakMinutes);
         }
         regularMinutes = Math.max(0, billableMinutes - peakMinutes);
     }
@@ -180,7 +217,10 @@ function tinhDuBaoNhapKho60Ngay(historyRows = [], currentStocks = [], targetDate
         if (isRecent14) bucket.last14.push(qty);
     }
 
-    const avg = (arr) => (arr.length > 0 ? arr.reduce((s, v) => s + v, 0) / arr.length : 0);
+    const sumArr = (arr) => arr.reduce((s, v) => s + v, 0);
+    const WINDOW_DAYS_60 = 60;
+    const WINDOW_DAYS_14 = 14;
+    const SAME_DOW_OCCURRENCES = 8; // ~8 lần mỗi thứ trong cửa sổ 60 ngày
 
     const recommendations = currentStocks.map((st) => {
         const maNL = st.manl || st.maNL;
@@ -191,9 +231,9 @@ function tinhDuBaoNhapKho60Ngay(historyRows = [], currentStocks = [], targetDate
         const giaVon = Number(st.giavondonvi ?? st.giaVonDonVi ?? 0);
         const h = byNl.get(maNL);
 
-        const avgAll = h ? avg(h.allDays) : 0;
-        const avgDow = h && h.sameDow.length > 0 ? avg(h.sameDow) : avgAll;
-        const avg14 = h && h.last14.length > 0 ? avg(h.last14) : avgAll;
+        const avgAll = h ? sumArr(h.allDays) / WINDOW_DAYS_60 : 0;
+        const avgDow = h && h.sameDow.length > 0 ? sumArr(h.sameDow) / SAME_DOW_OCCURRENCES : avgAll;
+        const avg14 = h && h.last14.length > 0 ? sumArr(h.last14) / WINDOW_DAYS_14 : avgAll;
 
         // Mô hình kết hợp: 55% trung bình cùng Thứ trong tuần + 30% xu hướng 14 ngày gần nhất + 15% nền 60 ngày
         const duBaoCoSo = avgAll > 0 ? 0.55 * avgDow + 0.30 * avg14 + 0.15 * avgAll : 0;
@@ -356,7 +396,9 @@ async function capNhatCrmVaZnsSauThanhToan(client, { tenantId, maKH, maHoaDon, t
             `SELECT MaKH, COALESCE(to_jsonb(KhachHang)->>'tenkh', to_jsonb(KhachHang)->>'hoten') AS TenKH, SoDienThoai, COALESCE(TongChiTieu, 0) AS TongChiTieu,
                     COALESCE(HangThanhVien, 'DONG') AS HangThanhVien,
                     COALESCE(SoDuVi, 0) AS SoDuVi,
-                    COALESCE(ZaloOptIn, TRUE) AS ZaloOptIn
+                    COALESCE(ZaloOptIn, FALSE) AS ZaloOptIn,
+                    COALESCE((to_jsonb(KhachHang)->>'marketingoptin')::boolean, FALSE) AS MarketingOptIn,
+                    anonymized_at
                FROM KhachHang
               WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
               FOR UPDATE`,
@@ -367,6 +409,10 @@ async function capNhatCrmVaZnsSauThanhToan(client, { tenantId, maKH, maHoaDon, t
             return null;
         }
         const kh = khRes.rows[0];
+        if (kh.anonymized_at) {
+            await client.query('RELEASE SAVEPOINT sp_crm_tier_zns');
+            return null;
+        }
         const hangCu = kh.hangthanhvien || 'DONG';
         const tongChiTieuMoi = Math.round((Number(kh.tongchitieu || 0) + Number(tongTien)) * 100) / 100;
         const tierInfo = tinhHangThanhVien(tongChiTieuMoi);
@@ -381,8 +427,9 @@ async function capNhatCrmVaZnsSauThanhToan(client, { tenantId, maKH, maHoaDon, t
                     HangThanhVien = $3,
                     SoDuVi = $4,
                     LanMuaCuoi = now()
-              WHERE MaKH = $1`,
-            [maKH, tongChiTieuMoi, tierInfo.hang, soDuViMoi]
+              WHERE MaKH = $1
+                AND COALESCE(TenantId, 'DEFAULT') = $5`,
+            [maKH, tongChiTieuMoi, tierInfo.hang, soDuViMoi, tenantId]
         );
 
         if (cashback > 0) {
@@ -393,10 +440,11 @@ async function capNhatCrmVaZnsSauThanhToan(client, { tenantId, maKH, maHoaDon, t
             );
         }
 
+        // Tách bạch đồng thuận: ZNS_RECEIPT cho biên nhận sau thanh toán, MARKETING_PROMO cho tin khuyến mãi / thăng hạng
         if (kh.zalooptin && kh.sodienthoai) {
             await client.query(
-                `INSERT INTO Zalo_ZNS_Outbox (TenantId, MaKH, SoDienThoai, LoaiTin, NoiDung, TrangThai)
-                 VALUES ($1, $2, $3, 'POST_PURCHASE', $4::jsonb, 'QUEUED')`,
+                `INSERT INTO Zalo_ZNS_Outbox (TenantId, MaKH, SoDienThoai, LoaiTin, purpose, NoiDung, TrangThai)
+                 VALUES ($1, $2, $3, 'POST_PURCHASE', 'ZNS_RECEIPT', $4::jsonb, 'QUEUED')`,
                 [
                     tenantId,
                     maKH,
@@ -413,26 +461,26 @@ async function capNhatCrmVaZnsSauThanhToan(client, { tenantId, maKH, maHoaDon, t
                     }),
                 ]
             );
+        }
 
-            if (tierInfo.hang !== hangCu) {
-                await client.query(
-                    `INSERT INTO Zalo_ZNS_Outbox (TenantId, MaKH, SoDienThoai, LoaiTin, NoiDung, TrangThai)
-                     VALUES ($1, $2, $3, 'TIER_UPGRADE', $4::jsonb, 'QUEUED')`,
-                    [
-                        tenantId,
-                        maKH,
-                        kh.sodienthoai,
-                        JSON.stringify({
-                            tenKH: kh.tenkh,
-                            hangCu,
-                            hangMoi: tierInfo.hang,
-                            tenHangMoi: tierInfo.tenHang,
-                            cashbackPct: tierInfo.cashbackPct,
-                            tinNhan: `🎉 Chúc mừng ${kh.tenkh} thăng hạng thành viên ${tierInfo.tenHang}! Từ nay bạn được hoàn ${tierInfo.cashbackPct}% vào ví thành viên cho mọi đơn hàng.`,
-                        }),
-                    ]
-                );
-            }
+        if (kh.marketingoptin && kh.sodienthoai && tierInfo.hang !== hangCu) {
+            await client.query(
+                `INSERT INTO Zalo_ZNS_Outbox (TenantId, MaKH, SoDienThoai, LoaiTin, purpose, NoiDung, TrangThai)
+                 VALUES ($1, $2, $3, 'TIER_UPGRADE', 'MARKETING_PROMO', $4::jsonb, 'QUEUED')`,
+                [
+                    tenantId,
+                    maKH,
+                    kh.sodienthoai,
+                    JSON.stringify({
+                        tenKH: kh.tenkh,
+                        hangCu,
+                        hangMoi: tierInfo.hang,
+                        tenHangMoi: tierInfo.tenHang,
+                        cashbackPct: tierInfo.cashbackPct,
+                        tinNhan: `🎉 Chúc mừng ${kh.tenkh} thăng hạng thành viên ${tierInfo.tenHang}! Từ nay bạn được hoàn ${tierInfo.cashbackPct}% vào ví thành viên cho mọi đơn hàng.`,
+                    }),
+                ]
+            );
         }
 
         await client.query('RELEASE SAVEPOINT sp_crm_tier_zns');
@@ -451,21 +499,26 @@ async function capNhatCrmVaZnsSauThanhToan(client, { tenantId, maKH, maHoaDon, t
     }
 }
 
-async function layBanDoGiamGiaLoBanhHomNay(client, tenantId) {
+async function layBanDoGiamGiaLoBanhHomNay(client, tenantId, branchId = null) {
     const map = new Map();
     await client.query('SAVEPOINT sp_bakery_today');
     try {
         const { dateISO } = layGioHienTaiVN();
+        const cleanBranch = branchId ? String(branchId).trim() : null;
+        const mainBranchId = `${String(tenantId || 'DEFAULT').trim()}_MAIN`;
         const r = await client.query(
-            `SELECT MaLo, MaMon, TenMon, SoLuongSanXuat, SoLuongConLai, GioGiamGia, PhanTramGiam, GiaGoc, TrangThai
+            `SELECT MaLo, MaMon, TenMon, BranchId, SoLuongSanXuat, SoLuongConLai, GioGiamGia, PhanTramGiam, GiaGoc, TrangThai
                FROM LoBanhNgay
               WHERE TenantId = $1
                 AND NgaySanXuat = $2::date
                 AND TrangThai IN ('ACTIVE', 'MARKDOWN')
-                AND SoLuongConLai > 0`,
-            [tenantId, dateISO]
+                AND SoLuongConLai > 0
+                AND ($3::text IS NULL OR COALESCE(NULLIF(BranchId, ''), $4) = $3)
+              ORDER BY ThoiGianTao ASC, MaLo ASC`,
+            [tenantId, dateISO, cleanBranch, mainBranchId]
         );
         for (const row of r.rows) {
+            if (map.has(row.mamon)) continue;
             const calc = tinhGiaLoBanhHienTai({
                 giaGoc: Number(row.giagoc || 0),
                 gioGiamGia: Number(row.giogiamgia ?? 19),
@@ -475,6 +528,7 @@ async function layBanDoGiamGiaLoBanhHomNay(client, tenantId) {
                 maLo: row.malo,
                 maMon: row.mamon,
                 tenMon: row.tenmon,
+                branchId: row.branchid || mainBranchId,
                 soLuongConLai: Number(row.soluongconlai || 0),
                 ...calc,
             });
@@ -493,10 +547,15 @@ function registerEcosystemPhase8Routes(
         chayGiaoDich,
         qTenant,
         layTenantId,
+        resolveAuthorizedBranchId = null,
         kiemTraToken,
         choPhepVaiTro,
+        coQuyenHan = null,
         yeuCauTinhNang,
         layEntitlementTenant,
+        xacThucPinQuanLy = null,
+        layCaDangMo = null,
+        loiChuaMoCa = null,
         ghiAuditLog,
         guiLoi,
         LoiNghiepVu,
@@ -505,7 +564,15 @@ function registerEcosystemPhase8Routes(
         taoDonHangTrongGiaoDich,
     }
 ) {
-    const gate = (flag) => (typeof yeuCauTinhNang === 'function' ? yeuCauTinhNang(flag) : (_req, _res, next) => next());
+    const gate = (flag) =>
+        typeof yeuCauTinhNang === 'function'
+            ? yeuCauTinhNang(flag)
+            : (_req, res) =>
+                  res.status(503).json({
+                      code: 'FEATURE_GATE_UNAVAILABLE',
+                      feature: flag,
+                      message: 'Hệ thống kiểm tra quyền tính năng tạm thời không sẵn sàng.',
+                  });
     const gateQrOrder = gate('qr_order');
     const gateCrmTiers = gate('crm_tiers');
     const gateMultiBranch = gate('multi_branch');
@@ -698,6 +765,71 @@ function registerEcosystemPhase8Routes(
         return { menu, toppings, upsells, khuVucGia };
     }
 
+    const QR_IDEM_REGEX = /^[A-Za-z0-9._:-]{8,128}$/;
+
+    function kiemTraQuyenQrPublic(info) {
+        const rawStatus = String(info?.tenanttrangthai || 'ACTIVE').toUpperCase();
+        const goiCuoc = String(info?.goicuoc || 'PRO').toUpperCase();
+        const sub = danhGiaTrangThaiGoi({
+            tenantid: info.tenantid,
+            goicuoc: goiCuoc,
+            trangthai: rawStatus,
+            trialendsat: info.trialendsat,
+            subscriptionendsat: info.subscriptionendsat,
+        });
+        if (['SUSPENDED', 'LOCKED', 'CANCELLED'].includes(rawStatus) || sub.trangThai === 'SUSPENDED') {
+            return {
+                ok: false,
+                statusCode: 403,
+                code: 'TENANT_SUSPENDED',
+                message: 'Quán hiện đang tạm ngưng hoạt động hoặc bị khóa tài khoản, không thể nhận đơn QR!',
+            };
+        }
+        if (sub.hetHan) {
+            return {
+                ok: false,
+                statusCode: 403,
+                code: 'TENANT_SUBSCRIPTION_EXPIRED',
+                message: 'Gói dịch vụ của quán đã hết hạn, vui lòng liên hệ quản lý quán!',
+            };
+        }
+        const flags = hopNhatFeatureFlags(goiCuoc, info.featureflags || {});
+        if (flags.qr_order === false) {
+            return {
+                ok: false,
+                statusCode: 403,
+                code: 'FEATURE_NOT_IN_PLAN',
+                feature: 'qr_order',
+                currentPlan: goiCuoc,
+                requiredPlan: 'PRO',
+                message: `Tính năng QR Order chưa được kích hoạt cho gói ${goiCuoc}. Vui lòng nâng cấp lên gói PRO!`,
+            };
+        }
+        return { ok: true };
+    }
+
+    function taoResponseDonQr(row, info, { trungLap = false } = {}) {
+        const reqPrepay = Boolean(row.batbuocthanhtoantruoc);
+        const maDon = row.madonqr;
+        const tongTien = Number(row.tongtientamtinh || 0);
+        return {
+            trungLap,
+            maDonQr: maDon,
+            branchId: normalizeBranchId(row.branchid || info?.branchid || 'DEFAULT'),
+            trangThai: row.trangthai,
+            batBuocThanhToanTruoc: reqPrepay,
+            daThanhToanTruoc: Boolean(row.dathanhtoantruoc),
+            tongTienTamTinh: tongTien,
+            danhSachMon: Array.isArray(row.danhsachmon) ? row.danhsachmon : [],
+            tenBan: row.tenban || info?.tenban || null,
+            maBan: row.maban || info?.maban || null,
+            vietQrUrl: reqPrepay
+                ? xayDungVietQrUrl(info?.thongtinnganhang, tongTien, `QRORDER ${maDon}`)
+                : null,
+            noiDungCK: reqPrepay ? `QRORDER ${maDon}` : null,
+        };
+    }
+
     // 1. Public GET /api/public/qr-menu/:tenantSlug/:tableToken
     app.get('/api/public/qr-menu/:tenantSlug/:tableToken', async (req, res) => {
         const tenantSlug = String(req.params.tenantSlug || '').trim();
@@ -714,6 +846,14 @@ function registerEcosystemPhase8Routes(
                 return res.status(404).json({ code: 'TENANT_NOT_FOUND', message: 'Không tìm thấy quán cafe tương ứng với mã QR này!' });
             }
             const info = resolved.rows[0];
+            const access = kiemTraQuyenQrPublic(info);
+            if (!access.ok) {
+                return res.status(access.statusCode).json({
+                    code: access.code,
+                    ...(access.feature ? { feature: access.feature, currentPlan: access.currentPlan, requiredPlan: access.requiredPlan } : {}),
+                    message: access.message,
+                });
+            }
             if (!info.tokenhople) {
                 return res.status(410).json({
                     code: 'QR_TOKEN_ROTATED',
@@ -727,14 +867,15 @@ function registerEcosystemPhase8Routes(
             );
 
             const tableIsOpen = Number(info.trangthaiban) === 2;
-            const requirePrepayVietQr = Boolean(info.qrbatbuocvietqr) || (!tableIsOpen && Boolean(info.qrbatbuocvietqr));
+            const requirePrepayVietQr = Boolean(info.qrbatbuocvietqr) && !tableIsOpen;
+            const canOrderImmediately = tableIsOpen || !info.qryeucaumoban;
 
             res.json({
                 tenant: {
                     tenantId: info.tenantid,
                     tenQuan: info.tenquan,
                     slug: info.slug,
-                    hasVietQr: Boolean(info.thongtinnganhang?.accountNo),
+                    hasVietQr: Boolean(info.thongtinnganhang?.accountNo || info.thongtinnganhang?.soTaiKhoan),
                 },
                 table: {
                     maBan: info.maban,
@@ -748,8 +889,10 @@ function registerEcosystemPhase8Routes(
                     layer1_yeuCauMoBanHoacDuyetPos: Boolean(info.qryeucaumoban),
                     layer2_tokenDongTuXoay: true,
                     layer3_batBuocVietQrTruoc: requirePrepayVietQr,
-                    canOrderImmediately: tableIsOpen || !info.qryeucaumoban || true, // luôn gửi vào hàng chờ duyệt POS 1 chạm
-                    notice: tableIsOpen
+                    canOrderImmediately,
+                    notice: !canOrderImmediately
+                        ? 'Bàn chưa được nhân viên mở — vui lòng báo phục vụ hoặc thu ngân mở bàn trước khi đặt món qua QR.'
+                        : tableIsOpen
                         ? 'Bàn đã được mở! Đơn của bạn sẽ chuyển tới thu ngân duyệt 1 chạm xuống quầy Bar.'
                         : requirePrepayVietQr
                         ? 'Bàn chưa mở — hệ thống yêu cầu quét VietQR thanh toán trước để xác thực đơn chống phá hoại.'
@@ -762,13 +905,26 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // 2. Public POST /api/public/qr-order/:tenantSlug/:tableToken (Anti-Spam 3 lớp)
+    // 2. Public POST /api/public/qr-order/:tenantSlug/:tableToken (Anti-Spam 3 lớp + Idempotency + Modifier chuẩn)
     app.post('/api/public/qr-order/:tenantSlug/:tableToken', async (req, res) => {
         const rate = kiemTraGioiHanQrIp(req.ip, 15);
         if (!rate.allowed) {
             return res.status(429).json({
                 message: `Bạn gửi quá nhiều yêu cầu đặt món. Vui lòng thử lại sau ${rate.retryAfterSec} giây.`,
             });
+        }
+
+        const rawIdemHeader = req.get('Idempotency-Key') ?? req.body?.idempotencyKey ?? null;
+        let idempotencyKey = null;
+        if (rawIdemHeader !== null && rawIdemHeader !== undefined && String(rawIdemHeader).trim() !== '') {
+            const cleaned = String(rawIdemHeader).trim();
+            if (!QR_IDEM_REGEX.test(cleaned)) {
+                return res.status(400).json({
+                    code: 'INVALID_IDEMPOTENCY_KEY',
+                    message: 'Idempotency-Key không hợp lệ (cần 8-128 ký tự chữ, số, _, -, ., :)!',
+                });
+            }
+            idempotencyKey = cleaned;
         }
 
         const tenantSlug = String(req.params.tenantSlug || '').trim();
@@ -791,6 +947,14 @@ function registerEcosystemPhase8Routes(
                 return res.status(404).json({ message: 'Không tìm thấy quán tương ứng!' });
             }
             const info = resolved.rows[0];
+            const access = kiemTraQuyenQrPublic(info);
+            if (!access.ok) {
+                return res.status(access.statusCode).json({
+                    code: access.code,
+                    ...(access.feature ? { feature: access.feature, currentPlan: access.currentPlan, requiredPlan: access.requiredPlan } : {}),
+                    message: access.message,
+                });
+            }
             if (!info.tokenhople) {
                 return res.status(410).json({
                     code: 'QR_TOKEN_ROTATED',
@@ -799,11 +963,62 @@ function registerEcosystemPhase8Routes(
             }
 
             const tenantId = info.tenantid;
-            const tableIsOpen = Number(info.trangthaiban) === 2;
-            const requirePrepay = Boolean(info.qrbatbuocvietqr) && !tableIsOpen;
+            const payloadHash = crypto
+                .createHash('sha256')
+                .update(
+                    JSON.stringify({
+                        maBan: info.maban,
+                        tenKhach: String(tenKhach || '').trim(),
+                        soDienThoai: String(soDienThoai || '').trim(),
+                        ghiChu: String(ghiChu || '').trim(),
+                        danhSachMon,
+                    })
+                )
+                .digest('hex');
 
             const ketQua = await chayGiaoDich(async (client) => {
-                // Kiểm tra chống trùng spam cùng bàn quá 5 đơn chờ duyệt
+                // Kiểm tra Idempotency-Key trước (nếu có)
+                if (idempotencyKey) {
+                    const existIdem = await client.query(
+                        `SELECT * FROM DonQrChoDuyet WHERE TenantId = $1 AND IdempotencyKey = $2 LIMIT 1`,
+                        [tenantId, idempotencyKey]
+                    );
+                    if (existIdem.rows.length > 0) {
+                        const existing = existIdem.rows[0];
+                        if (existing.payloadhash && existing.payloadhash !== payloadHash) {
+                            throw new LoiNghiepVu(422, 'Idempotency-Key này đã được sử dụng cho một đơn QR khác!', {
+                                code: 'IDEMPOTENCY_KEY_REUSED',
+                                maLoi: 'IDEMPOTENCY_KEY_REUSED',
+                            });
+                        }
+                        return taoResponseDonQr(existing, info, { trungLap: true });
+                    }
+                }
+
+                // Khóa dòng Ban FOR UPDATE để triệt tiêu race condition hàng chờ >= 5 và kiểm tra trạng thái mở bàn thực tế
+                const banLock = await client.query(
+                    `SELECT TrangThai, COALESCE(QrYeuCauMoBan, TRUE) AS QrYeuCauMoBan
+                       FROM public.Ban
+                      WHERE MaBan = $1 AND COALESCE(TenantId, 'DEFAULT') = $2 AND DaXoa = FALSE
+                      FOR UPDATE`,
+                    [info.maban, tenantId]
+                );
+                if (banLock.rows.length === 0) {
+                    throw new LoiNghiepVu(404, 'Bàn QR không còn tồn tại!');
+                }
+                const tableIsOpen = Number(banLock.rows[0].trangthai) === 2;
+                const yeuCauMoBan = Boolean(banLock.rows[0].qryeucaumoban);
+                if (yeuCauMoBan && !tableIsOpen) {
+                    throw new LoiNghiepVu(
+                        403,
+                        'Bàn chưa được mở trên POS — vui lòng báo nhân viên mở bàn trước khi đặt món qua QR!',
+                        { code: 'QR_TABLE_NOT_OPEN', maLoi: 'QR_TABLE_NOT_OPEN' }
+                    );
+                }
+
+                const requirePrepay = Boolean(info.qrbatbuocvietqr) && !tableIsOpen;
+
+                // Kiểm tra chống trùng spam cùng bàn quá 5 đơn chờ duyệt dưới khóa Ban FOR UPDATE
                 const pendingCnt = await client.query(
                     `SELECT COUNT(*) AS cnt FROM DonQrChoDuyet
                       WHERE TenantId = $1 AND MaBan = $2 AND TrangThai IN ('PENDING_APPROVAL', 'AWAITING_PAYMENT')`,
@@ -844,31 +1059,47 @@ function registerEcosystemPhase8Routes(
                         });
                     }
 
-                    // Tính phụ thu Modifiers (Wave 4A — P2-03)
-                    const cleanModifiers = [];
-                    let giaModifiers = 0;
-                    const optLookup = new Map();
+                    // Đánh giá & tính phụ thu Modifiers đồng bộ 100% với FOH (batBuoc, chonToiThieu, chonToiDa, soLuongMienPhi)
+                    const groupMap = new Map();
+                    const optionMap = new Map();
+                    const attachedGroupIds = [];
                     for (const grp of item.modifierGroups || []) {
+                        const gId = Number(grp.id);
+                        attachedGroupIds.push(gId);
+                        groupMap.set(gId, { ...grp, id: gId, dangHoatDong: true });
                         for (const opt of grp.options || []) {
-                            optLookup.set(Number(opt.id), { ...opt, groupId: grp.id, tenGroup: grp.tenGroup });
+                            const oId = Number(opt.id);
+                            optionMap.set(oId, {
+                                ...opt,
+                                id: oId,
+                                groupId: gId,
+                                giaCongThem: Number(opt.giaThem || 0),
+                                giaThem: Number(opt.giaThem || 0),
+                            });
                         }
                     }
-                    for (const m of Array.isArray(raw.modifiers) ? raw.modifiers : []) {
-                        const optId = Number(m.optionId ?? m.id);
-                        const opt = optLookup.get(optId);
-                        if (!opt || opt.tamHet) continue;
-                        const qty = Math.min(opt.toiDaSoLuong || 1, Math.max(1, parseInt(m.qty ?? m.soLuong, 10) || 1));
-                        const lineFee = Number(opt.giaThem || 0) * qty;
-                        giaModifiers += lineFee;
-                        cleanModifiers.push({
-                            groupId: opt.groupId,
-                            tenGroup: opt.tenGroup,
-                            optionId: opt.id,
-                            tenOption: opt.tenOption,
-                            giaThem: Number(opt.giaThem || 0),
-                            qty,
-                        });
-                    }
+
+                    const modEval = danhGiaModifiersChoMon({
+                        selectedModifiers: Array.isArray(raw.modifiers) ? raw.modifiers : [],
+                        attachedGroupIds,
+                        groupMap,
+                        optionMap,
+                        kichThuoc: sz.kichThuoc,
+                        laOfflineSync: false,
+                        LoiNghiepVu,
+                    });
+                    const giaModifiers = Number(modEval.giaModifiers || 0);
+                    const cleanModifiers = (modEval.modifiersSnapshot || []).map((m) => ({
+                        groupId: m.groupId,
+                        tenGroup: m.tenGroup,
+                        optionId: m.optionId,
+                        tenOption: m.tenOption,
+                        qty: m.qty,
+                        freeQty: m.freeQty || 0,
+                        giaThem: Number(m.giaCongThem || 0),
+                        giaCongThem: Number(m.giaCongThem || 0),
+                        thanhTien: Number(m.thanhTien || 0),
+                    }));
 
                     const thanhTien = (sz.giaBan + tpPerCup + giaModifiers) * soLuong;
                     tongTienTamTinh += thanhTien;
@@ -889,45 +1120,69 @@ function registerEcosystemPhase8Routes(
                 const maDonQr = `QR${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
                 const trangThai = requirePrepay ? 'AWAITING_PAYMENT' : 'PENDING_APPROVAL';
 
-                await client.query(
-                    `INSERT INTO DonQrChoDuyet
-                        (MaDonQr, TenantId, BranchId, MaBan, TenBan, QrTokenSnapshot, TrangThai,
-                         BatBuocThanhToanTruoc, DaThanhToanTruoc, TongTienTamTinh,
-                         SoDienThoaiKhach, TenKhach, GhiChuChung, DanhSachMon, IpKhach)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, $9, $10, $11, $12, $13::jsonb, $14)`,
-                    [
-                        maDonQr,
-                        tenantId,
-                        info.branchid || null,
-                        info.maban,
-                        info.tenban,
-                        tableToken,
-                        trangThai,
-                        requirePrepay,
-                        tongTienTamTinh,
-                        String(soDienThoai || '').trim().slice(0, 32) || null,
-                        String(tenKhach || '').trim().slice(0, 100) || null,
-                        String(ghiChu || '').trim().slice(0, 255) || null,
-                        JSON.stringify(cleanItems),
-                        String(req.ip || '').slice(0, 64),
-                    ]
-                );
+                await client.query('SAVEPOINT sp_ins_qr_idem');
+                let insertedRow;
+                try {
+                    const insRes = await client.query(
+                        `INSERT INTO DonQrChoDuyet
+                            (MaDonQr, TenantId, BranchId, MaBan, TenBan, QrTokenSnapshot, TrangThai,
+                             BatBuocThanhToanTruoc, DaThanhToanTruoc, TongTienTamTinh,
+                             SoDienThoaiKhach, TenKhach, GhiChuChung, DanhSachMon, IpKhach,
+                             IdempotencyKey, PayloadHash)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, $9, $10, $11, $12, $13::jsonb, $14, $15, $16)
+                         RETURNING *`,
+                        [
+                            maDonQr,
+                            tenantId,
+                            info.branchid || null,
+                            info.maban,
+                            info.tenban,
+                            tableToken,
+                            trangThai,
+                            requirePrepay,
+                            tongTienTamTinh,
+                            String(soDienThoai || '').trim().slice(0, 32) || null,
+                            String(tenKhach || '').trim().slice(0, 100) || null,
+                            String(ghiChu || '').trim().slice(0, 255) || null,
+                            JSON.stringify(cleanItems),
+                            String(req.ip || '').slice(0, 64),
+                            idempotencyKey,
+                            payloadHash,
+                        ]
+                    );
+                    await client.query('RELEASE SAVEPOINT sp_ins_qr_idem');
+                    insertedRow = insRes.rows[0];
+                } catch (insErr) {
+                    await client.query('ROLLBACK TO SAVEPOINT sp_ins_qr_idem').catch(() => {});
+                    if (insErr?.code === '23505' && idempotencyKey) {
+                        const raceRes = await client.query(
+                            `SELECT * FROM DonQrChoDuyet WHERE TenantId = $1 AND IdempotencyKey = $2 LIMIT 1`,
+                            [tenantId, idempotencyKey]
+                        );
+                        if (raceRes.rows.length > 0) {
+                            const existing = raceRes.rows[0];
+                            if (existing.payloadhash && existing.payloadhash !== payloadHash) {
+                                throw new LoiNghiepVu(422, 'Idempotency-Key này đã được sử dụng cho một đơn QR khác!', {
+                                    code: 'IDEMPOTENCY_KEY_REUSED',
+                                    maLoi: 'IDEMPOTENCY_KEY_REUSED',
+                                });
+                            }
+                            return taoResponseDonQr(existing, info, { trungLap: true });
+                        }
+                    }
+                    throw insErr;
+                }
 
-                return {
-                    maDonQr,
-                    branchId: normalizeBranchId(info.branchid || 'DEFAULT'),
-                    trangThai,
-                    batBuocThanhToanTruoc: requirePrepay,
-                    tongTienTamTinh,
-                    danhSachMon: cleanItems,
-                    tenBan: info.tenban,
-                    maBan: info.maban,
-                    vietQrUrl: requirePrepay
-                        ? xayDungVietQrUrl(info.thongtinnganhang, tongTienTamTinh, `QRORDER ${maDonQr}`)
-                        : null,
-                    noiDungCK: requirePrepay ? `QRORDER ${maDonQr}` : null,
-                };
+                return taoResponseDonQr(insertedRow, info, { trungLap: false });
             }, tenantId);
+
+            if (ketQua.trungLap) {
+                return res.status(200).json({
+                    message: `Đơn QR #${ketQua.maDonQr} đã được ghi nhận trước đó, không tạo trùng.`,
+                    trungLap: true,
+                    order: ketQua,
+                });
+            }
 
             // Bắn thông báo real-time tới POS Thu ngân & Phục vụ đúng phòng 3 tầng để bấm "Duyệt đơn QR" 1 chạm
             emitToBranch(io, {
@@ -1007,7 +1262,7 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // 4. POS Duyệt đơn QR 1 chạm -> đẩy thẳng xuống Quầy Bar KDS + Trừ kho BOM
+    // 4. POS Duyệt đơn QR 1 chạm -> đẩy thẳng xuống Quầy Bar KDS + Trừ kho BOM (chặn đơn AWAITING_PAYMENT chưa trả & hạch toán Order_Payments nếu đã trả trước)
     app.post('/api/qr-orders/:maDonQr/approve', kiemTraToken, choPhepVaiTro(1, 3, 4), gateQrOrder, async (req, res) => {
         const tenantId = layTenantId(req);
         const maDonQr = String(req.params.maDonQr || '').trim();
@@ -1025,6 +1280,13 @@ function registerEcosystemPhase8Routes(
                 }
                 if (qrOrder.trangthai === 'REJECTED') {
                     throw new LoiNghiepVu(409, 'Đơn QR này đã bị từ chối trước đó!');
+                }
+                if (qrOrder.batbuocthanhtoantruoc && !qrOrder.dathanhtoantruoc && !Boolean(daXacNhanVietQr)) {
+                    throw new LoiNghiepVu(
+                        409,
+                        `Đơn QR ${maDonQr} đang chờ khách thanh toán VietQR trước (AWAITING_PAYMENT) — chưa thể duyệt xuống quầy pha chế!`,
+                        { code: 'QR_PAYMENT_REQUIRED', maLoi: 'QR_PAYMENT_REQUIRED', maDonQr }
+                    );
                 }
 
                 const items = Array.isArray(qrOrder.danhsachmon) ? qrOrder.danhsachmon : [];
@@ -1060,10 +1322,98 @@ function registerEcosystemPhase8Routes(
                     })),
                 });
 
+                const daThanhToanTruocFinal = Boolean(qrOrder.dathanhtoantruoc || daXacNhanVietQr);
+                if (daThanhToanTruocFinal) {
+                    const tongPhaiTra = Number(orderRes.hoaDon?.tongPhaiTra ?? qrOrder.tongtientamtinh ?? 0);
+                    const rawPaidAmt = Number(qrOrder.sotiendathanhtoantruoc || 0);
+                    const paidAmount = rawPaidAmt > 0 ? rawPaidAmt : tongPhaiTra;
+                    if (paidAmount > 0) {
+                        const ca = typeof layCaDangMo === 'function'
+                            ? await layCaDangMo(client, 'SHARE', tenantId, { branchId: qrBranchId })
+                            : null;
+                        const nguonXacNhan = qrOrder.dathanhtoantruoc ? 'WEBHOOK_VERIFIED' : 'POS_MANUAL';
+                        const extPayId = qrOrder.magiaodichvietqr
+                            ? `${String(qrOrder.magiaodichvietqr).slice(0, 96)}:HD`
+                            : null;
+                        await client.query('SAVEPOINT sp_qr_prepay_op');
+                        try {
+                            await client.query(
+                                `INSERT INTO Order_Payments
+                                    (MaHoaDon, MaCaThuNgan, PhuongThucTT, SoTien, TienKhachDua, TienThua, TrangThai,
+                                     MaGiaoDichNgoai, NoiDungCK, NguonXacNhan, MaNV, TenantId, BranchId)
+                                 VALUES ($1, $2, 'CHUYEN_KHOAN', $3, $3, 0, 'PAID', $4, $5, $6, $7, $8, $9)`,
+                                [
+                                    String(orderRes.maHoaDon),
+                                    ca ? String(ca.macathungan) : null,
+                                    paidAmount,
+                                    extPayId,
+                                    `QRORDER ${maDonQr}`,
+                                    nguonXacNhan,
+                                    String(req.user.maNV),
+                                    tenantId,
+                                    qrBranchId,
+                                ]
+                            );
+                            await client.query('RELEASE SAVEPOINT sp_qr_prepay_op');
+                        } catch {
+                            await client.query('ROLLBACK TO SAVEPOINT sp_qr_prepay_op').catch(() => {});
+                            await client.query(
+                                `INSERT INTO Order_Payments
+                                    (MaHoaDon, MaCaThuNgan, PhuongThucTT, SoTien, TienKhachDua, TienThua, TrangThai,
+                                     MaGiaoDichNgoai, NoiDungCK, NguonXacNhan, MaNV, TenantId)
+                                 VALUES ($1, $2, 'CHUYEN_KHOAN', $3, $3, 0, 'PAID', $4, $5, $6, $7, $8)`,
+                                [
+                                    String(orderRes.maHoaDon),
+                                    ca ? String(ca.macathungan) : null,
+                                    paidAmount,
+                                    extPayId,
+                                    `QRORDER ${maDonQr}`,
+                                    nguonXacNhan,
+                                    String(req.user.maNV),
+                                    tenantId,
+                                ]
+                            );
+                        }
+
+                        const settledInFull = paidAmount + 0.01 >= tongPhaiTra;
+                        if (settledInFull) {
+                            await client.query(
+                                `UPDATE HoaDon
+                                    SET TrangThaiTT = 1,
+                                        PhuongThucTT = 'CHUYEN_KHOAN',
+                                        TongTienThanhToan = $2,
+                                        ThoiGianThanhToan = CURRENT_TIMESTAMP,
+                                        lifecycle_status = 'PAID'
+                                  WHERE MaHoaDon = $1
+                                    AND COALESCE(TenantId, 'DEFAULT') = $3`,
+                                [orderRes.maHoaDon, paidAmount, tenantId]
+                            );
+                            if (orderRes.hoaDon) {
+                                orderRes.hoaDon.trangThaiTT = 1;
+                                orderRes.hoaDon.phuongThucTT = 'CHUYEN_KHOAN';
+                                orderRes.hoaDon.daThanhToan = paidAmount;
+                                orderRes.hoaDon.conLaiCanThu = 0;
+                                orderRes.hoaDon.tongTienThanhToan = paidAmount;
+                            }
+                        } else if (orderRes.hoaDon) {
+                            orderRes.hoaDon.daThanhToan = paidAmount;
+                            orderRes.hoaDon.conLaiCanThu = Math.max(0, Math.round((tongPhaiTra - paidAmount) * 100) / 100);
+                        }
+                    }
+                }
+
                 await client.query(
                     `UPDATE DonQrChoDuyet
                         SET TrangThai = 'APPROVED',
                             DaThanhToanTruoc = CASE WHEN $3 THEN TRUE ELSE DaThanhToanTruoc END,
+                            SoTienDaThanhToanTruoc = CASE
+                                WHEN $3 AND COALESCE(SoTienDaThanhToanTruoc, 0) = 0 THEN TongTienTamTinh
+                                ELSE SoTienDaThanhToanTruoc
+                            END,
+                            ThoiGianThanhToanTruoc = CASE
+                                WHEN $3 AND ThoiGianThanhToanTruoc IS NULL THEN now()
+                                ELSE ThoiGianThanhToanTruoc
+                            END,
                             MaHoaDonDaTao = $4,
                             NguoiDuyet = $5,
                             ThoiGianXuLy = now()
@@ -1078,11 +1428,23 @@ function registerEcosystemPhase8Routes(
                     hanhDong: 'QR_ORDER_APPROVED',
                     doiTuong: 'DON_QR',
                     maDoiTuong: maDonQr,
-                    giaTriMoi: { maHoaDon: orderRes.maHoaDon, maBan: qrOrder.maban, soMon: items.length },
+                    giaTriMoi: {
+                        maHoaDon: orderRes.maHoaDon,
+                        maBan: qrOrder.maban,
+                        soMon: items.length,
+                        daThanhToanTruoc: daThanhToanTruocFinal,
+                    },
                     ip: req.ip,
                 });
 
-                return { maDonQr, branchId: orderRes.branchId || qrBranchId, maBan: qrOrder.maban, tenBan: qrOrder.tenban, ...orderRes };
+                return {
+                    maDonQr,
+                    branchId: orderRes.branchId || qrBranchId,
+                    maBan: qrOrder.maban,
+                    tenBan: qrOrder.tenban,
+                    daThanhToanTruoc: daThanhToanTruocFinal,
+                    ...orderRes,
+                };
             }, tenantId);
 
             if (ketQua.kdsEmitPlan && typeof ketQua.kdsEmitPlan.flush === 'function') {
@@ -1140,6 +1502,7 @@ function registerEcosystemPhase8Routes(
             res.json({
                 message: `✅ Đã duyệt đơn QR ${maDonQr} → Hóa đơn #${ketQua.maHoaDon} & đẩy xuống Barista!`,
                 maHoaDon: ketQua.maHoaDon,
+                daThanhToanTruoc: ketQua.daThanhToanTruoc,
                 hoaDon: ketQua.hoaDon,
             });
         } catch (error) {
@@ -1237,14 +1600,25 @@ function registerEcosystemPhase8Routes(
         const isManager = Number(req.user?.vaiTro) === 1;
 
         // [Wave 3A — NĐ 13/2023] Cấm thu ngân tải hàng loạt toàn bộ tệp khách hàng
-        if (!isManager && !search) {
+        if (!isManager && (!search || search.length < 3)) {
             return res.status(403).json({
-                message: 'Thu ngân không được phép tải hàng loạt tệp khách hàng. Vui lòng nhập từ khóa (SĐT/tên) để tra cứu (NĐ 13/2023/NĐ-CP)!',
+                message: 'Thu ngân không được phép tải hàng loạt tệp khách hàng. Vui lòng nhập tối thiểu 3 ký tự (SĐT/tên) để tra cứu (NĐ 13/2023/NĐ-CP)!',
                 customers: [],
             });
         }
 
-        const rowLimit = isManager ? 100 : 5;
+        const dirHit = await crmDirectoryLimiter.increment(`${tenantId}:${req.user?.maNV || req.ip || 'anon'}`, 60 * 1000);
+        if (dirHit.dem > CRM_DIRECTORY_MAX_PER_MIN) {
+            return res.status(429).json({
+                code: 'CRM_LIST_RATE_LIMITED',
+                message: 'Quá nhiều yêu cầu tra cứu CRM trong 1 phút (NĐ 13/2023)!',
+            });
+        }
+
+        const page = Math.max(1, Number(req.query.page || 1));
+        const maxPerPage = isManager ? 100 : 5;
+        const rowLimit = Math.max(1, Math.min(maxPerPage, Number(req.query.limit || maxPerPage)));
+        const offset = (page - 1) * rowLimit;
         try {
             const params = [tenantId];
             let extraWhere = '';
@@ -1252,7 +1626,7 @@ function registerEcosystemPhase8Routes(
                 params.push(`%${search}%`);
                 extraWhere = ` AND (COALESCE(to_jsonb(KhachHang)->>'tenkh', to_jsonb(KhachHang)->>'hoten', '') ILIKE $${params.length} OR SoDienThoai ILIKE $${params.length})`;
             }
-            params.push(rowLimit);
+            params.push(rowLimit, offset);
             const r = await qTenant(
                 req,
                 `SELECT MaKH,
@@ -1264,14 +1638,40 @@ function registerEcosystemPhase8Routes(
                         COALESCE(SoDuVi, 0) AS SoDuVi,
                         NgaySinh,
                         COALESCE(ZaloOptIn, FALSE) AS ZaloOptIn,
+                        COALESCE((to_jsonb(KhachHang)->>'marketingoptin')::boolean, FALSE) AS MarketingOptIn,
                         LanMuaCuoi,
                         anonymized_at
                    FROM KhachHang
-                  WHERE COALESCE(TenantId, 'DEFAULT') = $1 ${extraWhere}
+                  WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                    AND anonymized_at IS NULL
+                    ${extraWhere}
                   ORDER BY TongChiTieu DESC, DiemTichLuy DESC
-                  LIMIT $${params.length}`,
+                  LIMIT $${params.length - 1} OFFSET $${params.length}`,
                 params
             );
+
+            // Tính tierSummary và tổng số dư ví trên toàn bộ khách hàng chưa ẩn danh của Tenant (không bị cắt bởi LIMIT phân trang)
+            const aggRes = await qTenant(
+                req,
+                `SELECT COALESCE(HangThanhVien, 'DONG') AS hang,
+                        COUNT(*)::int AS cnt,
+                        COALESCE(SUM(SoDuVi), 0)::numeric AS sum_vi
+                   FROM KhachHang
+                  WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                    AND anonymized_at IS NULL
+                  GROUP BY COALESCE(HangThanhVien, 'DONG')`,
+                [tenantId]
+            );
+            const tierCountMap = new Map();
+            let totalAllWallet = 0;
+            let totalCustomers = 0;
+            for (const row of aggRes.rows) {
+                const cnt = Number(row.cnt || 0);
+                tierCountMap.set(row.hang, cnt);
+                totalCustomers += cnt;
+                totalAllWallet += Number(row.sum_vi || 0);
+            }
+
             const customers = r.rows.map((k) => {
                 const tier = tinhHangThanhVien(Number(k.tongchitieu || 0));
                 return {
@@ -1286,6 +1686,7 @@ function registerEcosystemPhase8Routes(
                     soDuVi: Number(k.soduvi || 0),
                     ngaySinh: isManager ? k.ngaysinh : null,
                     zaloOptIn: Boolean(k.zalooptin),
+                    marketingOptIn: Boolean(k.marketingoptin),
                     lanMuaCuoi: k.lanmuacuoi,
                     anonymizedAt: k.anonymized_at || null,
                 };
@@ -1296,12 +1697,15 @@ function registerEcosystemPhase8Routes(
                 label: t.label,
                 minSpend: t.minSpend,
                 cashbackPct: t.cashbackPct,
-                count: customers.filter((c) => c.hangThanhVien === t.code).length,
+                count: tierCountMap.get(t.code) || 0,
             }));
 
             res.json({
+                page,
+                limit: rowLimit,
+                totalCustomers,
                 tierSummary,
-                tongSoDuVi: customers.reduce((s, c) => s + c.soDuVi, 0),
+                tongSoDuVi: totalAllWallet,
                 customers,
             });
         } catch (error) {
@@ -1309,8 +1713,8 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // [Wave 3A — NĐ 13/2023] Ghi nhận đồng thuận xử lý dữ liệu cá nhân & đồng bộ ZaloOptIn
-    app.post('/api/crm/customers/:maKH/consent', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) => {
+    // [Wave 3A — NĐ 13/2023] Ghi nhận đồng thuận xử lý dữ liệu cá nhân (tách riêng ZNS_RECEIPT và MARKETING_PROMO)
+    app.post('/api/crm/customers/:maKH/consent', kiemTraToken, choPhepVaiTro(1, 3, 4), gateCrmTiers, async (req, res) => {
         const tenantId = layTenantId(req);
         const maKH = String(req.params.maKH || '').trim();
         const channel = String(req.body?.channel || 'POS_COUNTER').trim().toUpperCase();
@@ -1327,11 +1731,14 @@ function registerEcosystemPhase8Routes(
         try {
             const consent = await chayGiaoDich(async (client) => {
                 const khCheck = await client.query(
-                    `SELECT MaKH FROM public.KhachHang WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
+                    `SELECT MaKH, anonymized_at FROM public.KhachHang WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
                     [maKH, tenantId]
                 );
                 if (khCheck.rows.length === 0) {
                     throw new LoiNghiepVu(404, 'Không tìm thấy khách hàng!');
+                }
+                if (khCheck.rows[0].anonymized_at) {
+                    throw new LoiNghiepVu(409, 'Khách hàng đã ẩn danh PII, không thể cập nhật đồng thuận!');
                 }
 
                 const ins = await client.query(
@@ -1342,10 +1749,18 @@ function registerEcosystemPhase8Routes(
                     [tenantId, maKH, channel, purpose, granted, req.ip || null, req.user?.maNV || 'SYSTEM']
                 );
 
-                if (purpose === 'ZNS_RECEIPT' || purpose === 'MARKETING_PROMO') {
+                // Tách bạch mục đích đồng thuận: ZNS_RECEIPT -> ZaloOptIn; MARKETING_PROMO -> MarketingOptIn
+                if (purpose === 'ZNS_RECEIPT') {
                     await client.query(
                         `UPDATE public.KhachHang
                             SET ZaloOptIn = $3
+                          WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
+                        [maKH, tenantId, granted]
+                    );
+                } else if (purpose === 'MARKETING_PROMO') {
+                    await client.query(
+                        `UPDATE public.KhachHang
+                            SET MarketingOptIn = $3
                           WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
                         [maKH, tenantId, granted]
                     );
@@ -1362,8 +1777,8 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // [Wave 3A — NĐ 13/2023] Quyền được xóa / ẩn danh PII khách hàng (Chỉ Quản lý vaiTro = 1)
-    app.post('/api/crm/customers/:maKH/anonymize', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
+    // [Wave 3A — NĐ 13/2023] Quyền được xóa / ẩn danh PII khách hàng trên ĐỦ 4 BẢNG (Chỉ Quản lý vaiTro = 1)
+    app.post('/api/crm/customers/:maKH/anonymize', kiemTraToken, choPhepVaiTro(1), gateCrmTiers, async (req, res) => {
         const tenantId = layTenantId(req);
         const maKH = String(req.params.maKH || '').trim();
         const lyDo = String(req.body?.lyDo || 'Yêu cầu xóa dữ liệu cá nhân theo NĐ 13/2023/NĐ-CP').trim().slice(0, 255);
@@ -1383,14 +1798,18 @@ function registerEcosystemPhase8Routes(
                     throw new LoiNghiepVu(404, 'Không tìm thấy khách hàng để ẩn danh!');
                 }
                 const oldKh = khRes.rows[0];
+                const oldPhoneRaw = String(oldKh.sodienthoai || '').trim();
+                const oldPhoneDigits = oldPhoneRaw.replace(/[^0-9]/g, '');
                 const anonPhone = `ANON-${crypto.createHash('sha256').update(`${tenantId}:${maKH}:${Date.now()}`).digest('hex').slice(0, 10).toUpperCase()}`;
 
+                // 1. Bảng chính public.KhachHang
                 await client.query(
                     `UPDATE public.KhachHang
                         SET SoDienThoai = $3,
                             Email = NULL,
                             NgaySinh = NULL,
                             ZaloOptIn = FALSE,
+                            MarketingOptIn = FALSE,
                             anonymized_at = now()
                       WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
                     [maKH, tenantId, anonPhone]
@@ -1412,6 +1831,79 @@ function registerEcosystemPhase8Routes(
                     }
                 }
 
+                // 2. Bảng public.Zalo_ZNS_Outbox (xóa sạch SĐT + payload PII theo MaKH hoặc SĐT cũ)
+                await client.query('SAVEPOINT sp_anon_zns');
+                try {
+                    await client.query(
+                        `UPDATE public.Zalo_ZNS_Outbox
+                            SET SoDienThoai = $3,
+                                phone = $3,
+                                NoiDung = '{"anonymized":true}'::jsonb,
+                                template_data = '{"anonymized":true}'::jsonb
+                          WHERE COALESCE(NULLIF(tenant_id, ''), tenantid) = $1
+                            AND (
+                                makh = $2
+                                OR ma_kh = $2
+                                OR ($4 <> '' AND (SoDienThoai = $4 OR phone = $4))
+                                OR ($5 <> '' AND (REGEXP_REPLACE(COALESCE(SoDienThoai, ''), '[^0-9]', '', 'g') = $5 OR REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g') = $5))
+                            )`,
+                        [tenantId, maKH, anonPhone, oldPhoneRaw, oldPhoneDigits]
+                    );
+                    await client.query('RELEASE SAVEPOINT sp_anon_zns');
+                } catch {
+                    await client.query('ROLLBACK TO SAVEPOINT sp_anon_zns').catch(() => {});
+                }
+
+                // 3. Bảng public.DonQrChoDuyet (xóa sạch TenKhach & SoDienThoaiKhach liên quan)
+                await client.query('SAVEPOINT sp_anon_qr');
+                try {
+                    await client.query(
+                        `UPDATE public.DonQrChoDuyet dq
+                            SET TenKhach = 'Khách hàng đã ẩn danh',
+                                SoDienThoaiKhach = $3
+                          WHERE dq.TenantId = $1
+                            AND (
+                                ($4 <> '' AND dq.SoDienThoaiKhach = $4)
+                                OR ($5 <> '' AND REGEXP_REPLACE(COALESCE(dq.SoDienThoaiKhach, ''), '[^0-9]', '', 'g') = $5)
+                                OR EXISTS (
+                                    SELECT 1 FROM public.HoaDon hd
+                                     WHERE hd.MaHoaDon::text = dq.MaHoaDonDaTao::text
+                                       AND COALESCE(hd.TenantId, 'DEFAULT') = $1
+                                       AND hd.MaKH = $2
+                                )
+                            )`,
+                        [tenantId, maKH, anonPhone, oldPhoneRaw, oldPhoneDigits]
+                    );
+                    await client.query('RELEASE SAVEPOINT sp_anon_qr');
+                } catch {
+                    await client.query('ROLLBACK TO SAVEPOINT sp_anon_qr').catch(() => {});
+                }
+
+                // 4. Bảng public.DonSanGiaoHang (xóa sạch TenKhach & SoDienThoai liên quan)
+                await client.query('SAVEPOINT sp_anon_agg');
+                try {
+                    await client.query(
+                        `UPDATE public.DonSanGiaoHang ds
+                            SET TenKhach = 'Khách hàng đã ẩn danh',
+                                SoDienThoai = $3
+                          WHERE ds.TenantId = $1
+                            AND (
+                                ($4 <> '' AND ds.SoDienThoai = $4)
+                                OR ($5 <> '' AND REGEXP_REPLACE(COALESCE(ds.SoDienThoai, ''), '[^0-9]', '', 'g') = $5)
+                                OR EXISTS (
+                                    SELECT 1 FROM public.HoaDon hd
+                                     WHERE hd.MaHoaDon::text = ds.MaHoaDonPos::text
+                                       AND COALESCE(hd.TenantId, 'DEFAULT') = $1
+                                       AND hd.MaKH = $2
+                                )
+                            )`,
+                        [tenantId, maKH, anonPhone, oldPhoneRaw, oldPhoneDigits]
+                    );
+                    await client.query('RELEASE SAVEPOINT sp_anon_agg');
+                } catch {
+                    await client.query('ROLLBACK TO SAVEPOINT sp_anon_agg').catch(() => {});
+                }
+
                 await ghiAuditLog(client, {
                     tenantId,
                     maNV: req.user?.maNV || 'SYSTEM',
@@ -1427,17 +1919,23 @@ function registerEcosystemPhase8Routes(
                         maKH,
                         anonPhone,
                         anonymized: true,
+                        tablesCleaned: ['KhachHang', 'Zalo_ZNS_Outbox', 'DonQrChoDuyet', 'DonSanGiaoHang'],
                     },
                     lyDo,
                     ip: req.ip,
                     batBuoc: true,
                 });
 
-                return { maKH, anonPhone, anonymized: true };
+                return {
+                    maKH,
+                    anonPhone,
+                    anonymized: true,
+                    tablesCleaned: ['KhachHang', 'Zalo_ZNS_Outbox', 'DonQrChoDuyet', 'DonSanGiaoHang'],
+                };
             }, tenantId);
 
             return res.json({
-                message: 'Đã ẩn danh toàn bộ thông tin định danh (PII) khách hàng, giữ nguyên liên kết hóa đơn kế toán!',
+                message: 'Đã ẩn danh toàn bộ thông tin định danh (PII) khách hàng trên 4 bảng dữ liệu, giữ nguyên liên kết hóa đơn kế toán!',
                 ...result,
             });
         } catch (error) {
@@ -1445,23 +1943,86 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // Nạp Ví trả trước / Tặng Cashback cho khách hàng + cập nhật ngày sinh
+    // Nạp Ví trả trước / Tặng Cashback cho khách hàng + cập nhật ngày sinh (Batch 2.1 — FS-022)
+    const WALLET_MAX_TOPUP_PER_TX = 10000000;
+    const WALLET_MAX_CASHBACK_PER_TX = 2000000;
+    const WALLET_MAX_DAILY_CREDIT = 20000000;
+    const WALLET_MAX_BALANCE = 50000000;
+    const BIRTHDAY_MAX_CASHBACK = 500000;
+
     app.post('/api/crm/customers/:maKH/wallet-topup', kiemTraToken, choPhepVaiTro(1, 4), gateCrmTiers, async (req, res) => {
         const tenantId = layTenantId(req);
         const maKH = String(req.params.maKH || '').trim();
-        const soTien = Number(req.body?.soTien || 0);
+        const soTien = Math.round(Number(req.body?.soTien || 0) * 100) / 100;
         const loaiGD = ['TOPUP', 'CASHBACK'].includes(String(req.body?.loaiGD || 'TOPUP').toUpperCase())
             ? String(req.body?.loaiGD || 'TOPUP').toUpperCase()
             : 'TOPUP';
+        const phuongThucTT = ['TIEN_MAT', 'CHUYEN_KHOAN', 'THE'].includes(String(req.body?.phuongThucTT || 'TIEN_MAT').toUpperCase())
+            ? String(req.body?.phuongThucTT || 'TIEN_MAT').toUpperCase()
+            : 'TIEN_MAT';
         const ghiChu = String(req.body?.ghiChu || (loaiGD === 'CASHBACK' ? 'Thưởng Cashback thành viên' : 'Nạp ví trả trước tại quầy')).trim().slice(0, 200);
         const ngaySinh = req.body?.ngaySinh || null;
+        const managerPin = req.body?.managerPin || null;
+        const maNVDuyet = req.body?.maNVDuyet || null;
 
-        if (!(soTien > 0) || soTien > 50000000) {
-            return res.status(400).json({ message: 'Số tiền nạp ví phải > 0 và <= 50.000.000đ!' });
+        const maxPerTx = loaiGD === 'CASHBACK' ? WALLET_MAX_CASHBACK_PER_TX : WALLET_MAX_TOPUP_PER_TX;
+        if (!Number.isFinite(soTien) || !(soTien > 0) || soTien > maxPerTx) {
+            return res.status(400).json({
+                code: 'WALLET_LIMIT_EXCEEDED',
+                maLoi: 'WALLET_LIMIT_EXCEEDED',
+                message: `Số tiền ${loaiGD === 'CASHBACK' ? 'Cashback' : 'nạp ví'} phải > 0 và <= ${maxPerTx.toLocaleString('vi-VN')}đ/lần!`,
+            });
         }
 
         try {
+            const branchId = resolveAuthorizedBranchId ? resolveAuthorizedBranchId(req) : req.user?.branchId || null;
             const ketQua = await chayGiaoDich(async (client) => {
+                // 1. Bắt buộc xác thực Quản lý / PIN Quản lý cho Thu ngân
+                const tuDuQuyen =
+                    Number(req.user.vaiTro) === 1 ||
+                    (typeof coQuyenHan === 'function' && coQuyenHan(req.user, 'order.refund.approve'));
+                let nguoiDuyet = tuDuQuyen ? req.user.maNV : null;
+                if (!tuDuQuyen) {
+                    const mgr =
+                        managerPin && typeof xacThucPinQuanLy === 'function'
+                            ? await xacThucPinQuanLy(
+                                  client,
+                                  tenantId,
+                                  managerPin,
+                                  req.ip,
+                                  maNVDuyet,
+                                  'order.refund.approve',
+                                  branchId
+                              )
+                            : null;
+                    if (!mgr) {
+                        throw new LoiNghiepVu(
+                            403,
+                            managerPin
+                                ? 'Mã PIN Quản lý / Ca trưởng không chính xác hoặc chưa được thiết lập!'
+                                : 'Nạp ví / tặng Cashback khách hàng bắt buộc phải có mã PIN Quản lý phê duyệt!',
+                            { code: 'CAN_PIN_QUAN_LY', maLoi: 'CAN_PIN_QUAN_LY' }
+                        );
+                    }
+                    nguoiDuyet = mgr.maNV;
+                }
+
+                // 2. Bắt buộc ca thu ngân đang mở (khi nạp ví quầy) để hạch toán vào sổ quỹ ca
+                let ca = null;
+                if (typeof layCaDangMo === 'function') {
+                    ca = await layCaDangMo(client, 'SHARE', tenantId, { branchId });
+                } else {
+                    const caRes = await client.query(
+                        `SELECT MaCaThuNgan FROM CaThuNgan WHERE TrangThaiCa = 1 AND COALESCE(TenantId::text, 'DEFAULT') = $1 ORDER BY ThoiGianMoCa DESC LIMIT 1 FOR SHARE`,
+                        [tenantId]
+                    );
+                    ca = caRes.rows[0] || null;
+                }
+                if (loaiGD === 'TOPUP' && !ca) {
+                    if (typeof loiChuaMoCa === 'function') throw loiChuaMoCa();
+                    throw new LoiNghiepVu(409, 'Chưa mở ca thu ngân! Vui lòng mở ca trước khi nạp ví.', { maLoi: 'CHUA_MO_CA' });
+                }
+
                 const khRes = await client.query(
                     `SELECT MaKH, COALESCE(to_jsonb(KhachHang)->>'tenkh', to_jsonb(KhachHang)->>'hoten') AS TenKH, SoDienThoai, COALESCE(SoDuVi, 0) AS SoDuVi
                        FROM KhachHang WHERE MaKH = $1 AND COALESCE(TenantId, 'DEFAULT') = $2 FOR UPDATE`,
@@ -1469,23 +2030,114 @@ function registerEcosystemPhase8Routes(
                 );
                 if (khRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy khách hàng!');
                 const kh = khRes.rows[0];
-                const soDuMoi = Math.round((Number(kh.soduvi || 0) + soTien) * 100) / 100;
+                const soDuCu = Number(kh.soduvi || 0);
+                const soDuMoi = Math.round((soDuCu + soTien) * 100) / 100;
+
+                if (soDuMoi > WALLET_MAX_BALANCE) {
+                    throw new LoiNghiepVu(
+                        400,
+                        `Số dư ví sau nạp (${soDuMoi.toLocaleString('vi-VN')}đ) vượt trần tối đa ${WALLET_MAX_BALANCE.toLocaleString('vi-VN')}đ!`,
+                        { code: 'WALLET_LIMIT_EXCEEDED', maLoi: 'WALLET_LIMIT_EXCEEDED' }
+                    );
+                }
+
+                const dailyRes = await client.query(
+                    `SELECT COALESCE(SUM(SoTien), 0) AS tong_ngay
+                       FROM KhachHang_GiaoDichVi
+                      WHERE TenantId = $1
+                        AND MaKH = $2
+                        AND LoaiGD IN ('TOPUP', 'CASHBACK')
+                        AND (ThoiGianTao AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`,
+                    [tenantId, maKH]
+                );
+                const tongTrongNgay = Number(dailyRes.rows[0]?.tong_ngay || 0);
+                if (tongTrongNgay + soTien > WALLET_MAX_DAILY_CREDIT) {
+                    throw new LoiNghiepVu(
+                        400,
+                        `Tổng nạp/thưởng ví trong ngày cho khách này đã đạt ${tongTrongNgay.toLocaleString('vi-VN')}đ, vượt hạn mức ${WALLET_MAX_DAILY_CREDIT.toLocaleString('vi-VN')}đ/ngày!`,
+                        { code: 'WALLET_DAILY_LIMIT_EXCEEDED', maLoi: 'WALLET_DAILY_LIMIT_EXCEEDED' }
+                    );
+                }
 
                 await client.query(
                     `UPDATE KhachHang
                         SET SoDuVi = $2,
                             NgaySinh = COALESCE($3::date, NgaySinh)
-                      WHERE MaKH = $1`,
-                    [maKH, soDuMoi, ngaySinh]
+                      WHERE MaKH = $1
+                        AND COALESCE(TenantId, 'DEFAULT') = $4`,
+                    [maKH, soDuMoi, ngaySinh, tenantId]
                 );
+
+                // 3. Hạch toán vào sổ quỹ ca thu ngân khi nạp tiền mặt (PhieuThuChiLatVat LoaiPhieu = 1 -> tăng tienMatLyThuyet)
+                let maPhieuTC = null;
+                if (loaiGD === 'TOPUP' && phuongThucTT === 'TIEN_MAT' && ca) {
+                    const ptcRes = await client.query(
+                        `INSERT INTO PhieuThuChiLatVat
+                            (MaCaThuNgan, MaNV, LoaiPhieu, SoTien, LyDo, DanhMucChi, NguoiDuyet, TrangThaiXacNhan)
+                         VALUES ($1, $2, 1, $3, $4, 'NAP_VI_KHACH', $5, 'CONFIRMED')
+                         RETURNING MaPhieuTC`,
+                        [
+                            ca.macathungan,
+                            req.user.maNV,
+                            soTien,
+                            `Nạp ví khách ${kh.tenkh || maKH} (${maKH}): ${ghiChu}`.slice(0, 255),
+                            nguoiDuyet,
+                        ]
+                    );
+                    maPhieuTC = ptcRes.rows[0]?.maphieutc || null;
+                }
 
                 await client.query(
-                    `INSERT INTO KhachHang_GiaoDichVi (TenantId, MaKH, LoaiGD, SoTien, SoDuSau, GhiChu, MaNV)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                    [tenantId, maKH, loaiGD, soTien, soDuMoi, ghiChu, req.user.maNV]
+                    `INSERT INTO KhachHang_GiaoDichVi
+                        (TenantId, MaKH, LoaiGD, SoTien, SoDuSau, GhiChu, MaNV, MaCaThuNgan, PhuongThucTT, NguoiDuyet)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                    [
+                        tenantId,
+                        maKH,
+                        loaiGD,
+                        soTien,
+                        soDuMoi,
+                        ghiChu,
+                        req.user.maNV,
+                        ca?.macathungan ? String(ca.macathungan) : null,
+                        loaiGD === 'TOPUP' ? phuongThucTT : 'CASHBACK',
+                        nguoiDuyet,
+                    ]
                 );
 
-                return { maKH, tenKH: kh.tenkh, soTien, soDuMoi, loaiGD };
+                await ghiAuditLog(client, {
+                    tenantId,
+                    maNV: req.user.maNV,
+                    vaiTro: req.user.vaiTro,
+                    nguoiDuyet,
+                    hanhDong: loaiGD === 'CASHBACK' ? 'WALLET_CASHBACK_GRANTED' : 'WALLET_TOPUP',
+                    doiTuong: 'KHACHHANG',
+                    maDoiTuong: maKH,
+                    giaTriCu: { soDuVi: soDuCu },
+                    giaTriMoi: {
+                        soTien,
+                        soDuViMoi: soDuMoi,
+                        loaiGD,
+                        phuongThucTT: loaiGD === 'TOPUP' ? phuongThucTT : 'CASHBACK',
+                        maCaThuNgan: ca?.macathungan || null,
+                        maPhieuTC,
+                    },
+                    lyDo: ghiChu,
+                    ip: req.ip,
+                    batBuoc: true,
+                });
+
+                return {
+                    maKH,
+                    tenKH: kh.tenkh,
+                    soTien,
+                    soDuMoi,
+                    loaiGD,
+                    phuongThucTT: loaiGD === 'TOPUP' ? phuongThucTT : 'CASHBACK',
+                    maCaThuNgan: ca?.macathungan || null,
+                    maPhieuTC,
+                    nguoiDuyet,
+                };
             }, tenantId);
 
             res.json({
@@ -1529,64 +2181,99 @@ function registerEcosystemPhase8Routes(
 
     app.post('/api/crm/zns/trigger-birthday', kiemTraToken, choPhepVaiTro(1), gateCrmTiers, async (req, res) => {
         const tenantId = layTenantId(req);
-        const giftCashback = Math.max(0, Number(req.body?.tangCashback ?? 30000));
+        const giftCashback = Math.round(Number(req.body?.tangCashback ?? 30000) * 100) / 100;
+        if (!Number.isFinite(giftCashback) || giftCashback < 0 || giftCashback > BIRTHDAY_MAX_CASHBACK) {
+            return res.status(400).json({
+                code: 'WALLET_LIMIT_EXCEEDED',
+                maLoi: 'WALLET_LIMIT_EXCEEDED',
+                message: `Quà sinh nhật Cashback phải từ 0 đến ${BIRTHDAY_MAX_CASHBACK.toLocaleString('vi-VN')}đ/khách!`,
+            });
+        }
+
         try {
             const ketQua = await chayGiaoDich(async (client) => {
                 const { dateISO } = layGioHienTaiVN();
                 const currentMonth = parseInt(dateISO.slice(5, 7), 10);
+                const giftMonth = dateISO.slice(0, 7); // YYYY-MM
+
+                // Khóa FOR UPDATE theo thứ tự MaKH ASC chống Race Condition + Lost Update SoDuVi
                 const khRes = await client.query(
                     `SELECT MaKH, COALESCE(to_jsonb(KhachHang)->>'tenkh', to_jsonb(KhachHang)->>'hoten') AS TenKH, SoDienThoai, NgaySinh, COALESCE(SoDuVi, 0) AS SoDuVi
                        FROM KhachHang
                       WHERE COALESCE(TenantId, 'DEFAULT') = $1
-                        AND COALESCE(ZaloOptIn, TRUE) = TRUE
+                        AND anonymized_at IS NULL
+                        AND COALESCE((to_jsonb(KhachHang)->>'marketingoptin')::boolean, FALSE) = TRUE
                         AND NgaySinh IS NOT NULL
-                        AND EXTRACT(MONTH FROM NgaySinh) = $2`,
+                        AND EXTRACT(MONTH FROM NgaySinh) = $2
+                      ORDER BY MaKH ASC
+                      FOR UPDATE`,
                     [tenantId, currentMonth]
                 );
 
                 let queued = 0;
                 for (const kh of khRes.rows) {
-                    const daGui = await client.query(
-                        `SELECT 1 FROM Zalo_ZNS_Outbox
-                          WHERE TenantId = $1 AND MaKH = $2 AND LoaiTin = 'BIRTHDAY'
-                            AND ThoiGianTao >= date_trunc('month', now()) LIMIT 1`,
-                        [tenantId, kh.makh]
-                    );
-                    if (daGui.rows.length > 0) continue;
-
-                    if (giftCashback > 0) {
-                        const soDuMoi = Number(kh.soduvi || 0) + giftCashback;
-                        await client.query('UPDATE KhachHang SET SoDuVi = $2 WHERE MaKH = $1', [kh.makh, soDuMoi]);
-                        await client.query(
-                            `INSERT INTO KhachHang_GiaoDichVi (TenantId, MaKH, LoaiGD, SoTien, SoDuSau, GhiChu, MaNV)
-                             VALUES ($1, $2, 'CASHBACK', $3, $4, 'Quà sinh nhật thành viên', $5)`,
-                            [tenantId, kh.makh, giftCashback, soDuMoi, req.user.maNV]
-                        );
-                    }
-
-                    await client.query(
-                        `INSERT INTO Zalo_ZNS_Outbox (TenantId, MaKH, SoDienThoai, LoaiTin, NoiDung, TrangThai, ThoiGianGui)
-                         VALUES ($1, $2, $3, 'BIRTHDAY', $4::jsonb, 'SENT', now())`,
+                    // Chiếm khóa duy nhất (tenantid, makh, gift_month) trên Zalo_ZNS_Outbox TRƯỚC khi cộng tiền ví
+                    const insZns = await client.query(
+                        `INSERT INTO Zalo_ZNS_Outbox (TenantId, MaKH, SoDienThoai, LoaiTin, purpose, gift_month, NoiDung, TrangThai)
+                         VALUES ($1, $2, $3, 'BIRTHDAY', 'MARKETING_PROMO', $4, $5::jsonb, 'QUEUED')
+                         ON CONFLICT (tenantid, makh, gift_month)
+                         WHERE loaitin = 'BIRTHDAY' AND makh IS NOT NULL AND gift_month IS NOT NULL
+                         DO NOTHING
+                         RETURNING Id`,
                         [
                             tenantId,
                             kh.makh,
-                            kh.sodienthoai,
+                            kh.sodienthoai || '',
+                            giftMonth,
                             JSON.stringify({
                                 tenKH: kh.tenkh,
                                 giftCashback,
+                                giftMonth,
                                 tinNhan: `🎂 Chúc mừng sinh nhật ${kh.tenkh}! Quán gửi tặng bạn ${giftCashback.toLocaleString('vi-VN')}đ vào Ví thành viên. Hẹn gặp bạn tại quán tháng này nhé!`,
                             }),
                         ]
                     );
+                    if (insZns.rows.length === 0) continue;
+
+                    if (giftCashback > 0) {
+                        const updKh = await client.query(
+                            `UPDATE KhachHang
+                                SET SoDuVi = COALESCE(SoDuVi, 0) + $2
+                              WHERE MaKH = $1
+                                AND COALESCE(TenantId, 'DEFAULT') = $3
+                              RETURNING SoDuVi`,
+                            [kh.makh, giftCashback, tenantId]
+                        );
+                        const soDuMoi = Number(updKh.rows[0]?.soduvi ?? (Number(kh.soduvi || 0) + giftCashback));
+                        await client.query(
+                            `INSERT INTO KhachHang_GiaoDichVi (TenantId, MaKH, LoaiGD, SoTien, SoDuSau, GhiChu, MaNV, PhuongThucTT, NguoiDuyet)
+                             VALUES ($1, $2, 'CASHBACK', $3, $4, $5, $6, 'BIRTHDAY_GIFT', $6)`,
+                            [tenantId, kh.makh, giftCashback, soDuMoi, `Quà sinh nhật thành viên (${giftMonth})`, req.user.maNV]
+                        );
+                        await ghiAuditLog(client, {
+                            tenantId,
+                            maNV: req.user.maNV,
+                            vaiTro: req.user.vaiTro,
+                            nguoiDuyet: req.user.maNV,
+                            hanhDong: 'BIRTHDAY_GIFT_CREDITED',
+                            doiTuong: 'KHACHHANG',
+                            maDoiTuong: kh.makh,
+                            giaTriCu: { soDuVi: Number(kh.soduvi || 0) },
+                            giaTriMoi: { giftCashback, soDuViMoi: soDuMoi, giftMonth, znsOutboxId: insZns.rows[0].id },
+                            lyDo: `Tặng quà sinh nhật tháng ${giftMonth}`,
+                            ip: req.ip,
+                            batBuoc: true,
+                        });
+                    }
                     queued += 1;
                 }
-                return { currentMonth, matched: khRes.rows.length, queued };
+                return { currentMonth, giftMonth, matched: khRes.rows.length, queued };
             }, tenantId);
 
             res.json({
                 message:
                     ketQua.queued > 0
-                        ? `🎂 Đã gửi ${ketQua.queued} tin nhắn Zalo ZNS sinh nhật tháng ${ketQua.currentMonth}!`
+                        ? `🎂 Đã ghi nhận quà & xếp hàng gửi ${ketQua.queued} tin nhắn Zalo ZNS sinh nhật tháng ${ketQua.currentMonth}!`
                         : `Không có khách hàng sinh nhật mới trong tháng ${ketQua.currentMonth} cần gửi.`,
                 ...ketQua,
             });
@@ -1675,14 +2362,20 @@ function registerEcosystemPhase8Routes(
         }
 
         try {
-            // [Batch 6 — SaaS Entitlement] Kiểm tra hạn mức maxBranches & quyền multi_branch trên BE trước khi tạo chi nhánh mới
-            const ent =
-                typeof layEntitlementTenant === 'function'
-                    ? await layEntitlementTenant(pool, tenantId)
-                    : null;
-            if (ent) {
-                const cntRes = await qTenant(
-                    req,
+            const branchId = `${tenantId}_${cleanCode}`;
+            const ketQua = await chayGiaoDich(async (client) => {
+                // [FS-092] Khóa theo TenantId trước khi đếm để chặn TOCTOU tạo vượt maxBranches
+                await client.query("SELECT pg_advisory_xact_lock(hashtext('branch_quota:' || $1))", [tenantId]);
+                const ent =
+                    typeof layEntitlementTenant === 'function'
+                        ? await layEntitlementTenant(client, tenantId)
+                        : null;
+                if (!ent) {
+                    throw new LoiNghiepVu(503, 'Không thể xác minh hạn mức chi nhánh của quán!', {
+                        code: 'ENTITLEMENT_CHECK_UNAVAILABLE',
+                    });
+                }
+                const cntRes = await client.query(
                     `SELECT COUNT(*) AS cnt FROM ChiNhanh WHERE TenantId = $1 AND COALESCE(TrangThai, 'ACTIVE') <> 'DELETED'`,
                     [tenantId]
                 );
@@ -1697,20 +2390,20 @@ function registerEcosystemPhase8Routes(
                     (currentBranches >= 1 && !multiBranchEnabled)
                 ) {
                     const effectiveLimit = maxBranches > 0 ? maxBranches : 1;
-                    return res.status(403).json({
-                        code: 'MAX_BRANCHES_EXCEEDED',
-                        feature: 'multi_branch',
-                        currentBranches,
-                        maxBranches: effectiveLimit,
-                        currentPlan: ent.goiCuoc,
-                        requiredPlan: 'CHAIN',
-                        message: `Gói ${ent.goiCuoc} chỉ cho phép tối đa ${effectiveLimit} chi nhánh (hiện có ${currentBranches}). Vui lòng nâng cấp lên gói CHAIN (499k/CN — tối thiểu 3 điểm bán) để mở rộng thêm chi nhánh!`,
-                    });
+                    throw new LoiNghiepVu(
+                        403,
+                        `Gói ${ent.goiCuoc} chỉ cho phép tối đa ${effectiveLimit} chi nhánh (hiện có ${currentBranches}). Vui lòng nâng cấp lên gói CHAIN (499k/CN — tối thiểu 3 điểm bán) để mở rộng thêm chi nhánh!`,
+                        {
+                            code: 'MAX_BRANCHES_EXCEEDED',
+                            feature: 'multi_branch',
+                            currentBranches,
+                            maxBranches: effectiveLimit,
+                            currentPlan: ent.goiCuoc,
+                            requiredPlan: 'CHAIN',
+                        }
+                    );
                 }
-            }
 
-            const branchId = `${tenantId}_${cleanCode}`;
-            const ketQua = await chayGiaoDich(async (client) => {
                 const ins = await client.query(
                     `INSERT INTO ChiNhanh
                         (BranchId, TenantId, MaChiNhanh, TenChiNhanh, KhuVucGia, DiaChi, SoDienThoai, LaKhoTong, TyLePhiNhuongQuyen)
@@ -1784,17 +2477,30 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // Báo cáo hợp nhất chuỗi đa chi nhánh + Tự động tính Phí bản quyền Nhượng quyền (% doanh thu thuần)
+    // Báo cáo hợp nhất chuỗi đa chi nhánh + Tự động tính Phí bản quyền Nhượng quyền (% doanh thu thuần trước VAT)
     app.get('/api/branches/consolidated-report', kiemTraToken, choPhepVaiTro(1), gateMultiBranch, async (req, res) => {
         const tenantId = layTenantId(req);
         const { dateISO } = layGioHienTaiVN();
-        const tuNgay = String(req.query.tuNgay || `${dateISO.slice(0, 8)}01`);
-        const denNgay = String(req.query.denNgay || dateISO);
+        const tuNgay = String(req.query.tuNgay || `${dateISO.slice(0, 8)}01`).trim();
+        const denNgay = String(req.query.denNgay || dateISO).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(tuNgay) || !/^\d{4}-\d{2}-\d{2}$/.test(denNgay) || tuNgay > denNgay) {
+            return res.status(400).json({
+                code: 'INVALID_DATE_RANGE',
+                message: 'Khoảng ngày tuNgay / denNgay phải đúng định dạng YYYY-MM-DD và tuNgay <= denNgay!',
+            });
+        }
+        const fallbackMainBranchId = `${tenantId}_MAIN`;
 
         try {
             const r = await qTenant(
                 req,
-                `SELECT
+                `WITH main_branch AS (
+                    SELECT COALESCE(
+                        (SELECT BranchId FROM ChiNhanh WHERE TenantId = $1 AND COALESCE(TrangThai, 'ACTIVE') <> 'DELETED' ORDER BY LaKhoTong DESC, ThoiGianTao ASC LIMIT 1),
+                        $4
+                    ) AS branch_id
+                 )
+                 SELECT
                     cn.BranchId,
                     cn.MaChiNhanh,
                     cn.TenChiNhanh,
@@ -1802,21 +2508,26 @@ function registerEcosystemPhase8Routes(
                     cn.LaKhoTong,
                     COALESCE(cn.TyLePhiNhuongQuyen, 0) AS TyLePhiNhuongQuyen,
                     COUNT(DISTINCT hd.MaHoaDon) AS SoDon,
-                    COALESCE(SUM(hd.TongTienThanhToan), 0) AS DoanhThuThuan
+                    COALESCE(SUM(COALESCE(hd.TongTienThanhToan, 0)), 0) AS DoanhThuGop,
+                    COALESCE(SUM(GREATEST(0, COALESCE(hd.TongTienThanhToan, 0) - COALESCE(hd.TienThueVAT, 0))), 0) AS DoanhThuThuan
                    FROM ChiNhanh cn
+                   CROSS JOIN main_branch mb
                    LEFT JOIN HoaDon hd
-                     ON hd.BranchId = cn.BranchId
+                     ON COALESCE(NULLIF(NULLIF(TRIM(COALESCE(hd.BranchId, '')), ''), 'DEFAULT'), mb.branch_id) = cn.BranchId
                     AND COALESCE(hd.TenantId, 'DEFAULT') = $1
                     AND hd.TrangThaiTT = 1
+                    AND UPPER(COALESCE(to_jsonb(hd)->>'lifecycle_status', 'OPEN')) NOT IN ('VOIDED', 'CANCELLED', 'MERGED', 'REFUNDED')
                     AND (hd.ThoiGianThanhToan::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date BETWEEN $2::date AND $3::date
                   WHERE cn.TenantId = $1
+                    AND COALESCE(cn.TrangThai, 'ACTIVE') <> 'DELETED'
                   GROUP BY cn.BranchId, cn.MaChiNhanh, cn.TenChiNhanh, cn.KhuVucGia, cn.LaKhoTong, cn.TyLePhiNhuongQuyen
                   ORDER BY DoanhThuThuan DESC, cn.TenChiNhanh ASC`,
-                [tenantId, tuNgay, denNgay]
+                [tenantId, tuNgay, denNgay, fallbackMainBranchId]
             );
 
             const branches = r.rows.map((b) => {
                 const doanhThuThuan = Number(b.doanhthuthuan || 0);
+                const doanhThuGop = Number(b.doanhthugop || 0);
                 const tyLe = Number(b.tylephinhuongquyen || 0);
                 const phiNhuongQuyen = Math.round((doanhThuThuan * tyLe) / 100);
                 return {
@@ -1826,6 +2537,7 @@ function registerEcosystemPhase8Routes(
                     khuVucGia: b.khuvucgia,
                     laKhoTong: Boolean(b.lakhotong),
                     soDon: Number(b.sodon || 0),
+                    doanhThuGop,
                     doanhThuThuan,
                     tyLePhiNhuongQuyen: tyLe,
                     phiNhuongQuyen,
@@ -1882,23 +2594,65 @@ function registerEcosystemPhase8Routes(
         if (!cleanZone || !Array.isArray(items) || items.length === 0) {
             return res.status(400).json({ message: 'Vui lòng chọn Vùng giá (VD: HCM, DA_NANG) và ít nhất 1 mức giá món!' });
         }
+        const normalizedItems = [];
+        for (const it of items) {
+            const maMon = String(it?.maMon || '').trim();
+            const kichThuoc = String(it?.kichThuoc || 'M').trim().toUpperCase();
+            const giaBan = Number(it?.giaBan);
+            if (!maMon || !Number.isFinite(giaBan) || giaBan < 0) {
+                return res.status(400).json({
+                    code: 'INVALID_REGIONAL_PRICE_ITEM',
+                    message: `Dữ liệu giá vùng không hợp lệ cho món "${maMon || '?'}": giá bán phải >= 0!`,
+                });
+            }
+            if (!['S', 'M', 'L'].includes(kichThuoc)) {
+                return res.status(400).json({
+                    code: 'INVALID_REGIONAL_PRICE_SIZE',
+                    message: `Kích thước "${kichThuoc}" không hợp lệ (chỉ hỗ trợ S/M/L)!`,
+                });
+            }
+            normalizedItems.push({ maMon, kichThuoc, giaBan: Math.round(giaBan) });
+        }
         try {
             const count = await chayGiaoDich(async (client) => {
+                const maMonList = [...new Set(normalizedItems.map((x) => x.maMon))];
+                const validRes = await client.query(
+                    `SELECT MaMon FROM SanPham WHERE MaMon = ANY($1::varchar[]) AND COALESCE(TenantId, 'DEFAULT') = $2`,
+                    [maMonList, tenantId]
+                );
+                const validSet = new Set(validRes.rows.map((r) => r.mamon));
+                const invalidMon = maMonList.filter((m) => !validSet.has(m));
+                if (invalidMon.length > 0) {
+                    throw new LoiNghiepVu(
+                        400,
+                        `Các mã món không thuộc thực đơn của quán: ${invalidMon.join(', ')}`,
+                        { code: 'PRODUCT_NOT_FOUND_IN_TENANT', invalidMon }
+                    );
+                }
+
                 let updated = 0;
-                for (const it of items) {
-                    const maMon = String(it.maMon || '').trim();
-                    const kichThuoc = String(it.kichThuoc || 'M').toUpperCase();
-                    const giaBan = Number(it.giaBan);
-                    if (!maMon || !(giaBan >= 0)) continue;
+                for (const it of normalizedItems) {
                     await client.query(
                         `INSERT INTO SanPham_GiaVung (TenantId, KhuVucGia, MaMon, KichThuoc, GiaBan, CapNhatLuc)
                          VALUES ($1, $2, $3, $4, $5, now())
                          ON CONFLICT (TenantId, KhuVucGia, MaMon, KichThuoc)
                          DO UPDATE SET GiaBan = EXCLUDED.GiaBan, CapNhatLuc = now()`,
-                        [tenantId, cleanZone, maMon, kichThuoc, giaBan]
+                        [tenantId, cleanZone, it.maMon, it.kichThuoc, it.giaBan]
                     );
                     updated += 1;
                 }
+
+                await ghiAuditLog(client, {
+                    tenantId,
+                    maNV: req.user.maNV,
+                    vaiTro: req.user.vaiTro,
+                    hanhDong: 'REGIONAL_PRICES_PUSHED',
+                    doiTuong: 'SANPHAM_GIAVUNG',
+                    maDoiTuong: cleanZone,
+                    giaTriMoi: { khuVucGia: cleanZone, count: updated, items: normalizedItems.slice(0, 50) },
+                    ip: req.ip,
+                });
+
                 return updated;
             }, tenantId);
 
@@ -1981,32 +2735,71 @@ function registerEcosystemPhase8Routes(
     app.post('/api/branches/transfers', kiemTraToken, choPhepVaiTro(1), gateMultiBranch, async (req, res) => {
         const tenantId = layTenantId(req);
         const { tuBranchId, denBranchId, ghiChu = '', items = [] } = req.body || {};
-        if (!tuBranchId || !denBranchId || tuBranchId === denBranchId) {
+        const srcBranch = String(tuBranchId || '').trim();
+        const dstBranch = String(denBranchId || '').trim();
+        if (!srcBranch || !dstBranch || srcBranch === dstBranch) {
             return res.status(400).json({ message: 'Vui lòng chọn Chi nhánh xuất và Chi nhánh nhận khác nhau!' });
         }
         if (!Array.isArray(items) || items.length === 0) {
             return res.status(400).json({ message: 'Vui lòng chọn ít nhất 1 nguyên liệu để điều chuyển!' });
         }
 
+        const mergedItems = new Map();
+        for (const it of items) {
+            const maNL = String(it?.maNL || '').trim();
+            const sl = Number(it?.soLuong);
+            if (!maNL || !Number.isFinite(sl) || sl <= 0) {
+                return res.status(400).json({ message: 'Mỗi dòng điều chuyển phải có mã nguyên liệu hợp lệ và số lượng > 0!' });
+            }
+            mergedItems.set(maNL, lam3((mergedItems.get(maNL) || 0) + sl));
+        }
+        if (mergedItems.size === 0) {
+            return res.status(400).json({ message: 'Vui lòng chọn ít nhất 1 nguyên liệu có số lượng > 0!' });
+        }
+
         try {
             const maPhieu = `DC${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
             await chayGiaoDich(async (client) => {
+                // Xác thực tuyệt đối cả 2 chi nhánh đều thuộc đúng tenant và đang ACTIVE
+                const brRes = await client.query(
+                    `SELECT branchid, trangthai
+                       FROM public.chinhanh
+                      WHERE tenantid::text = $1::text
+                        AND branchid = ANY($2::text[])`,
+                    [tenantId, [srcBranch, dstBranch]]
+                );
+                const brMap = new Map(brRes.rows.map((r) => [r.branchid, r.trangthai]));
+                if (!brMap.has(srcBranch) || !brMap.has(dstBranch)) {
+                    throw new LoiNghiepVu(404, 'Chi nhánh xuất hoặc nhận không tồn tại trong hệ thống của quán!', {
+                        code: 'INVALID_TRANSFER_BRANCH',
+                    });
+                }
+                if (brMap.get(srcBranch) !== 'ACTIVE' || brMap.get(dstBranch) !== 'ACTIVE') {
+                    throw new LoiNghiepVu(400, 'Chỉ được điều chuyển giữa các chi nhánh đang hoạt động (ACTIVE)!', {
+                        code: 'INACTIVE_TRANSFER_BRANCH',
+                    });
+                }
+
                 await client.query(
                     `INSERT INTO PhieuDieuChuyenKho (MaPhieu, TenantId, TuBranchId, DenBranchId, MaNVTao, TrangThai, GhiChu)
                      VALUES ($1, $2, $3, $4, $5, 'PENDING', $6)`,
-                    [maPhieu, tenantId, tuBranchId, denBranchId, req.user.maNV, String(ghiChu).slice(0, 255)]
+                    [maPhieu, tenantId, srcBranch, dstBranch, req.user.maNV, String(ghiChu).slice(0, 255)]
                 );
-                for (const it of items) {
-                    const maNL = String(it.maNL || '').trim();
-                    const sl = Number(it.soLuong);
-                    if (!maNL || !(sl > 0)) continue;
+                for (const [maNL, sl] of mergedItems.entries()) {
                     const tkRes = await client.query(
-                        `SELECT COALESCE(tk.GiaVonDonVi, nl.GiaVonDonVi, 0) AS GiaVonDonVi
+                        `SELECT nl.manl, COALESCE(tk.GiaVonDonVi, nl.GiaVonDonVi, 0) AS GiaVonDonVi
                            FROM NguyenLieu nl
-                           LEFT JOIN TonKhoChiNhanh tk ON tk.BranchId = $3::text AND tk.MaNL = nl.MaNL
-                          WHERE nl.MaNL = $1::text AND COALESCE(nl.TenantId::text, 'DEFAULT') = $2::text`,
-                        [maNL, tenantId, tuBranchId]
+                           LEFT JOIN TonKhoChiNhanh tk ON tk.tenantid::text = $2::text AND tk.BranchId = $3::text AND tk.MaNL = nl.MaNL
+                          WHERE nl.MaNL = $1::text
+                            AND nl.TenantId::text = $2::text
+                            AND COALESCE(nl.DaXoa, FALSE) = FALSE`,
+                        [maNL, tenantId, srcBranch]
                     );
+                    if (tkRes.rows.length === 0) {
+                        throw new LoiNghiepVu(404, `Nguyên liệu ${maNL} không tồn tại trong danh mục của quán!`, {
+                            code: 'INGREDIENT_NOT_FOUND',
+                        });
+                    }
                     const giaVon = Number(tkRes.rows[0]?.giavondonvi || 0);
                     await client.query(
                         `INSERT INTO ChiTietDieuChuyenKho (TenantId, MaPhieu, MaNL, SoLuong, DonGiaVon)
@@ -2044,9 +2837,33 @@ function registerEcosystemPhase8Routes(
                 );
                 const maNLList = ctRes.rows.map((r) => r.manl);
 
-                // Khóa tồn kho nguồn & đích theo thứ tự chuẩn ORDER BY MaNL ASC (tránh Deadlock!)
-                const srcLock = await lockBranchStockOrdered(client, tenantId, phieu.tubranchid, maNLList);
-                const dstLock = await lockBranchStockOrdered(client, tenantId, phieu.denbranchid, maNLList);
+                // Khóa tồn kho 2 chi nhánh theo thứ tự tăng dần (branchid ASC, manl ASC) -> triệt tiêu AB-BA Deadlock!
+                const { srcLock, dstLock } = await lockTwoBranchesStockOrdered(
+                    client,
+                    tenantId,
+                    phieu.tubranchid,
+                    phieu.denbranchid,
+                    maNLList
+                );
+
+                // Chặn tuyệt đối xuất kho âm trước khi phát sinh bút toán
+                for (const item of ctRes.rows) {
+                    const stSrc = srcLock.stockMap.get(item.manl);
+                    const qty = lam3(item.soluong);
+                    const srcBefore = lam3(stSrc ? stSrc.soLuongTon : 0);
+                    if (srcBefore < qty) {
+                        throw new LoiNghiepVu(
+                            409,
+                            `Tồn kho chi nhánh xuất không đủ cho ${item.manl} (hiện có ${srcBefore}, cần xuất ${qty})!`,
+                            {
+                                code: 'INSUFFICIENT_BRANCH_STOCK',
+                                maNL: item.manl,
+                                available: srcBefore,
+                                required: qty,
+                            }
+                        );
+                    }
+                }
 
                 const pXuat = await client.query(
                     `INSERT INTO public.phieugiaodichkho (manv, loaigd, ghichu, tenantid, branchid, ngaychungtu, trangthaiduyet)
@@ -2060,7 +2877,7 @@ function registerEcosystemPhase8Routes(
                     const stSrc = srcLock.stockMap.get(item.manl);
                     const qty = lam3(item.soluong);
                     const frozenCost = lam4(stSrc?.giaVonDonVi || 0);
-                    const srcBefore = stSrc ? stSrc.soLuongTon : 0;
+                    const srcBefore = lam3(stSrc ? stSrc.soLuongTon : 0);
                     const srcAfter = lam3(srcBefore - qty);
 
                     // Đóng băng DonGiaVon = KhoTong.GiaVonDonVi
@@ -2130,8 +2947,12 @@ function registerEcosystemPhase8Routes(
     app.post('/api/branches/transfers/:maPhieu/complete', kiemTraToken, choPhepVaiTro(1), gateMultiBranch, async (req, res) => {
         const tenantId = layTenantId(req);
         const maPhieu = String(req.params.maPhieu || '').trim();
-        const receivedItems = Array.isArray(req.body?.receivedItems) ? req.body.receivedItems : [];
-        const recvMap = new Map(receivedItems.map((x) => [String(x.maNL), x]));
+        const receivedItems = Array.isArray(req.body?.receivedItems)
+            ? req.body.receivedItems
+            : Array.isArray(req.body?.chiTietThucNhan)
+                ? req.body.chiTietThucNhan
+                : [];
+        const recvMap = new Map(receivedItems.map((x) => [String(x?.maNL || ''), x]));
 
         try {
             const out = await chayGiaoDich(async (client) => {
@@ -2141,7 +2962,9 @@ function registerEcosystemPhase8Routes(
                 );
                 if (pRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy phiếu điều chuyển!');
                 const phieu = pRes.rows[0];
-                if (phieu.trangthai === 'COMPLETED') throw new LoiNghiepVu(409, 'Phiếu này đã hoàn tất trước đó!');
+                if (!['PENDING', 'IN_TRANSIT'].includes(String(phieu.trangthai || '').toUpperCase())) {
+                    throw new LoiNghiepVu(409, `Phiếu ${maPhieu} không ở trạng thái chờ hoàn tất (${phieu.trangthai})!`);
+                }
                 const wasInTransit = phieu.trangthai === 'IN_TRANSIT';
 
                 const ctRes = await client.query(
@@ -2150,8 +2973,66 @@ function registerEcosystemPhase8Routes(
                 );
                 const maNLList = ctRes.rows.map((r) => r.manl);
 
-                const srcLock = await lockBranchStockOrdered(client, tenantId, phieu.tubranchid, maNLList);
-                const dstLock = await lockBranchStockOrdered(client, tenantId, phieu.denbranchid, maNLList);
+                // Khóa tồn kho 2 chi nhánh theo thứ tự tăng dần (branchid ASC, manl ASC) -> triệt tiêu AB-BA Deadlock!
+                const { srcLock, dstLock } = await lockTwoBranchesStockOrdered(
+                    client,
+                    tenantId,
+                    phieu.tubranchid,
+                    phieu.denbranchid,
+                    maNLList
+                );
+
+                // Validate trước: chặn nhận vượt số lượng đã xuất (actualRecv > shippedQty) và chặn xuất âm khi đi thẳng từ PENDING
+                const actualRecvMap = new Map();
+                for (const item of ctRes.rows) {
+                    const shippedQty = lam3(item.soluong);
+                    const custom = recvMap.get(item.manl);
+                    let actualRecv = shippedQty;
+                    if (
+                        custom &&
+                        custom.soLuongThucNhan !== undefined &&
+                        custom.soLuongThucNhan !== null &&
+                        custom.soLuongThucNhan !== ''
+                    ) {
+                        const rawNum = Number(custom.soLuongThucNhan);
+                        if (!Number.isFinite(rawNum) || rawNum < 0) {
+                            throw new LoiNghiepVu(400, `Số lượng thực nhận cho ${item.manl} phải >= 0!`, {
+                                code: 'INVALID_RECEIVED_QTY',
+                            });
+                        }
+                        actualRecv = lam3(rawNum);
+                        if (actualRecv > shippedQty) {
+                            throw new LoiNghiepVu(
+                                400,
+                                `Số lượng thực nhận (${actualRecv}) cho ${item.manl} không được vượt quá số lượng đã xuất (${shippedQty})!`,
+                                {
+                                    code: 'OVER_RECEIPT_NOT_ALLOWED',
+                                    maNL: item.manl,
+                                    shippedQty,
+                                    actualRecv,
+                                }
+                            );
+                        }
+                    }
+                    actualRecvMap.set(item.manl, actualRecv);
+
+                    if (!wasInTransit) {
+                        const stSrc = srcLock.stockMap.get(item.manl);
+                        const srcBefore = lam3(stSrc?.soLuongTon || 0);
+                        if (srcBefore < shippedQty) {
+                            throw new LoiNghiepVu(
+                                409,
+                                `Tồn kho chi nhánh xuất không đủ cho ${item.manl} (hiện có ${srcBefore}, cần xuất ${shippedQty})!`,
+                                {
+                                    code: 'INSUFFICIENT_BRANCH_STOCK',
+                                    maNL: item.manl,
+                                    available: srcBefore,
+                                    required: shippedQty,
+                                }
+                            );
+                        }
+                    }
+                }
 
                 // Nếu hoàn tất trực tiếp từ PENDING (chưa bấm dispatch) -> trừ kho nguồn luôn để tương thích ngược!
                 if (!wasInTransit) {
@@ -2166,7 +3047,12 @@ function registerEcosystemPhase8Routes(
                         const qty = lam3(item.soluong);
                         const cost = lam4(stSrc?.giaVonDonVi || item.dongiavon || 0);
                         item.dongiavon = cost;
-                        const srcAfter = lam3((stSrc?.soLuongTon || 0) - qty);
+                        const srcBefore = lam3(stSrc?.soLuongTon || 0);
+                        const srcAfter = lam3(srcBefore - qty);
+                        await client.query(
+                            `UPDATE ChiTietDieuChuyenKho SET DonGiaVon = $2::numeric WHERE id = $1::bigint`,
+                            [Number(item.id), cost]
+                        );
                         await updateBranchStockRow(client, {
                             tenantId,
                             branchId: srcLock.branchId,
@@ -2179,7 +3065,7 @@ function registerEcosystemPhase8Routes(
                             soLuong: qty,
                             donGiaNhap: cost,
                             tinhTrang: `Xuất điều chuyển ${maPhieu}`,
-                            tonTruoc: stSrc?.soLuongTon || 0,
+                            tonTruoc: srcBefore,
                             tonSau: srcAfter,
                             giaVonTruoc: cost,
                             giaVonSau: cost,
@@ -2200,10 +3086,7 @@ function registerEcosystemPhase8Routes(
                     const stDst = dstLock.stockMap.get(item.manl);
                     const shippedQty = lam3(item.soluong);
                     const custom = recvMap.get(item.manl);
-                    const actualRecv =
-                        custom && custom.soLuongThucNhan !== undefined
-                            ? Math.max(0, lam3(custom.soLuongThucNhan))
-                            : shippedQty;
+                    const actualRecv = actualRecvMap.get(item.manl) ?? shippedQty;
                     const noteDiff = custom?.ghiChuChenhLech ? String(custom.ghiChuChenhLech).slice(0, 255) : null;
                     const transferCost = lam4(Number(item.dongiavon || stDst?.giaVonDonVi || 0));
 
@@ -2226,8 +3109,8 @@ function registerEcosystemPhase8Routes(
                     }
 
                     // Cộng SoLuongThucNhan vào kho đích + cập nhật Safe WAC theo DonGiaVon từ kho nguồn!
-                    const dstBefore = stDst ? stDst.soLuongTon : 0;
-                    const dstWacBefore = stDst ? stDst.giaVonDonVi : 0;
+                    const dstBefore = lam3(stDst ? stDst.soLuongTon : 0);
+                    const dstWacBefore = lam4(stDst ? stDst.giaVonDonVi : 0);
                     const wacDst = computeSafeWacOnStockIn({
                         tonCu: dstBefore,
                         giaVonCu: dstWacBefore,
@@ -2235,13 +3118,14 @@ function registerEcosystemPhase8Routes(
                         tongTienHang: actualRecv * transferCost,
                     });
                     const dstAfter = lam3(dstBefore + actualRecv);
+                    const dstWacAfter = actualRecv > 0 ? wacDst.giaVonMoi : dstWacBefore;
 
                     await updateBranchStockRow(client, {
                         tenantId,
                         branchId: dstLock.branchId,
                         maNL: item.manl,
                         nextQty: dstAfter,
-                        nextWac: actualRecv > 0 ? wacDst.giaVonMoi : dstWacBefore,
+                        nextWac: dstWacAfter,
                     });
 
                     await insertLedgerLine(client, {
@@ -2253,10 +3137,10 @@ function registerEcosystemPhase8Routes(
                         tonTruoc: dstBefore,
                         tonSau: dstAfter,
                         giaVonTruoc: dstWacBefore,
-                        giaVonSau: actualRecv > 0 ? wacDst.giaVonMoi : dstWacBefore,
+                        giaVonSau: dstWacAfter,
                     });
 
-                    // Nếu thực nhận < xuất kho -> tự sinh phiếu hao hụt vận chuyển (DAMAGED_DELIVERY)!
+                    // Nếu thực nhận < xuất kho -> tự sinh phiếu hao hụt vận chuyển (DAMAGED_DELIVERY) với đầy đủ số dư sổ cái!
                     const lostQty = lam3(shippedQty - actualRecv);
                     if (lostQty > 0) {
                         discrepancies.push({
@@ -2266,6 +3150,8 @@ function registerEcosystemPhase8Routes(
                             lostQty,
                             unitCost: transferCost,
                             lostValue: Math.round(lostQty * transferCost),
+                            dstAfter,
+                            dstWacAfter,
                             note: noteDiff || `Hao hụt vận chuyển phiếu ${maPhieu}`,
                         });
                     }
@@ -2294,6 +3180,10 @@ function registerEcosystemPhase8Routes(
                             soLuong: d.lostQty,
                             donGiaNhap: d.unitCost,
                             tinhTrang: d.note,
+                            tonTruoc: d.dstAfter,
+                            tonSau: d.dstAfter,
+                            giaVonTruoc: d.unitCost,
+                            giaVonSau: d.dstWacAfter,
                         });
                     }
                 }
@@ -2361,7 +3251,7 @@ function registerEcosystemPhase8Routes(
                 nenTang: o.nentang,
                 maDonNgoai: o.madonngoai,
                 tenKhach: o.tenkhach,
-                soDienThoai: o.sodienthoai,
+                soDienThoai: maskPhoneForRole(o.sodienthoai, req.user?.vaiTro),
                 tenTaiXe: o.tentaixe,
                 bienSoXe: o.biensoxe,
                 trangThai: o.trangthai,
@@ -2391,8 +3281,14 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // Mô phỏng / Nhận đơn từ sàn GrabFood / ShopeeFood / BeFood trực tiếp vào POS
+    // Mô phỏng / Nhận đơn từ sàn GrabFood / ShopeeFood / BeFood trực tiếp vào POS — CẤM TRÊN PRODUCTION (FS-026)
     app.post('/api/aggregators/simulate', kiemTraToken, choPhepVaiTro(1, 4), gateAggregator, async (req, res) => {
+        if (process.env.NODE_ENV === 'production') {
+            return res.status(403).json({
+                code: 'SIMULATOR_DISABLED_IN_PRODUCTION',
+                message: 'Endpoint giả lập đơn sàn Aggregator bị vô hiệu hóa hoàn toàn trên môi trường Production!',
+            });
+        }
         const tenantId = layTenantId(req);
         const nenTang = ['GRABFOOD', 'SHOPEEFOOD', 'BEFOOD'].includes(String(req.body?.nenTang || 'GRABFOOD').toUpperCase())
             ? String(req.body?.nenTang || 'GRABFOOD').toUpperCase()
@@ -2505,6 +3401,21 @@ function registerEcosystemPhase8Routes(
                 });
 
                 await client.query(
+                    `UPDATE HoaDon
+                        SET phi_chiet_khau_san = $2,
+                            doanh_thu_thuc_nhan_san = $3,
+                            nguon_don_san = $4
+                      WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $5`,
+                    [
+                        String(orderRes.maHoaDon),
+                        Number(agg.phichietkhausan || 0),
+                        Number(agg.doanhthuthucnhan || 0),
+                        agg.nentang,
+                        tenantId,
+                    ]
+                );
+
+                await client.query(
                     `UPDATE DonSanGiaoHang
                         SET TrangThai = 'ACCEPTED', MaHoaDonPos = $3, ThoiGianCapNhat = now()
                       WHERE MaDonSan = $1 AND TenantId = $2`,
@@ -2576,15 +3487,78 @@ function registerEcosystemPhase8Routes(
         if (!['READY', 'PICKED_UP', 'CANCELLED'].includes(trangThai)) {
             return res.status(400).json({ message: 'trangThai phải là READY, PICKED_UP hoặc CANCELLED!' });
         }
+        const ALLOWED_AGG_TRANSITIONS = {
+            NEW: ['CANCELLED'],
+            ACCEPTED: ['READY', 'CANCELLED'],
+            READY: ['PICKED_UP', 'CANCELLED'],
+            PICKED_UP: [],
+            CANCELLED: [],
+        };
         try {
-            const r = await qTenant(
-                req,
-                `UPDATE DonSanGiaoHang SET TrangThai = $3, ThoiGianCapNhat = now()
-                  WHERE MaDonSan = $1 AND TenantId = $2 RETURNING MaDonSan, TrangThai`,
-                [maDonSan, tenantId, trangThai]
-            );
-            if (r.rows.length === 0) return res.status(404).json({ message: 'Không tìm thấy đơn sàn!' });
-            res.json({ message: `Đã cập nhật trạng thái đơn sang ${trangThai}!`, order: r.rows[0] });
+            const updated = await chayGiaoDich(async (client) => {
+                const curRes = await client.query(
+                    'SELECT * FROM DonSanGiaoHang WHERE MaDonSan = $1 AND TenantId = $2 FOR UPDATE',
+                    [maDonSan, tenantId]
+                );
+                if (curRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy đơn sàn!');
+                const cur = curRes.rows[0];
+                const allowed = ALLOWED_AGG_TRANSITIONS[cur.trangthai] || [];
+                if (!allowed.includes(trangThai)) {
+                    throw new LoiNghiepVu(409, `Không thể chuyển đơn sàn từ trạng thái ${cur.trangthai} sang ${trangThai}!`);
+                }
+
+                await client.query(
+                    `UPDATE DonSanGiaoHang SET TrangThai = $3, ThoiGianCapNhat = now()
+                      WHERE MaDonSan = $1 AND TenantId = $2`,
+                    [maDonSan, tenantId, trangThai]
+                );
+
+                // Đồng bộ hủy Hóa đơn POS khi đơn sàn bị hủy (FS-026)
+                if (trangThai === 'CANCELLED' && cur.mahoadonpos) {
+                    const hdRes = await client.query(
+                        `SELECT MaHoaDon, TrangThaiTT, lifecycle_status
+                           FROM HoaDon
+                          WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
+                            FOR UPDATE`,
+                        [cur.mahoadonpos, tenantId]
+                    );
+                    if (hdRes.rows.length > 0 && !['VOIDED', 'REFUNDED', 'MERGED'].includes(hdRes.rows[0].lifecycle_status)) {
+                        await client.query(
+                            `UPDATE HoaDon
+                                SET TrangThaiTT = 2,
+                                    lifecycle_status = 'VOIDED',
+                                    Version = COALESCE(Version, 1) + 1
+                              WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
+                            [cur.mahoadonpos, tenantId]
+                        );
+                        await client.query(
+                            `UPDATE ChiTietHoaDon
+                                SET TrangThaiPhaChe = 'DaHuy',
+                                    LyDoHuy = 'Đơn sàn Aggregator bị hủy'
+                              WHERE MaHoaDon = $1 AND TrangThaiPhaChe <> 'DaHuy'`,
+                            [cur.mahoadonpos]
+                        );
+                    }
+                }
+
+                if (ghiAuditLog) {
+                    await ghiAuditLog(client, {
+                        tenantId,
+                        maNV: req.user.maNV,
+                        vaiTro: req.user.vaiTro,
+                        hanhDong: trangThai === 'CANCELLED' ? 'AGGREGATOR_ORDER_CANCELLED' : 'AGGREGATOR_ORDER_STATUS',
+                        doiTuong: 'DONSANGIAOHANG',
+                        maDoiTuong: maDonSan,
+                        giaTriCu: { trangThai: cur.trangthai },
+                        giaTriMoi: { trangThai, maHoaDonPos: cur.mahoadonpos || null },
+                        ip: req.ip,
+                    });
+                }
+
+                return { madonsan: maDonSan, trangthai: trangThai, mahoadonpos: cur.mahoadonpos || null };
+            }, tenantId);
+
+            res.json({ message: `Đã cập nhật trạng thái đơn sang ${trangThai}!`, order: updated });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Cập nhật đơn Aggregator:');
         }
@@ -2661,7 +3635,12 @@ function registerEcosystemPhase8Routes(
         if (!maBan) return res.status(400).json({ message: 'Vui lòng chọn Bàn / Phòng để bắt đầu bấm giờ!' });
         const svcType = TIME_SERVICE_DEFAULTS[loaiDichVu] ? loaiDichVu : 'BIDA';
         const rate = donGiaTheoGio !== undefined ? Number(donGiaTheoGio) : TIME_SERVICE_DEFAULTS[svcType].ratePerHour;
-        if (!(rate >= 0)) return res.status(400).json({ message: 'Đơn giá theo giờ không hợp lệ!' });
+        if (!Number.isFinite(rate) || rate < 0) {
+            return res.status(400).json({ message: 'Đơn giá theo giờ không hợp lệ!' });
+        }
+        if (rate === 0 && Number(req.user?.vaiTro) !== 1) {
+            return res.status(403).json({ message: 'Chỉ Quản lý mới được phép đặt đơn giá 0đ/giờ!' });
+        }
 
         try {
             const ketQua = await chayGiaoDich(async (client) => {
@@ -2714,6 +3693,19 @@ function registerEcosystemPhase8Routes(
                         req.user.maNV,
                     ]
                 );
+
+                if (rate === 0 && ghiAuditLog) {
+                    await ghiAuditLog(client, {
+                        tenantId,
+                        maNV: req.user.maNV,
+                        vaiTro: req.user.vaiTro,
+                        hanhDong: 'TIME_BILLING_ZERO_RATE',
+                        doiTuong: 'PHIENTINHGIO',
+                        maDoiTuong: maPhien,
+                        giaTriMoi: { maBan, loaiDichVu: svcType, donGiaTheoGio: rate },
+                        ip: req.ip,
+                    });
+                }
 
                 return {
                     maPhien,
@@ -2775,8 +3767,9 @@ function registerEcosystemPhase8Routes(
                     [maPhien, tenantId, now.toISOString(), calc.tongTienGio]
                 );
 
-                // Đảm bảo có mã món dịch vụ tính giờ trong SanPham (tạo 1 lần duy nhất cho tenant) để gắn sạch vào ChiTietHoaDon!
-                const maMonGio = `SVC_TIME_${tenantId.slice(0, 8)}`;
+                // Đảm bảo có mã món dịch vụ tính giờ trong SanPham (chống đụng mã giữa các Tenant)
+                const safeTenantSuffix = String(tenantId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 54);
+                const maMonGio = `SVC_TIME_${safeTenantSuffix}`;
                 const svcLabel = TIME_SERVICE_DEFAULTS[p.loaidichvu]?.label || 'Tiền giờ dịch vụ';
                 await client.query(
                     `INSERT INTO SanPham (MaMon, TenMon, NhomMon, GiaGoc, DangKinhDoanh, TamHet, TenantId)
@@ -2785,16 +3778,38 @@ function registerEcosystemPhase8Routes(
                     [maMonGio, tenantId]
                 );
 
+                let targetMaHoaDon = p.mahoadon;
                 if (p.mahoadon && calc.tongTienGio > 0) {
+                    const hdLockRes = await client.query(
+                        `SELECT MaHoaDon, TrangThaiTT
+                           FROM HoaDon
+                          WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $2
+                            FOR UPDATE`,
+                        [p.mahoadon, tenantId]
+                    );
+                    if (hdLockRes.rows.length === 0 || Number(hdLockRes.rows[0].trangthaitt) !== 0) {
+                        throw new LoiNghiepVu(
+                            409,
+                            `Hóa đơn #${p.mahoadon} đã đóng hoặc không còn ở trạng thái mở, không thể chèn tiền giờ!`
+                        );
+                    }
                     const note = `${svcLabel}: ${calc.soPhutSuDung} phút (${calc.soPhutCaoDiem > 0 ? `${calc.soPhutCaoDiem}p cao điểm x${calc.heSoCaoDiem}` : 'giờ thường'})`;
                     await client.query(
                         `INSERT INTO ChiTietHoaDon (MaHoaDon, MaMon, TenMonSnapshot, KichThuoc, SoLuong, DonGia, GiaVonSnapshot, GhiChu, TrangThaiPhaChe)
                          VALUES ($1, $2, $3, 'M', 1, $4, 0, $5, 'DaPhucVu')`,
-                        [p.mahoadon, maMonGio, `⏱️ ${svcLabel} (${calc.soPhutSuDung}p)`, calc.tongTienGio, note]
+                        [targetMaHoaDon, maMonGio, `⏱️ ${svcLabel} (${calc.soPhutSuDung}p)`, calc.tongTienGio, note]
+                    );
+                    await client.query(
+                        `UPDATE HoaDon
+                            SET TongTien = COALESCE(TongTien, 0) + $2,
+                                TongTienThanhToan = COALESCE(TongTienThanhToan, 0) + $2,
+                                Version = COALESCE(Version, 1) + 1
+                          WHERE MaHoaDon = $1 AND COALESCE(TenantId, 'DEFAULT') = $3`,
+                        [targetMaHoaDon, calc.tongTienGio, tenantId]
                     );
                 }
 
-                return { maPhien, maBan: p.maban, maHoaDon: p.mahoadon, ...calc };
+                return { maPhien, maBan: p.maban, maHoaDon: targetMaHoaDon, ...calc };
             }, tenantId);
 
             res.json({
@@ -2806,20 +3821,32 @@ function registerEcosystemPhase8Routes(
         }
     });
 
-    // Quản lý Lô bánh trong ngày (Tự động giảm giá 50% sau 19h cho Bakery)
+    // Quản lý Lô bánh trong ngày (Tự động giảm giá theo giờ cấu hình, hỗ trợ 0h/0%, tách theo BranchId)
     app.get('/api/bakery/batches', kiemTraToken, choPhepVaiTro(1, 2, 4), gateHorizontal, async (req, res) => {
         const tenantId = layTenantId(req);
         const { dateISO } = layGioHienTaiVN();
-        const ngay = String(req.query.ngay || dateISO);
+        const ngay = req.query.ngay ? String(req.query.ngay).trim() : dateISO;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) {
+            return res.status(400).json({ message: 'Tham số ngay phải có định dạng YYYY-MM-DD!' });
+        }
+        const mainBranchId = `${tenantId}_MAIN`;
+        const allBranches = String(req.query.allBranches || '').toLowerCase() === 'true' && Number(req.user?.vaiTro) === 1;
+        const resolvedBranch = allBranches
+            ? null
+            : resolveAuthorizedBranchId
+              ? resolveAuthorizedBranchId(req)
+              : String(req.query.branchId || req.headers['x-branch-id'] || req.user?.branchId || mainBranchId).trim();
         try {
             const r = await qTenant(
                 req,
-                `SELECT MaLo, MaMon, TenMon, NgaySanXuat, SoLuongSanXuat, SoLuongConLai,
-                        GioGiamGia, PhanTramGiam, GiaGoc, TrangThai, ThoiGianTao
+                `SELECT MaLo, COALESCE(NULLIF(BranchId, ''), $4) AS BranchId, MaMon, TenMon, NgaySanXuat,
+                        SoLuongSanXuat, SoLuongConLai, GioGiamGia, PhanTramGiam, GiaGoc, TrangThai, ThoiGianTao
                    FROM LoBanhNgay
-                  WHERE TenantId = $1 AND NgaySanXuat = $2::date
+                  WHERE TenantId = $1
+                    AND NgaySanXuat = $2::date
+                    AND ($3::text IS NULL OR COALESCE(NULLIF(BranchId, ''), $4) = $3)
                   ORDER BY ThoiGianTao DESC`,
-                [tenantId, ngay]
+                [tenantId, ngay, resolvedBranch, mainBranchId]
             );
             res.json(
                 r.rows.map((b) => {
@@ -2830,6 +3857,7 @@ function registerEcosystemPhase8Routes(
                     });
                     return {
                         maLo: b.malo,
+                        branchId: b.branchid,
                         maMon: b.mamon,
                         tenMon: b.tenmon,
                         ngaySanXuat: b.ngaysanxuat,
@@ -2851,6 +3879,25 @@ function registerEcosystemPhase8Routes(
         if (!maMon || !(Number(soLuongSanXuat) > 0)) {
             return res.status(400).json({ message: 'Vui lòng chọn món bánh và số lượng nướng trong ngày > 0!' });
         }
+        const mainBranchId = `${tenantId}_MAIN`;
+        const branchId = resolveAuthorizedBranchId
+            ? resolveAuthorizedBranchId(req)
+            : String(req.body?.branchId || req.headers['x-branch-id'] || req.user?.branchId || mainBranchId).trim();
+        const rawGio = gioGiamGia === undefined || gioGiamGia === null || gioGiamGia === '' ? 19 : Number(gioGiamGia);
+        const rawPct = phanTramGiam === undefined || phanTramGiam === null || phanTramGiam === '' ? 50 : Number(phanTramGiam);
+        if (!Number.isInteger(rawGio) || rawGio < 0 || rawGio > 23) {
+            return res.status(400).json({ message: 'Giờ giảm giá phải là số nguyên từ 0 đến 23!' });
+        }
+        if (!Number.isFinite(rawPct) || rawPct < 0 || rawPct > 95) {
+            return res.status(400).json({ message: 'Phần trăm giảm giá phải từ 0% đến 95%!' });
+        }
+        const gio = rawGio;
+        const pct = Math.round(rawPct);
+        const sl = Math.floor(Number(soLuongSanXuat));
+        if (!Number.isInteger(sl) || sl <= 0) {
+            return res.status(400).json({ message: 'Số lượng nướng phải là số nguyên dương!' });
+        }
+
         try {
             const { dateISO } = layGioHienTaiVN();
             const ketQua = await chayGiaoDich(async (client) => {
@@ -2865,21 +3912,18 @@ function registerEcosystemPhase8Routes(
                 if (spRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy món bánh trong thực đơn!');
                 const sp = spRes.rows[0];
                 const maLo = `BAK_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-                const gio = Math.min(23, Math.max(0, parseInt(gioGiamGia, 10) || 19));
-                const pct = Math.min(95, Math.max(0, parseInt(phanTramGiam, 10) || 50));
-                const sl = parseInt(soLuongSanXuat, 10);
 
                 await client.query(
                     `INSERT INTO LoBanhNgay
-                        (MaLo, TenantId, MaMon, TenMon, NgaySanXuat, SoLuongSanXuat, SoLuongConLai, GioGiamGia, PhanTramGiam, GiaGoc, TrangThai)
-                     VALUES ($1, $2, $3, $4, $5::date, $6, $6, $7, $8, $9, 'ACTIVE')`,
-                    [maLo, tenantId, sp.mamon, sp.tenmon, dateISO, sl, gio, pct, Number(sp.giagoc || 0)]
+                        (MaLo, TenantId, BranchId, MaMon, TenMon, NgaySanXuat, SoLuongSanXuat, SoLuongConLai, GioGiamGia, PhanTramGiam, GiaGoc, TrangThai)
+                     VALUES ($1, $2, $3, $4, $5, $6::date, $7, $7, $8, $9, $10, 'ACTIVE')`,
+                    [maLo, tenantId, branchId, sp.mamon, sp.tenmon, dateISO, sl, gio, pct, Number(sp.giagoc || 0)]
                 );
-                return { maLo, tenMon: sp.tenmon, soLuongSanXuat: sl, gioGiamGia: gio, phanTramGiam: pct };
+                return { maLo, branchId, maMon: sp.mamon, tenMon: sp.tenmon, soLuongSanXuat: sl, gioGiamGia: gio, phanTramGiam: pct };
             }, tenantId);
 
             res.status(201).json({
-                message: `🥐 Đã nhập lô ${ketQua.soLuongSanXuat} "${ketQua.tenMon}" — Tự động giảm ${ketQua.phanTramGiam}% sau ${ketQua.gioGiamGia}h!`,
+                message: `🥐 Đã nhập lô ${ketQua.soLuongSanXuat} "${ketQua.tenMon}" (${ketQua.branchId}) — Tự động giảm ${ketQua.phanTramGiam}% từ ${ketQua.gioGiamGia}h!`,
                 batch: ketQua,
             });
         } catch (error) {
@@ -2891,19 +3935,36 @@ function registerEcosystemPhase8Routes(
         const tenantId = layTenantId(req);
         const maLo = String(req.params.maLo || '').trim();
         const { soLuongConLai, trangThai } = req.body || {};
+        if (soLuongConLai !== undefined) {
+            const parsedQty = Number(soLuongConLai);
+            if (!Number.isInteger(parsedQty) || parsedQty < 0) {
+                return res.status(400).json({ message: 'Số lượng còn lại phải là số nguyên >= 0!' });
+            }
+        }
+        const mainBranchId = `${tenantId}_MAIN`;
+        const branchScope =
+            Number(req.user?.vaiTro) === 1
+                ? null
+                : resolveAuthorizedBranchId
+                  ? resolveAuthorizedBranchId(req)
+                  : String(req.user?.branchId || mainBranchId).trim();
         try {
             const r = await qTenant(
                 req,
                 `UPDATE LoBanhNgay
                     SET SoLuongConLai = COALESCE($3, SoLuongConLai),
                         TrangThai = COALESCE($4, CASE WHEN COALESCE($3, SoLuongConLai) = 0 THEN 'SOLD_OUT' ELSE TrangThai END)
-                  WHERE MaLo = $1 AND TenantId = $2
-                  RETURNING MaLo, TenMon, SoLuongConLai, TrangThai`,
+                  WHERE MaLo = $1
+                    AND TenantId = $2
+                    AND ($5::text IS NULL OR COALESCE(NULLIF(BranchId, ''), $6) = $5)
+                  RETURNING MaLo, COALESCE(NULLIF(BranchId, ''), $6) AS BranchId, TenMon, SoLuongConLai, TrangThai`,
                 [
                     maLo,
                     tenantId,
-                    soLuongConLai !== undefined ? Math.max(0, parseInt(soLuongConLai, 10) || 0) : null,
+                    soLuongConLai !== undefined ? Number(soLuongConLai) : null,
                     trangThai && ['ACTIVE', 'MARKDOWN', 'SOLD_OUT', 'DISCARDED'].includes(trangThai) ? trangThai : null,
+                    branchScope,
+                    mainBranchId,
                 ]
             );
             if (r.rows.length === 0) return res.status(404).json({ message: 'Không tìm thấy lô bánh!' });
@@ -2917,8 +3978,13 @@ function registerEcosystemPhase8Routes(
     // F. AI DEMAND FORECASTING (60 NGÀY + THỨ TRONG TUẦN) & SMART UPSELL
     // =========================================================================
 
+    const smartUpsellCache = new Map();
+    const SMART_UPSELL_CACHE_TTL_MS = 60 * 1000;
+
     app.get('/api/ai/demand-forecast', kiemTraToken, choPhepVaiTro(1), gateAiBi, async (req, res) => {
         const tenantId = layTenantId(req);
+        const rawBranch = req.query.branchId || req.user?.branchId || 'DEFAULT';
+        const branchId = String(rawBranch).trim() || 'DEFAULT';
         try {
             const [histRes, stockRes] = await Promise.all([
                 qTenant(
@@ -2932,23 +3998,31 @@ function registerEcosystemPhase8Routes(
                        FROM PhieuGiaoDichKho pg
                        JOIN ChiTietGiaoDichKho ct ON ct.MaGiaoDich = pg.MaGiaoDich
                       WHERE COALESCE(pg.TenantId, 'DEFAULT') = $1
+                        AND COALESCE(NULLIF(pg.BranchId, ''), 'DEFAULT') = $2
                         AND pg.LoaiGD = 6
                         AND pg.ThoiGianTao >= now() - interval '60 days'
                       GROUP BY ct.MaNL, Ngay, ThuTrongTuan, Trong14Ngay`,
-                    [tenantId]
+                    [tenantId, branchId]
                 ),
                 qTenant(
                     req,
-                    `SELECT MaNL, TenNL, DonViTinh, SoLuongTon, HanMucCanhBao, COALESCE(GiaVonDonVi, 0) AS GiaVonDonVi
-                       FROM NguyenLieu
-                      WHERE COALESCE(TenantId, 'DEFAULT') = $1 AND DaXoa = FALSE
-                      ORDER BY TenNL`,
-                    [tenantId]
+                    `SELECT nl.MaNL, nl.TenNL, nl.DonViTinh,
+                            COALESCE(tk.SoLuongTon, nl.SoLuongTon, 0) AS SoLuongTon,
+                            nl.HanMucCanhBao,
+                            COALESCE(tk.GiaVonDonVi, nl.GiaVonDonVi, 0) AS GiaVonDonVi
+                       FROM NguyenLieu nl
+                       LEFT JOIN TonKhoChiNhanh tk
+                         ON tk.MaNL = nl.MaNL
+                        AND tk.TenantId = COALESCE(nl.TenantId, 'DEFAULT')
+                        AND tk.BranchId = $2
+                      WHERE COALESCE(nl.TenantId, 'DEFAULT') = $1 AND nl.DaXoa = FALSE
+                      ORDER BY nl.TenNL`,
+                    [tenantId, branchId]
                 ),
             ]);
 
             const forecast = tinhDuBaoNhapKho60Ngay(histRes.rows, stockRes.rows);
-            res.json(forecast);
+            res.json({ ...forecast, branchId });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API AI Dự báo nhập kho 60 ngày:');
         }
@@ -2956,34 +4030,49 @@ function registerEcosystemPhase8Routes(
 
     app.get('/api/ai/smart-upsell', kiemTraToken, choPhepVaiTro(1, 3, 4), gateAiBi, async (req, res) => {
         const tenantId = layTenantId(req);
+        const branchId = req.query.branchId || req.user?.branchId || 'DEFAULT';
         const rawCart = String(req.query.cartMaMon || '').trim();
-        const cartMaMonList = rawCart ? rawCart.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        const cartMaMonList = rawCart
+            ? rawCart.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20)
+            : [];
 
         try {
             const data = await pool.withTenant(tenantId, async (client) => {
-                const { menu } = await taiThucDonChoQr(client, tenantId, null);
-                const bakeryMap = await layBanDoGiamGiaLoBanhHomNay(client, tenantId);
+                const { menu } = await taiThucDonChoQr(client, tenantId, branchId);
+                const bakeryMap = await layBanDoGiamGiaLoBanhHomNay(client, tenantId, branchId);
 
                 let coRows = [];
                 if (cartMaMonList.length > 0) {
-                    const coRes = await client.query(
-                        `SELECT c2.MaMon, COUNT(DISTINCT c2.MaHoaDon) AS SoLanCungMua
-                           FROM ChiTietHoaDon c1
-                           JOIN ChiTietHoaDon c2
-                             ON c2.MaHoaDon = c1.MaHoaDon AND c2.MaMon <> c1.MaMon
-                           JOIN HoaDon h ON h.MaHoaDon = c1.MaHoaDon
-                          WHERE COALESCE(h.TenantId, 'DEFAULT') = $1
-                            AND h.TrangThaiTT = 1
-                            AND h.ThoiGianTao >= now() - interval '60 days'
-                            AND c1.MaMon = ANY($2::varchar[])
-                            AND NOT (c2.MaMon = ANY($2::varchar[]))
-                            AND c2.TrangThaiPhaChe <> 'DaHuy'
-                          GROUP BY c2.MaMon
-                          ORDER BY SoLanCungMua DESC
-                          LIMIT 8`,
-                        [tenantId, cartMaMonList]
-                    );
-                    coRows = coRes.rows;
+                    const cacheKey = `${tenantId}::${branchId}::${[...cartMaMonList].sort().join(',')}`;
+                    const cached = smartUpsellCache.get(cacheKey);
+                    if (cached && cached.expiresAt > Date.now()) {
+                        coRows = cached.rows;
+                    } else {
+                        const coRes = await client.query(
+                            `SELECT c2.MaMon, COUNT(DISTINCT c2.MaHoaDon) AS SoLanCungMua
+                               FROM ChiTietHoaDon c1
+                               JOIN ChiTietHoaDon c2
+                                 ON c2.MaHoaDon = c1.MaHoaDon AND c2.MaMon <> c1.MaMon
+                               JOIN HoaDon h ON h.MaHoaDon = c1.MaHoaDon
+                              WHERE COALESCE(h.TenantId, 'DEFAULT') = $1
+                                AND COALESCE(NULLIF(h.BranchId, ''), 'DEFAULT') = $3
+                                AND h.TrangThaiTT = 1
+                                AND h.ThoiGianTao >= now() - interval '60 days'
+                                AND c1.MaMon = ANY($2::varchar[])
+                                AND NOT (c2.MaMon = ANY($2::varchar[]))
+                                AND c2.TrangThaiPhaChe <> 'DaHuy'
+                              GROUP BY c2.MaMon
+                              ORDER BY SoLanCungMua DESC
+                              LIMIT 8`,
+                            [tenantId, cartMaMonList, branchId]
+                        );
+                        coRows = coRes.rows;
+                        if (smartUpsellCache.size >= 500) {
+                            const oldest = smartUpsellCache.keys().next().value;
+                            if (oldest !== undefined) smartUpsellCache.delete(oldest);
+                        }
+                        smartUpsellCache.set(cacheKey, { expiresAt: Date.now() + SMART_UPSELL_CACHE_TTL_MS, rows: coRows });
+                    }
                 }
 
                 return goiYBanKemSmartUpsell({
@@ -2994,7 +4083,7 @@ function registerEcosystemPhase8Routes(
                 });
             });
 
-            res.json({ suggestions: data });
+            res.json({ suggestions: data, branchId });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Smart Upsell:');
         }

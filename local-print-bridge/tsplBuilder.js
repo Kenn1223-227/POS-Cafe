@@ -9,15 +9,50 @@
  */
 const { boDauTiengViet } = require('./escposBuilder');
 
-// [Wave 2 — P0-08] Chống TSPL Command Injection: lọc sạch toàn bộ ký tự điều khiển [\r\n\t\x00-\x1F\x7F]+ và chuẩn hóa " -> '
-function escapeTsplSafe(str) {
-    return boDauTiengViet(
-        String(str || '').replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
-    )
+// [Wave 2 — P0-08 / FS-007] Chống TSPL Command Injection: loại sạch mọi ký tự điều khiển [\r\n\t\x00-\x1F\x7F]+
+function stripTsplControlChars(str) {
+    return String(str || '')
         .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
         .replace(/"/g, "'")
         .replace(/\s+/g, ' ')
         .trim();
+}
+
+function escapeTsplSafe(str) {
+    return boDauTiengViet(stripTsplControlChars(str))
+        .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
+        .replace(/"/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+// [FS-007] Ép kiểu kích thước tem TSPL (mm) thành số nguyên dương hữu hạn trong biên phần cứng [min..max]
+function coerceTsplDimensionMm(rawValue, fallback, { min = 20, max = 120 } = {}) {
+    if (rawValue === undefined || rawValue === null || rawValue === '') {
+        return fallback;
+    }
+    if (typeof rawValue === 'string') {
+        const trimmed = rawValue.trim();
+        if (!/^[0-9]+(?:\.[0-9]+)?$/.test(trimmed)) {
+            return fallback;
+        }
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+        return Math.min(max, Math.max(min, Math.round(parsed)));
+    }
+    if (typeof rawValue !== 'number' || !Number.isFinite(rawValue) || rawValue <= 0) {
+        return fallback;
+    }
+    return Math.min(max, Math.max(min, Math.round(rawValue)));
+}
+
+function coercePositiveInt(rawValue, fallback, { min = 0, max = 4096 } = {}) {
+    if (typeof rawValue === 'string' && !/^-?[0-9]+(?:\.[0-9]+)?$/.test(rawValue.trim())) {
+        return fallback;
+    }
+    const n = Number(rawValue);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
 }
 
 // Giữ alias tương thích ngược
@@ -108,8 +143,12 @@ const FONT_5X7 = {
 // Raster 1 chuỗi tiếng Việt có dấu thành buffer TSPL BITMAP x,y,widthBytes,height,0,<rawBytes>
 // Trong TSPL BITMAP mode 0: bit 0 = đen (in mực), bit 1 = trắng (nền giấy)
 function buildTsplVietnameseBitmapCommand(text, { x = 12, y = 44, scale = 2, maxDotsWidth = 376 } = {}) {
-    const str = String(text || '').trim();
+    const str = stripTsplControlChars(text);
     if (!str) return Buffer.alloc(0);
+    const safeX = coercePositiveInt(x, 12, { min: 0, max: 2048 });
+    const safeY = coercePositiveInt(y, 44, { min: 0, max: 2048 });
+    const safeScale = coercePositiveInt(scale, 2, { min: 1, max: 6 });
+    const safeMaxW = coercePositiveInt(maxDotsWidth, 376, { min: 48, max: 2048 });
 
     // Tách từng grapheme đơn giản (ký tự + tổ hợp dấu NFD)
     const glyphs = [];
@@ -121,13 +160,13 @@ function buildTsplVietnameseBitmapCommand(text, { x = 12, y = 44, scale = 2, max
         glyphs.push({ base: FONT_5X7[baseRaw] || FONT_5X7[' '], isDStroke, marks });
     }
 
-    const cellW = 6 * scale;
-    const maxChars = Math.max(1, Math.floor(maxDotsWidth / cellW));
+    const cellW = 6 * safeScale;
+    const maxChars = Math.max(1, Math.floor(safeMaxW / cellW));
     const clipped = glyphs.slice(0, maxChars);
 
     const imgW = clipped.length * cellW;
     const widthBytes = Math.ceil(imgW / 8);
-    const imgH = 12 * scale; // 3 hàng trên cho dấu + 7 hàng chữ + 2 hàng dưới cho dấu nặng
+    const imgH = 12 * safeScale; // 3 hàng trên cho dấu + 7 hàng chữ + 2 hàng dưới cho dấu nặng
     const buf = Buffer.alloc(widthBytes * imgH, 0xff); // 0xFF = nền trắng toàn bộ
 
     const setBlack = (px, py) => {
@@ -138,9 +177,9 @@ function buildTsplVietnameseBitmapCommand(text, { x = 12, y = 44, scale = 2, max
     };
 
     const drawScaledPixel = (gx, gy, ox) => {
-        for (let dy = 0; dy < scale; dy++) {
-            for (let dx = 0; dx < scale; dx++) {
-                setBlack(ox + gx * scale + dx, gy * scale + dy);
+        for (let dy = 0; dy < safeScale; dy++) {
+            for (let dx = 0; dx < safeScale; dx++) {
+                setBlack(ox + gx * safeScale + dx, gy * safeScale + dy);
             }
         }
     };
@@ -183,7 +222,7 @@ function buildTsplVietnameseBitmapCommand(text, { x = 12, y = 44, scale = 2, max
         }
     });
 
-    const header = Buffer.from(`BITMAP ${x},${y},${widthBytes},${imgH},0,`, 'ascii');
+    const header = Buffer.from(`BITMAP ${safeX},${safeY},${widthBytes},${imgH},0,`, 'ascii');
     const tail = Buffer.from('\r\n', 'ascii');
     return Buffer.concat([header, buf, tail]);
 }
@@ -265,17 +304,26 @@ function buildCupLabelsTspl({
     }
 
     const total = rawCups.length;
-    const widthDots = Math.round(Number(widthMm || 50) * 8); // 203 DPI ~ 8 dots/mm
+    const safeWidthMm = coerceTsplDimensionMm(widthMm, 50, { min: 20, max: 120 });
+    const safeHeightMm = coerceTsplDimensionMm(heightMm, 30, { min: 15, max: 120 });
+    const widthDots = Math.round(safeWidthMm * 8); // 203 DPI ~ 8 dots/mm
     const maxW = Math.max(240, widthDots - 24);
+    const sttNum = Number(hoaDon?.soThuTuNgay);
     const sttDisplay = hoaDon?.soThuTuHienThi
-        ? `SO #${escapeTspl(hoaDon.soThuTuHienThi)}`
-        : Number(hoaDon?.soThuTuNgay) > 0
-        ? `SO #${String(hoaDon.soThuTuNgay).padStart(3, '0')}`
+        ? `SO #${escapeTsplSafe(hoaDon.soThuTuHienThi).slice(0, 12)}`
+        : Number.isInteger(sttNum) && sttNum > 0
+        ? `SO #${String(sttNum).padStart(3, '0')}`
         : `#${maHD}`;
-    const tenBan = escapeTspl(hoaDon?.ban?.map((b) => b.tenBan).join(', ') || 'Mang ve');
-    const tenKhach = escapeTspl(hoaDon?.tenKhachVangLai || hoaDon?.khachHang?.tenKH || '');
-    const gio = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    const useBitmapVi = String(renderMode || 'BITMAP_VI').toUpperCase() === 'BITMAP_VI';
+    const tenBan = escapeTsplSafe(hoaDon?.ban?.map((b) => b.tenBan).join(', ') || 'Mang ve');
+    const tenKhach = escapeTsplSafe(hoaDon?.tenKhachVangLai || hoaDon?.khachHang?.tenKH || '');
+    const gio = escapeTsplSafe(
+        new Date().toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            timeZone: 'Asia/Ho_Chi_Minh',
+        })
+    );
+    const useBitmapVi = String(renderMode || 'BITMAP_VI').trim().toUpperCase() === 'BITMAP_VI';
 
     const cups = [];
     const allBuffers = [];
@@ -295,34 +343,36 @@ function buildCupLabelsTspl({
             ? '[MANG VE]'
             : '';
 
-        const header = `${sttDisplay} | ${tenBan} (${cupIndex}/${total})`;
-        const titleViRaw = `${cup.tenMon} (${cup.kichThuoc})${cup.trongLuongGram ? ` ${cup.trongLuongGram}g` : ''}`
-            .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-        const maxTitleChars = widthMm <= 40 ? 20 : 26;
+        const header = escapeTsplSafe(`${sttDisplay} | ${tenBan} (${cupIndex}/${total})`);
+        const weightLabel =
+            Number.isFinite(Number(cup.trongLuongGram)) && Number(cup.trongLuongGram) > 0
+                ? ` ${Math.round(Number(cup.trongLuongGram))}g`
+                : '';
+        const titleViRaw = stripTsplControlChars(
+            `${cup.tenMon} (${escapeTsplSafe(cup.kichThuoc)})${weightLabel}`
+        );
+        const maxTitleChars = safeWidthMm <= 40 ? 20 : 26;
         const titleViLines = wrapTsplLines(titleViRaw, maxTitleChars, 2);
         const titleAsciiLines = wrapTsplLines(escapeTsplSafe(titleViRaw), maxTitleChars, 2);
         const { modLine, tpLine } = formatModifiersAndToppings(cup);
-        const detailViRaw = ([modLine, tpLine, cup.ghiChu].filter(Boolean).join(' • ') || 'Tiêu chuẩn')
-            .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-        const detailAscii = escapeTsplSafe(detailViRaw).slice(0, widthMm <= 40 ? 26 : 34);
+        const detailViRaw = stripTsplControlChars(
+            [modLine, tpLine, cup.ghiChu].filter(Boolean).join(' • ') || 'Tiêu chuẩn'
+        );
+        const detailAscii = escapeTsplSafe(detailViRaw).slice(0, safeWidthMm <= 40 ? 26 : 34);
         const hasSensitiveModifier = SENSITIVE_MODIFIER_RE.test(detailViRaw);
 
         const parts = [];
         parts.push(
             Buffer.from(
                 [
-                    `SIZE ${widthMm} mm,${heightMm} mm`,
+                    `SIZE ${safeWidthMm} mm,${safeHeightMm} mm`,
                     'GAP 2 mm,0 mm',
                     'DIRECTION 1',
                     'CLS',
                     failoverHeader ? `TEXT 10,2,"1",0,1,1,"${escapeTsplSafe(failoverHeader).slice(0, 32)}"` : null,
-                    `TEXT 10,12,"2",0,1,1,"${escapeTsplSafe(header).slice(0, widthMm <= 40 ? 22 : 30)}"`,
-                    badge ? `TEXT ${widthDots - 108},12,"2",0,1,1,"${badge}"` : null,
-                    badge ? `REVERSE ${widthDots - 112},10,104,22` : null,
+                    `TEXT 10,12,"2",0,1,1,"${escapeTsplSafe(header).slice(0, safeWidthMm <= 40 ? 22 : 30)}"`,
+                    badge ? `TEXT ${Math.max(10, widthDots - 108)},12,"2",0,1,1,"${escapeTsplSafe(badge)}"` : null,
+                    badge ? `REVERSE ${Math.max(8, widthDots - 112)},10,104,22` : null,
                     `BAR 10,36,${maxW},2`,
                 ]
                     .filter(Boolean)
@@ -344,9 +394,9 @@ function buildCupLabelsTspl({
                 parts.push(Buffer.from(`REVERSE 8,${Math.max(40, detailY - 2)},${maxW + 4},18\r\n`, 'ascii'));
             }
         } else {
-            const textCmds = [`TEXT 10,44,"3",0,1,1,"${titleAsciiLines[0]}"`];
+            const textCmds = [`TEXT 10,44,"3",0,1,1,"${escapeTsplSafe(titleAsciiLines[0])}"`];
             if (titleAsciiLines[1]) {
-                textCmds.push(`TEXT 10,70,"3",0,1,1,"${titleAsciiLines[1]}"`);
+                textCmds.push(`TEXT 10,70,"3",0,1,1,"${escapeTsplSafe(titleAsciiLines[1])}"`);
             }
             textCmds.push(`TEXT 10,${detailY},"2",0,1,1,"${detailAscii}"`);
             if (hasSensitiveModifier) {
@@ -370,7 +420,7 @@ function buildCupLabelsTspl({
         );
 
         const cupBuffer = Buffer.concat(parts);
-        const preview = `[TEM ${widthMm}x${heightMm} #${cupIndex}/${total}${badge ? ' ' + badge : ''}${hasSensitiveModifier ? ' [REVERSE]' : ''}] (${useBitmapVi ? 'BITMAP_VI' : 'ASCII'})\n${header}\n${titleViLines.join('\n')}\n${detailViRaw}\n${footerParts}`;
+        const preview = `[TEM ${safeWidthMm}x${safeHeightMm} #${cupIndex}/${total}${badge ? ' ' + badge : ''}${hasSensitiveModifier ? ' [REVERSE]' : ''}] (${useBitmapVi ? 'BITMAP_VI' : 'ASCII'})\n${header}\n${titleViLines.join('\n')}\n${detailViRaw}\n${footerParts}`;
 
         cups.push({
             cupIndex,
@@ -399,8 +449,10 @@ function buildCupLabelsTspl({
 }
 
 module.exports = {
+    stripTsplControlChars,
     escapeTsplSafe,
     escapeTspl,
+    coerceTsplDimensionMm,
     SENSITIVE_MODIFIER_RE,
     wrapTsplLines,
     buildCupLabelsTspl,

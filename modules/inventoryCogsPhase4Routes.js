@@ -33,6 +33,7 @@ const {
     computeShiftAvtReport,
 } = require('./inventoryCogsPhase4Engine');
 const { emitToBranch } = require('../src/core/socketRooms');
+const { ALLOW_NEGATIVE_STOCK } = require('../src/core/auditAndSecurity');
 
 function registerInventoryCogsPhase4Routes(app, deps) {
     const {
@@ -40,6 +41,7 @@ function registerInventoryCogsPhase4Routes(app, deps) {
         chayGiaoDich,
         qTenant,
         layTenantId,
+        resolveAuthorizedBranchId = null,
         kiemTraToken,
         choPhepVaiTro,
         coQuyenHan,
@@ -81,8 +83,10 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                     throw new LoiNghiepVu(400, 'Chỉ hỗ trợ lập phiếu đảo (Reversal) cho phiếu Nhập kho (LoaiGD = 1)!');
                 }
 
-                // Kiểm tra khóa sổ kỳ kế toán
+                // Kiểm tra khóa sổ kỳ kế toán cho cả ngày chứng từ gốc và ngày đảo phiếu
+                const revDate = todayDateVN();
                 await assertPeriodNotLocked(client, tenantId, orig.branchid, orig.ngaychungtu, LoiNghiepVu);
+                await assertPeriodNotLocked(client, tenantId, orig.branchid, revDate, LoiNghiepVu);
 
                 // Chặn đảo trùng 2 lần cùng 1 phiếu nhập
                 const dupRev = await client.query(
@@ -142,12 +146,13 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                         nextQty: tonSau,
                     });
 
-                    // Đóng lô FEFO sinh ra từ phiếu nhập bị đảo (nếu có)
+                    // Đóng phần tồn còn lại của lô FEFO sinh ra từ phiếu nhập bị đảo (nếu có)
                     await client.query(
                         `UPDATE public.lo_tonkho
                             SET soluongconlai = 0, trangthai = 'DISPOSED'
                           WHERE tenantid = $1::text AND branchid = $2::text
-                            AND magiaodichnguon = $3::text AND manl = $4::text`,
+                            AND magiaodichnguon = $3::text AND manl = $4::text
+                            AND soluongconlai > 0`,
                         [tenantId, branchId, String(orig.magiaodich), line.manl]
                     );
 
@@ -230,11 +235,15 @@ function registerInventoryCogsPhase4Routes(app, deps) {
     // =========================================================================
     app.get('/api/kho/lo-tonkho', kiemTraToken, choPhepVaiTro(1, 2), async (req, res) => {
         const tenantId = layTenantId(req);
-        const branchId = normalizeInventoryBranch(tenantId, req.query.branchId || null);
-        const maNL = req.query.maNL ? String(req.query.maNL).trim() : null;
-        const onlyActive = String(req.query.onlyActive ?? 'true') !== 'false';
-
         try {
+            const authorizedBranch = resolveAuthorizedBranchId
+                ? resolveAuthorizedBranchId(req)
+                : req.query.branchId || req.user?.branchId || null;
+            const branchId = normalizeInventoryBranch(tenantId, authorizedBranch);
+            const maNL = req.query.maNL ? String(req.query.maNL).trim() : null;
+            const onlyActive = String(req.query.onlyActive ?? 'true') !== 'false';
+            const canViewStock = Number(req.user?.vaiTro) === 1 || Boolean(coQuyenHan?.(req.user, 'inventory.stock.read'));
+
             const r = await qTenant(
                 req,
                 `SELECT l.id, l.branchid, l.manl, nl.tennl, nl.donvitinh, l.malo, l.nguonlo,
@@ -270,9 +279,9 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                     maLo: row.malo,
                     nguonLo: row.nguonlo,
                     maGiaoDichNguon: row.magiaodichnguon,
-                    soLuongBanDau: Number(row.soluongbandau),
-                    soLuongConLai: Number(row.soluongconlai),
-                    giaVonLo: Number(row.giavonlo),
+                    soLuongBanDau: canViewStock ? Number(row.soluongbandau) : null,
+                    soLuongConLai: canViewStock ? Number(row.soluongconlai) : null,
+                    giaVonLo: canViewStock ? Number(row.giavonlo) : null,
                     ngaySanXuat: row.ngaysanxuat,
                     thoiGianHetHan: row.thoigianhethan,
                     trangThai: row.trangthai,
@@ -295,13 +304,20 @@ function registerInventoryCogsPhase4Routes(app, deps) {
     app.post('/api/kho/lo-tonkho/:id/dispose', kiemTraToken, choPhepVaiTro(1, 2), async (req, res) => {
         const tenantId = layTenantId(req);
         const lotId = Number(req.params.id);
-        const customQty = req.body?.soLuongHuy !== undefined ? Number(req.body.soLuongHuy) : null;
+        const hasCustomQty = req.body?.soLuongHuy !== undefined && req.body?.soLuongHuy !== null && String(req.body.soLuongHuy).trim() !== '';
+        const customQty = hasCustomQty ? Number(req.body.soLuongHuy) : null;
         const ghiChu = String(req.body?.ghiChu || 'Hủy lô / mẻ hết hạn sử dụng').trim();
         if (!Number.isInteger(lotId) || lotId <= 0) {
             return res.status(400).json({ message: 'Mã lô không hợp lệ!' });
         }
+        if (hasCustomQty && (!Number.isFinite(customQty) || !(customQty > 0))) {
+            return res.status(400).json({ message: 'Số lượng hủy lô (soLuongHuy) phải lớn hơn 0!', code: 'INVALID_DISPOSE_QTY' });
+        }
 
         try {
+            const authorizedBranch = resolveAuthorizedBranchId
+                ? normalizeInventoryBranch(tenantId, resolveAuthorizedBranchId(req))
+                : null;
             const out = await chayGiaoDich(async (client) => {
                 const lRes = await client.query(
                     `SELECT id, branchid, manl, malo, soluongconlai, giavonlo, trangthai
@@ -312,18 +328,36 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 );
                 if (lRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy lô tồn kho!');
                 const lot = lRes.rows[0];
+                if (Number(req.user?.vaiTro) !== 1 && authorizedBranch && normalizeInventoryBranch(tenantId, lot.branchid) !== authorizedBranch) {
+                    throw new LoiNghiepVu(403, 'Không có quyền hủy lô tồn kho của chi nhánh khác!');
+                }
                 if (lot.trangthai !== 'ACTIVE' && lot.trangthai !== 'EXPIRED') {
                     throw new LoiNghiepVu(409, `Lô ${lot.malo} đã đóng (${lot.trangthai})!`);
                 }
 
-                const docDate = await assertPeriodNotLocked(client, tenantId, lot.branchid, todayDateVN(), LoiNghiepVu);
-                const qtyDispose = customQty !== null && customQty > 0 ? lam3(customQty) : lam3(lot.soluongconlai);
-                if (!(qtyDispose > 0)) throw new LoiNghiepVu(400, 'Lô này đã hết tồn để hủy!');
+                const lotRemain = lam3(lot.soluongconlai);
+                if (!(lotRemain > 0)) throw new LoiNghiepVu(400, 'Lô này đã hết tồn để hủy!');
+                const qtyDispose = hasCustomQty ? lam3(customQty) : lotRemain;
+                if (qtyDispose > lotRemain + 0.0001) {
+                    throw new LoiNghiepVu(
+                        400,
+                        `Số lượng hủy (${qtyDispose}) vượt quá tồn còn lại của lô (${lotRemain})!`,
+                        { code: 'DISPOSE_QTY_EXCEEDS_LOT', lotRemain, qtyDispose }
+                    );
+                }
 
+                const docDate = await assertPeriodNotLocked(client, tenantId, lot.branchid, todayDateVN(), LoiNghiepVu);
                 const { branchId, stockMap } = await lockBranchStockOrdered(client, tenantId, lot.branchid, [lot.manl]);
                 const st = stockMap.get(lot.manl);
                 const tonTruoc = st ? st.soLuongTon : 0;
                 const tonSau = lam3(tonTruoc - qtyDispose);
+                if (!ALLOW_NEGATIVE_STOCK && tonSau < 0) {
+                    throw new LoiNghiepVu(
+                        409,
+                        `Tồn kho chi nhánh (${tonTruoc}) không đủ để hủy ${qtyDispose} từ lô ${lot.malo}!`,
+                        { code: 'INSUFFICIENT_STOCK', tonHienTai: tonTruoc, qtyDispose }
+                    );
+                }
                 const giaVonLo = Number(lot.giavonlo || st?.giaVonDonVi || 0);
                 const giaTriHuy = Math.round(qtyDispose * giaVonLo);
 
@@ -364,27 +398,41 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                     nextQty: tonSau,
                 });
 
+                const nextLotRemaining = Math.max(0, lam3(lotRemain - qtyDispose));
+                const nextLotStatus = nextLotRemaining <= 0 ? 'DISPOSED' : lot.trangthai;
                 await client.query(
                     `UPDATE public.lo_tonkho
-                        SET soluongconlai = 0, trangthai = 'DISPOSED'
+                        SET soluongconlai = $2::numeric, trangthai = $3::varchar
                       WHERE id = $1::bigint`,
-                    [lotId]
+                    [lotId, nextLotRemaining, nextLotStatus]
                 );
 
                 await ghiAuditLog(client, {
                     tenantId,
+                    branchId,
                     maNV: req.user.maNV,
                     vaiTro: req.user.vaiTro,
                     hanhDong: 'EXPIRED_LOT_DISPOSED',
                     doiTuong: 'KHO',
                     maDoiTuong: lot.malo,
-                    giaTriMoi: { lotId, maNL: lot.manl, qtyDispose, giaVonLo, giaTriHuy, maGD },
+                    giaTriMoi: { lotId, maNL: lot.manl, qtyDispose, nextLotRemaining, nextLotStatus, giaVonLo, giaTriHuy, maGD },
                     lyDo: ghiChu,
                     ip: req.ip,
                     batBuoc: true,
                 });
 
-                return { lotId, maLo: lot.malo, maNL: lot.manl, qtyDispose, giaVonLo, giaTriHuy, maGiaoDich: maGD, tonSau };
+                return {
+                    lotId,
+                    maLo: lot.malo,
+                    maNL: lot.manl,
+                    qtyDispose,
+                    nextLotRemaining,
+                    trangThaiLoSauHuy: nextLotStatus,
+                    giaVonLo,
+                    giaTriHuy,
+                    maGiaoDich: maGD,
+                    tonSau,
+                };
             }, tenantId);
 
             res.json({
@@ -647,6 +695,14 @@ function registerInventoryCogsPhase4Routes(app, deps) {
         if (!Array.isArray(danhSachNguyenLieu) || danhSachNguyenLieu.length === 0) {
             return res.status(400).json({ message: 'Vui lòng nhập số lượng kiểm đếm cho ít nhất 1 nguyên liệu!' });
         }
+        const cleanSessionId = sessionId !== null && sessionId !== undefined ? String(sessionId).trim() : '';
+        if (!cleanSessionId) {
+            return res.status(400).json({
+                code: 'SESSION_REQUIRED',
+                maLoi: 'SESSION_REQUIRED',
+                message: 'Bắt buộc phải mở phiên kiểm kho mù (sessionId) hợp lệ trước khi nộp phiếu!',
+            });
+        }
 
         const isManager = Number(req.user.vaiTro) === 1;
 
@@ -654,26 +710,29 @@ function registerInventoryCogsPhase4Routes(app, deps) {
             const out = await chayGiaoDich(async (client) => {
                 let bId = normalizeInventoryBranch(tenantId, rawBranch || req.user.branchId || null);
                 let startTs = rawStart || null;
-                let sessionRow = null;
 
-                if (sessionId) {
-                    const sRes = await client.query(
-                        `SELECT id, branchid, macathungan, thoidiembatdau, trangthai, solandemlai
-                           FROM public.phien_kiemkho_mu
-                          WHERE id = $1::text AND tenantid = $2::text
-                          FOR UPDATE`,
-                        [String(sessionId), tenantId]
-                    );
-                    if (sRes.rows.length === 0) {
-                        throw new LoiNghiepVu(404, 'Không tìm thấy phiên kiểm kho mù!');
-                    }
-                    sessionRow = sRes.rows[0];
-                    if (sessionRow.trangthai !== 'OPEN') {
-                        throw new LoiNghiepVu(409, `Phiên kiểm kho #${sessionId} đã được nộp (${sessionRow.trangthai})!`);
-                    }
-                    bId = sessionRow.branchid;
-                    startTs = sessionRow.thoidiembatdau;
+                const sRes = await client.query(
+                    `SELECT id, branchid, macathungan, manv, thoidiembatdau, trangthai, solandemlai
+                       FROM public.phien_kiemkho_mu
+                      WHERE id = $1::text AND tenantid = $2::text
+                      FOR UPDATE`,
+                    [cleanSessionId, tenantId]
+                );
+                if (sRes.rows.length === 0) {
+                    throw new LoiNghiepVu(404, 'Không tìm thấy phiên kiểm kho mù!');
                 }
+                const sessionRow = sRes.rows[0];
+                if (!isManager && sessionRow.manv && String(sessionRow.manv) !== String(req.user.maNV)) {
+                    throw new LoiNghiepVu(403, 'Phiên kiểm kho mù này thuộc nhân viên khác!');
+                }
+                if (rawBranch && normalizeInventoryBranch(tenantId, rawBranch) !== sessionRow.branchid) {
+                    throw new LoiNghiepVu(400, 'Chi nhánh nộp phiếu không khớp với phiên kiểm kho mù!');
+                }
+                if (sessionRow.trangthai !== 'OPEN') {
+                    throw new LoiNghiepVu(409, `Phiên kiểm kho #${cleanSessionId} đã được nộp (${sessionRow.trangthai})!`);
+                }
+                bId = sessionRow.branchid;
+                startTs = sessionRow.thoidiembatdau;
 
                 const docDate = await assertPeriodNotLocked(client, tenantId, bId, ngayChungTu, LoiNghiepVu);
 
@@ -791,15 +850,35 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                     };
                 }
 
-                const needsApproval = !isManager && totalAbsVarianceValue > 200000;
-                const statusDuyet = needsApproval ? 'PENDING_APPROVAL' : 'POSTED';
+                // Khóa cửa sổ ca/ngày theo chi nhánh để gom lũy kế chính xác & chống race condition chia nhỏ phiếu <= 200k
                 const ca = await layCaDangMo(client, 'SHARE', tenantId, { branchId });
                 const maCa = sessionRow?.macathungan || (ca ? String(ca.macathungan) : null);
+                const windowLockKey = `BLIND_VAR:${tenantId}:${branchId}:${docDate}`;
+                await client.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [windowLockKey]);
+
+                const cumRes = await client.query(
+                    `SELECT COALESCE(SUM(ABS(COALESCE(p.variance_value, 0))), 0) AS prior_abs_variance
+                       FROM public.phieugiaodichkho p
+                      WHERE COALESCE(p.tenantid::text, '') = $1::text
+                        AND COALESCE(NULLIF(NULLIF(p.branchid::text, ''), 'DEFAULT'), $1::text || '_MAIN') = $2::text
+                        AND p.loaigd = 3
+                        AND COALESCE(p.trangthaiduyet, 'POSTED') IN ('POSTED', 'PENDING_APPROVAL')
+                        AND (
+                            p.ngaychungtu = $3::date
+                            OR ($4::text IS NOT NULL AND p.macathungan = $4::text)
+                        )`,
+                    [tenantId, branchId, docDate, maCa]
+                );
+                const priorAbsVarianceValue = Math.round(Number(cumRes.rows[0]?.prior_abs_variance || 0));
+                const cumulativeAbsVarianceValue = totalAbsVarianceValue + priorAbsVarianceValue;
+
+                const needsApproval = !isManager && (totalAbsVarianceValue > 200000 || cumulativeAbsVarianceValue > 200000);
+                const statusDuyet = needsApproval ? 'PENDING_APPROVAL' : 'POSTED';
 
                 const pRes = await client.query(
                     `INSERT INTO public.phieugiaodichkho
-                        (manv, loaigd, ghichu, tenantid, branchid, macathungan, trangthaiduyet, thoidiemkiemke, ngaychungtu)
-                     VALUES ($1, 3, $2, $3, $4, $5, $6, $7::timestamptz, $8::date)
+                        (manv, loaigd, ghichu, tenantid, branchid, macathungan, trangthaiduyet, thoidiemkiemke, ngaychungtu, variance_value, stocktake_session_id)
+                     VALUES ($1, 3, $2, $3, $4, $5, $6, $7::timestamptz, $8::date, $9::numeric, $10::varchar)
                      RETURNING magiaodich`,
                     [
                         req.user.maNV,
@@ -810,6 +889,8 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                         statusDuyet,
                         startTs || null,
                         docDate,
+                        totalAbsVarianceValue,
+                        cleanSessionId,
                     ]
                 );
                 const maGD = pRes.rows[0].magiaodich;
@@ -941,7 +1022,8 @@ function registerInventoryCogsPhase4Routes(app, deps) {
         try {
             const out = await chayGiaoDich(async (client) => {
                 const pRes = await client.query(
-                    `SELECT magiaodich, loaigd, trangthaiduyet,
+                    `SELECT magiaodich, loaigd, trangthaiduyet, macathungan,
+                            COALESCE(ngaychungtu::text, to_char(thoigiantao AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD')) AS ngaychungtu,
                             COALESCE(NULLIF(NULLIF(branchid::text, ''), 'DEFAULT'), $1::text || '_MAIN') AS branchid
                        FROM public.phieugiaodichkho
                       WHERE magiaodich::text = $2::text AND COALESCE(tenantid::text, 'DEFAULT') = $1::text
@@ -950,9 +1032,13 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 );
                 if (pRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy phiếu kiểm kho!');
                 const p = pRes.rows[0];
+                if (Number(p.loaigd) !== 3) {
+                    throw new LoiNghiepVu(400, `Phiếu #${maGD} không phải phiếu kiểm kê (LoaiGD=${p.loaigd})!`);
+                }
                 if (p.trangthaiduyet !== 'PENDING_APPROVAL') {
                     throw new LoiNghiepVu(409, `Phiếu #${maGD} không ở trạng thái chờ duyệt (${p.trangthaiduyet})!`);
                 }
+                await assertPeriodNotLocked(client, tenantId, p.branchid, p.ngaychungtu, LoiNghiepVu);
 
                 if (!approve) {
                     await client.query(
@@ -967,7 +1053,7 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 }
 
                 const ctRes = await client.query(
-                    `SELECT manl, soluong, tontruoc FROM public.chitietgiaodichkho WHERE magiaodich = $1 ORDER BY manl ASC`,
+                    `SELECT manl, soluong, tontruoc, tonsau FROM public.chitietgiaodichkho WHERE magiaodich = $1 ORDER BY manl ASC`,
                     [p.magiaodich]
                 );
                 const { branchId, stockMap } = await lockBranchStockOrdered(
@@ -980,12 +1066,35 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 for (const row of ctRes.rows) {
                     const st = stockMap.get(row.manl);
                     if (!st) continue;
-                    const nextQty = lam3(st.soLuongTon + Number(row.soluong || 0));
+                    const tonTruocHienTai = lam3(st.soLuongTon);
+                    const targetActual =
+                        row.tonsau !== null && row.tonsau !== undefined
+                            ? lam3(row.tonsau)
+                            : lam3(Number(row.tontruoc ?? tonTruocHienTai) + Number(row.soluong || 0));
+                    const nextQty = Math.max(0, targetActual);
+                    if (!ALLOW_NEGATIVE_STOCK && nextQty < 0) {
+                        throw new LoiNghiepVu(409, `Tồn kho "${st.tenNL}" sau kiểm kê không được âm!`, { code: 'INSUFFICIENT_STOCK' });
+                    }
+                    const actualDelta = lam3(nextQty - tonTruocHienTai);
                     await updateBranchStockRow(client, { tenantId, branchId, maNL: row.manl, nextQty });
+                    // Giữ bất biến sổ cái: tontruoc + soluong = tonsau
                     await client.query(
-                        `UPDATE public.chitietgiaodichkho SET tonsau = $3::numeric WHERE magiaodich = $1 AND manl = $2`,
-                        [p.magiaodich, row.manl, nextQty]
+                        `UPDATE public.chitietgiaodichkho
+                            SET tontruoc = $3::numeric,
+                                soluong = $4::numeric,
+                                tonsau = $5::numeric
+                          WHERE magiaodich = $1 AND manl = $2`,
+                        [p.magiaodich, row.manl, tonTruocHienTai, actualDelta, nextQty]
                     );
+                    if (p.macathungan) {
+                        await client.query(
+                            `INSERT INTO public.chotton_ca (tenantid, branchid, macathungan, manl, tondauca, toncuoica, giavonca)
+                             VALUES ($1::varchar, $2::varchar, $3::text, $4::varchar, $5::numeric, $6::numeric, $7::numeric)
+                             ON CONFLICT (tenantid, macathungan, manl)
+                             DO UPDATE SET toncuoica = EXCLUDED.toncuoica, giavonca = EXCLUDED.giavonca, thoigianchot = now()`,
+                            [tenantId, branchId, String(p.macathungan), row.manl, tonTruocHienTai, nextQty, st.giaVonDonVi]
+                        );
+                    }
                 }
 
                 await client.query(
@@ -1024,10 +1133,36 @@ function registerInventoryCogsPhase4Routes(app, deps) {
         }
 
         try {
+            const authorizedBranch = resolveAuthorizedBranchId
+                ? resolveAuthorizedBranchId(req)
+                : rawBranch || req.user.branchId || null;
             const out = await chayGiaoDich(async (client) => {
-                const bId = normalizeInventoryBranch(tenantId, rawBranch || req.user.branchId || null);
+                const bId = normalizeInventoryBranch(tenantId, authorizedBranch);
+                await assertPeriodNotLocked(client, tenantId, bId, todayDateVN(), LoiNghiepVu);
+
                 let shiftId = maCaThuNgan;
-                if (!shiftId) {
+                if (shiftId) {
+                    const caRes = await client.query(
+                        `SELECT macathungan, trangthaica,
+                                COALESCE(NULLIF(NULLIF(to_jsonb(cathungan)->>'branchid', ''), 'DEFAULT'), $1::text || '_MAIN') AS branchid
+                           FROM public.cathungan
+                          WHERE macathungan::text = $2::text AND COALESCE(tenantid::text, 'DEFAULT') = $1::text
+                          FOR SHARE`,
+                        [tenantId, String(shiftId)]
+                    );
+                    if (caRes.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy ca thu ngân!');
+                    const caRow = caRes.rows[0];
+                    if (normalizeInventoryBranch(tenantId, caRow.branchid) !== bId) {
+                        throw new LoiNghiepVu(403, 'Ca thu ngân không thuộc chi nhánh được chọn!');
+                    }
+                    if (Number(caRow.trangthaica) === 0) {
+                        throw new LoiNghiepVu(
+                            409,
+                            `Ca #${shiftId} đã đóng — không được phép sửa đổi chốt tồn của ca đã đóng!`,
+                            { code: 'SHIFT_ALREADY_CLOSED' }
+                        );
+                    }
+                } else {
                     const ca = await layCaDangMo(client, 'SHARE', tenantId, { branchId: bId });
                     if (!ca) throw new LoiNghiepVu(409, 'Không có ca thu ngân nào đang mở!');
                     shiftId = ca.macathungan;
@@ -1072,7 +1207,6 @@ function registerInventoryCogsPhase4Routes(app, deps) {
         const tenantId = layTenantId(req);
         const rawCa = req.query.maCaThuNgan || null;
         const branchId = req.query.branchId || null;
-        const dispatchAlerts = String(req.query.dispatchAlerts ?? 'true') !== 'false';
 
         try {
             const report = await pool.withTenant(tenantId, async (client) => {
@@ -1092,38 +1226,9 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 }
                 if (!targetCa) return null;
                 const rep = await computeShiftAvtReport(client, { tenantId, branchId, maCaThuNgan: targetCa });
-
-                if (rep && dispatchAlerts && rep.flaggedItems.length > 0) {
-                    const top = rep.flaggedItems[0];
-                    const alertMsg = `🚨 AvT Ca (${rep.tenNV}): ${top.tenNL} tiêu hao thực ${top.actualUsage}${top.donViTinh} vs Lý thuyết ${top.theoreticalUsage}${top.donViTinh} — Thất thoát vô danh +${top.unexplainedVariance}${top.donViTinh} (${top.variancePct}% ≈ ${top.varianceValue.toLocaleString('vi-VN')}đ)!`;
-                    await ghiAuditLog(client, {
-                        tenantId,
-                        maNV: req.user.maNV,
-                        vaiTro: req.user.vaiTro,
-                        hanhDong: 'SHIFT_AVT_VARIANCE_ALERT',
-                        doiTuong: 'CATHUNGAN',
-                        maDoiTuong: String(rep.maCaThuNgan),
-                        giaTriMoi: { flaggedItems: rep.flaggedItems },
-                        lyDo: alertMsg,
-                        ip: req.ip,
-                        batBuoc: true,
-                    });
-                    if (typeof dispatchFraudAlertFromAudit === 'function') {
-                        void dispatchFraudAlertFromAudit(pool, {
-                            tenantId,
-                            hanhDong: 'SHIFT_AVT_VARIANCE_ALERT',
-                            maNV: req.user.maNV,
-                            maDoiTuong: String(rep.maCaThuNgan),
-                            giaTriMoi: { flaggedCount: rep.flaggedItems.length, topItem: top },
-                            lyDo: alertMsg,
-                        }).catch(() => {});
-                    }
-                    rep.telegramAlertTriggered = true;
-                    rep.telegramAlertPreview = alertMsg;
-                } else if (rep) {
+                if (rep) {
                     rep.telegramAlertTriggered = false;
                 }
-
                 return rep;
             });
 
@@ -1254,15 +1359,17 @@ function registerInventoryCogsPhase4Routes(app, deps) {
     app.post('/api/kho/po/auto-generate', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
         const tenantId = layTenantId(req);
         const branchId = normalizeInventoryBranch(tenantId, req.body?.branchId || null);
+        const isMain = branchId === `${tenantId}_MAIN`;
         const daysCover = Math.min(30, Math.max(1, Number(req.body?.daysCover || 5)));
 
         try {
             const generated = await chayGiaoDich(async (client) => {
                 await ensureBranchRecord(client, tenantId, branchId);
-                // Tính tốc độ tiêu hao trung bình/ngày trong 60 ngày gần nhất + so với tồn hiện tại & hạn mức
+                // [FS-073] Tính tốc độ tiêu hao đúng theo branchId (60 ngày) và chỉ fallback nl.soluongton cho chi nhánh chính
                 const velRes = await client.query(
                     `SELECT nl.manl, nl.tennl, nl.donvitinh, nl.manccmacdinh,
-                            COALESCE(tk.soluongton, nl.soluongton, 0) AS ton_hien_tai,
+                            CASE WHEN $3::boolean THEN COALESCE(tk.soluongton, nl.soluongton, 0)
+                                 ELSE COALESCE(tk.soluongton, 0) END AS ton_hien_tai,
                             COALESCE(tk.hanmuccanhbao, nl.hanmuccanhbao, 0) AS han_muc,
                             COALESCE(tk.giavondonvi, nl.giavondonvi, 0) AS gia_von,
                             COALESCE((
@@ -1270,8 +1377,10 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                                   FROM public.chitietgiaodichkho ct
                                   JOIN public.phieugiaodichkho p ON p.magiaodich = ct.magiaodich
                                  WHERE COALESCE(p.tenantid::text, 'DEFAULT') = $1::text
+                                   AND COALESCE(NULLIF(NULLIF(p.branchid::text, ''), 'DEFAULT'), $1::text || '_MAIN') = $2::text
                                    AND ct.manl = nl.manl
                                    AND p.loaigd = 6
+                                   AND COALESCE(p.trangthaiduyet, 'POSTED') = 'POSTED'
                                    AND p.thoigiantao >= now() - interval '60 days'
                             ), 0) AS avg_daily_usage,
                             COALESCE(ncc.ngaygiaomacdinh, 1) AS lead_time
@@ -1281,7 +1390,7 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                        LEFT JOIN public.nhacungcap ncc ON ncc.mancc = nl.manccmacdinh
                       WHERE COALESCE(nl.tenantid::text, 'DEFAULT') = $1::text
                         AND nl.daxoa = FALSE`,
-                    [tenantId, branchId]
+                    [tenantId, branchId, isMain]
                 );
 
                 const uomRes = await client.query(
@@ -1408,9 +1517,29 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 for (const c of ctRes.rows) {
                     const custom = recvMap.get(c.manl);
                     const remain = lam3(Number(c.soluongdat) - Number(c.soluongdanhan));
-                    const slNhanDonVi = custom ? Number(custom.soLuongNhan) : remain;
+                    if (custom && custom.soLuongNhan !== undefined) {
+                        const customQty = Number(custom.soLuongNhan);
+                        if (!Number.isFinite(customQty) || customQty < 0) {
+                            throw new LoiNghiepVu(400, `Số lượng nhận không hợp lệ cho nguyên liệu ${c.manl}!`, {
+                                code: 'INVALID_RECEIVE_QTY',
+                            });
+                        }
+                        if (customQty > remain + 0.0001) {
+                            throw new LoiNghiepVu(
+                                409,
+                                `Số lượng nhận ${c.manl} (${customQty}) vượt quá số lượng còn lại trên PO (${remain})!`,
+                                { code: 'PO_OVER_RECEIVE_NOT_ALLOWED', maNL: c.manl, remain, requested: customQty }
+                            );
+                        }
+                    }
+                    const slNhanDonVi = custom && custom.soLuongNhan !== undefined ? lam3(custom.soLuongNhan) : remain;
                     if (!(slNhanDonVi > 0)) continue;
                     const donGiaDonVi = custom && custom.donGiaThucTe !== undefined ? Number(custom.donGiaThucTe) : Number(c.dongiadukien);
+                    if (!Number.isFinite(donGiaDonVi) || donGiaDonVi < 0) {
+                        throw new LoiNghiepVu(400, `Đơn giá thực tế của ${c.manl} không hợp lệ (không được âm hoặc NaN)!`, {
+                            code: 'INVALID_RECEIVE_PRICE',
+                        });
+                    }
                     toReceive.push({
                         ctId: Number(c.id),
                         maNL: c.manl,
@@ -1556,10 +1685,10 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                 );
 
                 const autoUnlocked = autoUn86OnRestock
-                    ? await autoUn86OnRestock(client, { tenantId, maNLList: toReceive.map((x) => x.maNL) })
+                    ? await autoUn86OnRestock(client, { tenantId, branchId, maNLList: toReceive.map((x) => x.maNL) })
                     : null;
 
-                return { maPO, maGiaoDich: maGD, trangThaiPO: nextPoStatus, totalCogsAdj, priceSpikeAlerts, autoUnlocked };
+                return { maPO, branchId, maGiaoDich: maGD, trangThaiPO: nextPoStatus, totalCogsAdj, priceSpikeAlerts, autoUnlocked };
             }, tenantId);
 
             if (out.autoUnlocked && io) {

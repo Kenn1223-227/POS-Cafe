@@ -45,7 +45,7 @@ const STATUS_LABEL = {
   SUSPENDED: 'Tạm khóa',
 }
 
-export default function SuperAdminPage() {
+export default function SuperAdminPage({ mode = 'console' }) {
   const navigate = useNavigate()
   const { setAuth } = useAuthStore()
 
@@ -59,6 +59,14 @@ export default function SuperAdminPage() {
   const [billingOrders, setBillingOrders] = useState([])
   const [expansionRequests, setExpansionRequests] = useState([])
   const [loading, setLoading] = useState(false)
+
+  const PAGE_LIMIT = 20
+  const [tenantPage, setTenantPage] = useState(1)
+  const [tenantTotal, setTenantTotal] = useState(0)
+  const [tenantTotalPages, setTenantTotalPages] = useState(1)
+  const [billingPage, setBillingPage] = useState(1)
+  const [billingTotal, setBillingTotal] = useState(0)
+  const [billingTotalPages, setBillingTotalPages] = useState(1)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
@@ -91,31 +99,43 @@ export default function SuperAdminPage() {
   const [savingPwd, setSavingPwd] = useState(false)
 
   const loadConsoleData = useCallback(async () => {
-    if (!platformAuth.getToken()) return
+    if (!platformAuth.getAdmin()) return
     setLoading(true)
     try {
       const [meRes, ovRes, tnRes, billRes, expRes] = await Promise.all([
         platformService.me(),
         platformService.getOverview(),
-        platformService.getTenants(),
-        platformService.getBillingOrders(),
+        platformService.getTenants({ page: tenantPage, limit: PAGE_LIMIT }),
+        platformService.getBillingOrders({ page: billingPage, limit: PAGE_LIMIT }),
         platformService.getExpansionRequests().catch(() => []),
       ])
       if (meRes?.admin) {
         setAdmin(meRes.admin)
       }
       setOverview(ovRes)
-      setTenants(Array.isArray(tnRes) ? tnRes : [])
-      setBillingOrders(Array.isArray(billRes) ? billRes : [])
+      const tenantList = Array.isArray(tnRes) ? tnRes : (Array.isArray(tnRes?.items) ? tnRes.items : [])
+      const tnTotal = Number(tnRes?.total ?? tenantList.length)
+      const tnLimit = Number(tnRes?.limit ?? PAGE_LIMIT) || PAGE_LIMIT
+      const tnPages = Math.max(1, Number(tnRes?.totalPages ?? Math.ceil(tnTotal / tnLimit)))
+      const billingList = Array.isArray(billRes) ? billRes : (Array.isArray(billRes?.items) ? billRes.items : [])
+      const billTotal = Number(billRes?.total ?? billingList.length)
+      const billLimit = Number(billRes?.limit ?? PAGE_LIMIT) || PAGE_LIMIT
+      const billPages = Math.max(1, Number(billRes?.totalPages ?? Math.ceil(billTotal / billLimit)))
+      setTenants(tenantList)
+      setTenantTotal(tnTotal)
+      setTenantTotalPages(tnPages)
+      setBillingOrders(billingList)
+      setBillingTotal(billTotal)
+      setBillingTotalPages(billPages)
       setExpansionRequests(Array.isArray(expRes) ? expRes : [])
     } catch {
-      if (!platformAuth.getToken()) {
+      if (!platformAuth.getAdmin()) {
         setAdmin(null)
       }
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [tenantPage, billingPage])
 
   useEffect(() => {
     if (!admin) return undefined
@@ -130,10 +150,13 @@ export default function SuperAdminPage() {
     setLoggingIn(true)
     try {
       const res = await platformService.login(loginForm.username.trim(), loginForm.password)
-      platformAuth.setSession(res.token, res.admin)
+      platformAuth.setSession(null, res.admin)
       setAdmin(res.admin)
       setLoginForm((prev) => ({ ...prev, password: '' }))
       toast.success(res.message)
+      if (mode === 'login') {
+        navigate('/super-admin', { replace: true })
+      }
     } catch {
       // Interceptor đã báo lỗi
     } finally {
@@ -142,12 +165,14 @@ export default function SuperAdminPage() {
   }
 
   const handleLogout = () => {
+    void platformService.logout().catch(() => {})
     platformAuth.clearSession()
     setAdmin(null)
     setOverview(null)
     setTenants([])
     setBillingOrders([])
     toast.success('Đã đăng xuất khỏi Platform Super Admin!')
+    navigate('/super-admin/login', { replace: true })
   }
 
   const openEditTenant = (t) => {
@@ -860,6 +885,29 @@ export default function SuperAdminPage() {
                 </tbody>
               </table>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
+              <span>
+                Trang <strong>{tenantPage}</strong>/{tenantTotalPages} • Tổng {tenantTotal} quán
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={tenantPage <= 1 || loading}
+                  onClick={() => setTenantPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  ← Trang trước
+                </button>
+                <button
+                  type="button"
+                  disabled={tenantPage >= tenantTotalPages || loading}
+                  onClick={() => setTenantPage((p) => Math.min(tenantTotalPages, p + 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  Trang sau →
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -945,6 +993,29 @@ export default function SuperAdminPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
+              <span>
+                Trang <strong>{billingPage}</strong>/{billingTotalPages} • Tổng {billingTotal} đơn thanh toán
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={billingPage <= 1 || loading}
+                  onClick={() => setBillingPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  ← Trang trước
+                </button>
+                <button
+                  type="button"
+                  disabled={billingPage >= billingTotalPages || loading}
+                  onClick={() => setBillingPage((p) => Math.min(billingTotalPages, p + 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  Trang sau →
+                </button>
+              </div>
             </div>
           </div>
         )}

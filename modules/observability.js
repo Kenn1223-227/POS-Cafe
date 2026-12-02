@@ -231,9 +231,24 @@ const httpMetrics = {
     startedAt: new Date().toISOString(),
 };
 
+const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+function sanitizeRequestId(rawHeader) {
+    const candidate = String(rawHeader || '').trim();
+    if (candidate && SAFE_REQUEST_ID_RE.test(candidate)) {
+        return candidate;
+    }
+    return crypto.randomUUID();
+}
+
+function sanitizeUrlForLog(rawUrl) {
+    const str = String(rawUrl || '/');
+    const qIdx = str.indexOf('?');
+    return qIdx >= 0 ? str.slice(0, qIdx) : str;
+}
+
 function requestContextMiddleware(req, res, next) {
-    const incomingId = String(req.headers['x-request-id'] || '').trim().slice(0, 64);
-    const requestId = incomingId || crypto.randomUUID();
+    const requestId = sanitizeRequestId(req.headers['x-request-id']);
     req.requestId = requestId;
     res.setHeader('X-Request-Id', requestId);
 
@@ -254,7 +269,7 @@ function requestContextMiddleware(req, res, next) {
             tenantId: req.user?.tenantId || null,
             maNV: req.user?.maNV || null,
             method: req.method,
-            path: req.originalUrl || req.path,
+            path: sanitizeUrlForLog(req.originalUrl || req.path),
             statusCode,
             durationMs,
             ip: req.ip,
@@ -290,6 +305,8 @@ function getObservabilitySnapshot() {
 module.exports = {
     logger,
     requestContextMiddleware,
+    sanitizeRequestId,
+    sanitizeUrlForLog,
     recordDbQueryMetric,
     getDbMetricsSnapshot,
     captureException,

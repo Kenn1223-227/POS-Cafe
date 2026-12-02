@@ -10,10 +10,9 @@ import { khuyenMaiService } from '../../services/khuyenMaiService'
 import { khachHangService } from '../../services/khachHangService'
 import { authService } from '../../services/authService'
 import { ecosystemService } from '../../services/ecosystemService'
-import { useAuthStore } from '../../store/authStore'
+import { useAuthStore, getActiveBranchId } from '../../store/authStore'
 import { usePosStore } from '../../store/posStore'
 import { useSocketEvents } from '../../socket/useSocketEvents'
-import { getSocket } from '../../socket/socketClient'
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner'
 import { ROLES } from '../../constants/roles'
 import { parseStaffQuickList } from '../../utils/staffQuickList'
@@ -64,7 +63,8 @@ import {
   buildVietQrUrl,
 } from '../../utils/printHelper'
 import { playCashSuccessSound, playVietQrReceivedSound, speakVietnamese } from '../../utils/sound'
-import { buildOrderPayloadFromCart, buildHoldOrderPayloadFromCart } from '../../utils/orderPayload'
+import { buildOrderPayloadFromCart, buildHoldOrderPayloadFromCart, calcCartTotal } from '../../utils/orderPayload'
+import { computeFrontendInvoiceTotals } from '../../utils/invoiceTotals'
 import { shouldBlockPosHotkey, hasDomOpenModal, isEditableElement } from '../../utils/posHotkeys'
 
 export default function PosPage() {
@@ -116,6 +116,8 @@ export default function PosPage() {
   const [concurrencyBanner, setConcurrencyBanner] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [paying, setPaying] = useState(false)
+  const [firingCourse, setFiringCourse] = useState(false)
+  const fireLockRef = useRef(false)
   const [tienDauCaInput, setTienDauCaInput] = useState('500000')
   const [openingShift, setOpeningShift] = useState(false)
 
@@ -204,8 +206,38 @@ export default function PosPage() {
   const submitLockRef = useRef(false)
   const payLockRef = useRef(false)
   const orderKeyRef = useRef(null)
+  const tableSelectSeqRef = useRef(0)
+  const tableSelectAbortRef = useRef(null)
   const searchInputRef = useRef(null)
   const customerInputRef = useRef(null)
+
+  const [feeConfig] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pos_tax_fee_config') || 'null')
+      if (saved && typeof saved === 'object') {
+        return {
+          phiDongGoiMoiLy: Number(saved.phiDongGoiMoiLy || 0),
+          phiPhucVuPhanTram: Number(saved.phiPhucVuPhanTram || 0),
+          cachTinhThue: String(saved.cachTinhThue || 'INCLUDED').toUpperCase(),
+          thueVATPhanTram: Number(saved.thueVATPhanTram || 0),
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      phiDongGoiMoiLy: Number(user?.taxConfig?.phiDongGoiMoiLy || 0),
+      phiPhucVuPhanTram: Number(user?.taxConfig?.phiPhucVuPhanTram || 0),
+      cachTinhThue: String(user?.taxConfig?.cachTinhThue || 'INCLUDED').toUpperCase(),
+      thueVATPhanTram: Number(user?.taxConfig?.thueVATPhanTram || 0),
+    }
+  })
+
+  useEffect(() => {
+    return () => {
+      tableSelectAbortRef.current?.abort()
+    }
+  }, [])
 
   const currentTenantId = String(user?.tenantId || 'DEFAULT')
 
@@ -457,44 +489,46 @@ export default function PosPage() {
   }, [])
 
   useEffect(() => {
-    const rawTotal = activeInvoice
-      ? Number(activeInvoice.tongTamTinh || 0)
-      : cart.reduce((s, item) => {
-          const tp = (item.toppings || []).reduce(
-            (ts, t) => ts + Number(t.donGia) * Number(t.soLuongMoiLy ?? t.soLuong ?? 1),
-            0
-          )
-          const mod = Number(item.giaModifiers || 0)
-          return s + (Number(item.donGia) + mod + tp) * Number(item.soLuong)
-        }, 0)
-    const discountAmount = Number(promoPreview?.tongGiamGia || activeInvoice?.tongGiamGia || 0)
-    const total = Math.max(0, rawTotal - discountAmount)
-    const paidAmount = activeInvoice ? Number(activeInvoice.daThanhToan || 0) : 0
-    const remainingAmount = activeInvoice
-      ? Number(
-          promoPreview?.tongSauGiam != null
-            ? Math.max(0, Number(promoPreview.tongSauGiam) - paidAmount)
-            : activeInvoice.conLaiCanThu ?? Math.max(0, total - paidAmount)
-        )
-      : total
+    const cfdTotals = computeFrontendInvoiceTotals({
+      activeInvoice,
+      cart,
+      orderType,
+      selectedTable,
+      promoPreview,
+      feeConfig,
+    })
+    const discountAmount = cfdTotals.tongGiamGia
+    const total = cfdTotals.tongPhaiTra
+    const paidAmount = cfdTotals.daThanhToan
+    const remainingAmount = cfdTotals.conLaiCanThu
     const hasInvoice = Boolean(activeInvoice?.maHoaDon)
     const transferMemo = hasInvoice ? `POSHD${activeInvoice.maHoaDon}` : ''
 
     postCfdMessage({
       type: 'CFD_UPDATE',
-      tableName: selectedTable?.tenBan || 'Đơn Mang Đi',
+      tableName: selectedTable?.tenBan || (orderType === 'TAI_QUAN' ? 'Tại quán' : 'Đơn Mang Đi'),
+      orderType: activeInvoice?.loaiDonHang || (selectedTable ? 'TAI_QUAN' : orderType),
       customer,
       cart,
       activeInvoice,
       promoPreview,
+      feeConfig,
+      subtotal: cfdTotals.tamTinhMon,
       discountAmount,
+      phiPhucVuPhanTram: cfdTotals.phiPhucVuPhanTram,
+      tienPhiPhucVu: cfdTotals.tienPhiPhucVu,
+      phiDongGoi: cfdTotals.phiDongGoi,
+      cachTinhThue: cfdTotals.cachTinhThue,
+      thueVATPhanTram: cfdTotals.thueVATPhanTram,
+      tienThueVAT: cfdTotals.tienThueVAT,
+      tienLamTron: cfdTotals.tienLamTron,
       total,
       paidAmount,
       remainingAmount,
       transferMemo,
       vietQrUrl: hasInvoice && remainingAmount > 0 ? buildVietQrUrl({ amount: remainingAmount, addInfo: transferMemo }) : null,
     })
-  }, [cart, activeInvoice, selectedTable, customer, promoPreview, postCfdMessage])
+  }, [cart, activeInvoice, selectedTable, orderType, customer, promoPreview, feeConfig, postCfdMessage])
 
   const activeInvoiceId = activeInvoice?.maHoaDon || null
 
@@ -510,31 +544,9 @@ export default function PosPage() {
     }
   }, [activeInvoiceId, setActiveInvoice])
 
-  useEffect(() => {
-    try {
-      const sock = getSocket()
-      if (sock?.connected) {
-        sock.emit('room:subscribe', {
-          branchId: user?.branchId || 'DEFAULT',
-          role: 'POS',
-        })
-      }
-    } catch {
-      // ignore
-    }
-  }, [user?.branchId])
-
   useSocketEvents({
     connect: () => {
       setIsOnline(true)
-      try {
-        getSocket()?.emit('room:subscribe', {
-          branchId: user?.branchId || 'DEFAULT',
-          role: 'POS',
-        })
-      } catch {
-        // ignore
-      }
       void triggerOutboxSync(false)
       void loadPosData()
     },
@@ -585,6 +597,34 @@ export default function PosPage() {
     TOPPING_THAY_DOI: ({ maTopping, tamHet, tenTopping }) => {
       setToppings((prev) => prev.map((t) => (t.maTopping === maTopping ? { ...t, tamHet } : t)))
       toast(tamHet ? `🚫 Quầy Bar báo HẾT TOPPING: ${tenTopping}` : `✅ Đã mở lại topping: ${tenTopping}`)
+    },
+    MODIFIER_TAM_HET: ({ optionId, tamHet, tenOption }) => {
+      setMenu((prev) =>
+        prev.map((m) => ({
+          ...m,
+          modifierGroups: Array.isArray(m.modifierGroups)
+            ? m.modifierGroups.map((g) => ({
+                ...g,
+                options: (g.options || []).map((o) =>
+                  Number(o.id) === Number(optionId) ? { ...o, tamHet: Boolean(tamHet) } : o
+                ),
+              }))
+            : m.modifierGroups,
+        }))
+      )
+      if (tenOption) {
+        toast(tamHet ? `🚫 Quầy Bar báo TẠM HẾT tùy chọn: ${tenOption}` : `✅ Đã mở lại tùy chọn: ${tenOption}`)
+      }
+    },
+    DATBAN_CAP_NHAT: () => {
+      loadLiveOperations()
+    },
+    'shift:drawer_limit_warning': (payload) => {
+      const cashEst = Number(payload?.estimatedCash || payload?.cashInDrawer || 0)
+      toast.error(
+        `⚠️ Cảnh báo két tiền vượt hạn mức${cashEst > 0 ? ` (${formatVND(cashEst)})` : ''}! Vui lòng thực hiện Rút két an toàn (Safe Drop).`,
+        { duration: 8000 }
+      )
     },
     CA_THAY_DOI: () => loadLiveOperations(),
     HOADON_DA_TT: () => loadLiveOperations(),
@@ -661,16 +701,41 @@ export default function PosPage() {
     PARKED_ORDERS_UPDATED: () => {
       loadLiveOperations()
     },
+  }, {
+    subscribe: {
+      branchId: getActiveBranchId(user),
+      role: 'POS',
+    },
   })
 
   const handleSelectTable = async (ban) => {
+    const seq = ++tableSelectSeqRef.current
+    tableSelectAbortRef.current?.abort()
+    tableSelectAbortRef.current = null
     setSelectedTable(ban)
     if (!ban) return
+
+    const controller = new AbortController()
+    tableSelectAbortRef.current = controller
     try {
-      const hd = await orderService.getByTable(ban.maBan)
+      const hd = await orderService.getByTable(ban.maBan, { signal: controller.signal })
+      if (seq !== tableSelectSeqRef.current || controller.signal.aborted) return
       setActiveInvoice(hd)
-    } catch {
+    } catch (err) {
+      if (
+        seq !== tableSelectSeqRef.current ||
+        controller.signal.aborted ||
+        err?.name === 'AbortError' ||
+        err?.name === 'CanceledError' ||
+        err?.code === 'ERR_CANCELED'
+      ) {
+        return
+      }
       setActiveInvoice(null)
+    } finally {
+      if (tableSelectAbortRef.current === controller) {
+        tableSelectAbortRef.current = null
+      }
     }
   }
 
@@ -723,10 +788,15 @@ export default function PosPage() {
 
   const handleOpenShift = async (e, useDenomCounts = false) => {
     if (e?.preventDefault) e.preventDefault()
+    const rawAmount = useDenomCounts ? calcDenominationTotal(openShiftCounts) : Number(tienDauCaInput || 0)
+    if (!Number.isFinite(rawAmount) || rawAmount < 0) {
+      toast.error('Tiền đầu ca không được âm!')
+      return
+    }
     setOpeningShift(true)
     try {
       const denomMap = useDenomCounts ? buildDenominationMap(openShiftCounts) : null
-      const amount = useDenomCounts ? calcDenominationTotal(openShiftCounts) : Number(tienDauCaInput || 0)
+      const amount = rawAmount
       const res = await caService.moCa(amount, {
         ...(denomMap && Object.keys(denomMap).length > 0 ? { chiTietMenhGiaDauCa: denomMap } : {}),
       })
@@ -753,8 +823,9 @@ export default function PosPage() {
         soTheRung,
         orderType,
         tenKhachVangLai,
+        feeConfig,
       }),
-    [selectedTable, activeInvoice, customer, cart, soTheRung, orderType, tenKhachVangLai]
+    [selectedTable, activeInvoice, customer, cart, soTheRung, orderType, tenKhachVangLai, feeConfig]
   )
 
   const handleHoldOrder = useCallback(async () => {
@@ -829,12 +900,12 @@ export default function PosPage() {
   )
 
   const handleSubmitOrder = useCallback(async (submitOpts = {}) => {
-    if (cart.length === 0) return
+    if (cart.length === 0) return false
     if (!currentShift) {
       toast.error('Bạn cần mở ca thu ngân trước khi tạo đơn!')
-      return
+      return false
     }
-    if (submitLockRef.current) return
+    if (submitLockRef.current) return false
     submitLockRef.current = true
     setSubmitting(true)
     const basePayload = buildOrderPayload()
@@ -879,7 +950,7 @@ export default function PosPage() {
     try {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         await enqueueLocally()
-        return
+        return true
       }
       const res = await orderService.create(payload, idemKey, { silent: true })
       orderKeyRef.current = null
@@ -895,13 +966,15 @@ export default function PosPage() {
       setSoTheRung('')
       setActiveInvoice(res.hoaDon)
       await loadPosData()
+      return true
     } catch (err) {
       if (isNetworkError(err)) {
         setIsOnline(false)
         await enqueueLocally()
-      } else {
-        toast.error(err.response?.data?.message || 'Không thể tạo order!')
+        return true
       }
+      toast.error(err.response?.data?.message || 'Không thể tạo order!')
+      return false
     } finally {
       submitLockRef.current = false
       setSubmitting(false)
@@ -1283,11 +1356,12 @@ export default function PosPage() {
   }
 
   const handleStartVietQrOrder = useCallback(async () => {
-    // [Wave 3B — P1-02] Counter VietQR trả trước: gửi cờ AWAITING_PAYMENT để không bắn KDS / không trừ kho trước khi tiền về!
-    await handleSubmitOrder({
+    // [Wave 3B — P1-02] Counter VietQR trả trước: chỉ bật VietQR & báo thành công khi tạo đơn thật sự thành công (FS-100)
+    const ok = await handleSubmitOrder({
       choThanhToanTruoc: true,
       phuongThucDuKien: 'VIETQR_PREPAID',
     })
+    if (!ok) return
     setPreferVietQrKey((k) => k + 1)
     toast('📱 Đã mở đơn AWAITING_PAYMENT & bật mã VietQR (chỉ bắn KDS khi tiền về 100%)!', { icon: '🏦' })
   }, [handleSubmitOrder])
@@ -1434,6 +1508,9 @@ export default function PosPage() {
   }
 
   const handleFireCourse = async (maHoaDon) => {
+    if (fireLockRef.current) return
+    fireLockRef.current = true
+    setFiringCourse(true)
     try {
       const res = await orderService.fireCourse(maHoaDon, { courseNo: 2 })
       toast.success(res.message || '🔥 Đã báo bếp ra món!')
@@ -1441,6 +1518,9 @@ export default function PosPage() {
       await loadLiveOperations()
     } catch {
       // Interceptor xử lý
+    } finally {
+      fireLockRef.current = false
+      setFiringCourse(false)
     }
   }
 
@@ -1616,13 +1696,7 @@ export default function PosPage() {
       setPromoCodeInput(upper)
       const currentTotal = activeInvoice
         ? Number(activeInvoice.tongTamTinh || 0)
-        : cart.reduce((s, item) => {
-            const tp = (item.toppings || []).reduce(
-              (ts, t) => ts + Number(t.donGia) * Number(t.soLuong || 1),
-              0
-            )
-            return s + (Number(item.donGia) + tp) * Number(item.soLuong)
-          }, 0)
+        : calcCartTotal(cart)
       if (currentTotal > 0) {
         toast(`🔫 Đang kiểm tra mã Voucher "${upper}"...`, { icon: '🎟️' })
         await handleApplyPromo({
@@ -1755,6 +1829,7 @@ export default function PosPage() {
               <span className="text-xs text-amber-300 font-semibold">⚠️ Chưa mở ca:</span>
               <input
                 type="number"
+                min={0}
                 value={tienDauCaInput}
                 onChange={(e) => setTienDauCaInput(e.target.value)}
                 placeholder="Tiền đầu ca..."
@@ -1962,8 +2037,6 @@ export default function PosPage() {
         </div>
       </header>
 
-      <TrialBanner />
-
       {/* Banner thông báo rõ khi quán đang bán ở chế độ Offline */}
       {!isOnline && (
         <div className="bg-red-600 text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
@@ -2089,8 +2162,17 @@ export default function PosPage() {
               onPickCombo={(cmb) => {
                 const initSel = {}
                 for (const sl of cmb.slots || []) {
-                  const first = (sl.items || [])[0]
-                  if (first) initSel[sl.id] = first.maMon
+                  const maxPick = Math.max(1, Number(sl.soLuongChon || 1))
+                  const items = sl.items || []
+                  if (items.length > 0) {
+                    const arr = []
+                    for (let i = 0; i < maxPick; i += 1) {
+                      arr.push(items[i % items.length].maMon)
+                    }
+                    initSel[sl.id] = arr
+                  } else {
+                    initSel[sl.id] = []
+                  }
                 }
                 setComboSelections(initSel)
                 setPickingCombo(cmb)
@@ -2141,6 +2223,7 @@ export default function PosPage() {
               onOpenSplitBill={handleOpenSplitBill}
               onPayInvoice={handlePayInvoice}
               onFireCourse={handleFireCourse}
+              firingCourse={firingCourse}
               onSimulateVietQr={handleSimulateVietQr}
               onVoidInvoiceItem={handleVoidInvoiceItem}
               onPrintInvoice={handlePrintInvoice}
@@ -2170,6 +2253,7 @@ export default function PosPage() {
               onDismissConcurrencyBanner={() => setConcurrencyBanner(null)}
               submitting={submitting}
               paying={paying}
+              feeConfig={feeConfig}
             />
             </PosErrorBoundary>
           </div>
@@ -2515,48 +2599,96 @@ export default function PosPage() {
               </button>
             </div>
             <div className="space-y-3 max-h-80 overflow-y-auto">
-              {(pickingCombo.slots || []).map((sl) => (
-                <div key={sl.id} className="space-y-1.5">
-                  <label className="block text-xs font-extrabold uppercase text-stone-700">
-                    {sl.tenSlot} (Chọn {sl.soLuongChon || 1})
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(sl.items || []).map((it) => {
-                      const active = comboSelections[sl.id] === it.maMon
-                      return (
-                        <button
-                          key={`${sl.id}-${it.maMon}`}
-                          type="button"
-                          onClick={() => setComboSelections((prev) => ({ ...prev, [sl.id]: it.maMon }))}
-                          className={`min-h-11 px-3 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer ${
-                            active
-                              ? 'bg-purple-700 text-white border-purple-700'
-                              : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-purple-50'
-                          }`}
-                        >
-                          {it.tenMon || it.maMon} ({it.kichThuocMacDinh || 'M'})
-                        </button>
-                      )
-                    })}
+              {(pickingCombo.slots || []).map((sl) => {
+                const maxPick = Math.max(1, Number(sl.soLuongChon || 1))
+                const selectedList = Array.isArray(comboSelections[sl.id])
+                  ? comboSelections[sl.id]
+                  : comboSelections[sl.id]
+                    ? [comboSelections[sl.id]]
+                    : []
+                return (
+                  <div key={sl.id} className="space-y-1.5">
+                    <label className="block text-xs font-extrabold uppercase text-stone-700">
+                      {sl.tenSlot} (Chọn {selectedList.length}/{maxPick})
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(sl.items || []).map((it) => {
+                        const pickCount = selectedList.filter((c) => c === it.maMon).length
+                        const active = pickCount > 0
+                        return (
+                          <button
+                            key={`${sl.id}-${it.maMon}`}
+                            type="button"
+                            onClick={() =>
+                              setComboSelections((prev) => {
+                                const cur = Array.isArray(prev[sl.id])
+                                  ? prev[sl.id]
+                                  : prev[sl.id]
+                                    ? [prev[sl.id]]
+                                    : []
+                                if (maxPick === 1) {
+                                  return { ...prev, [sl.id]: [it.maMon] }
+                                }
+                                if (cur.length < maxPick) {
+                                  return { ...prev, [sl.id]: [...cur, it.maMon] }
+                                }
+                                // Nếu đã đủ maxPick: bỏ 1 lần nếu đang chọn, hoặc thay thế phần tử đầu
+                                const idx = cur.indexOf(it.maMon)
+                                if (idx >= 0) {
+                                  const next = [...cur]
+                                  next.splice(idx, 1)
+                                  return { ...prev, [sl.id]: next }
+                                }
+                                return { ...prev, [sl.id]: [...cur.slice(1), it.maMon] }
+                              })
+                            }
+                            className={`min-h-11 px-3 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer flex items-center justify-between gap-1 ${
+                              active
+                                ? 'bg-purple-700 text-white border-purple-700'
+                                : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-purple-50'
+                            }`}
+                          >
+                            <span>{it.tenMon || it.maMon} ({it.kichThuocMacDinh || 'M'})</span>
+                            {maxPick > 1 && pickCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px]">x{pickCount}</span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
             <button
               type="button"
               onClick={() => {
                 const slots = pickingCombo.slots || []
-                const count = Math.max(1, slots.length)
-                const perSlotPrice = Math.round(Number(pickingCombo.giaBanCombo || 0) / count)
+                const expandedChoices = []
+                for (const sl of slots) {
+                  const maxPick = Math.max(1, Number(sl.soLuongChon || 1))
+                  const rawSel = comboSelections[sl.id]
+                  const selList = Array.isArray(rawSel) ? rawSel : rawSel ? [rawSel] : []
+                  const effectiveCodes =
+                    selList.length > 0
+                      ? selList.slice(0, maxPick)
+                      : sl.items?.[0]?.maMon
+                        ? Array(maxPick).fill(sl.items[0].maMon)
+                        : []
+                  for (const code of effectiveCodes) {
+                    const chosen = (sl.items || []).find((i) => i.maMon === code) || sl.items?.[0]
+                    if (chosen) expandedChoices.push({ sl, chosen })
+                  }
+                }
+                const totalEntries = Math.max(1, expandedChoices.length)
+                const totalComboPrice = Number(pickingCombo.giaBanCombo || 0)
+                const perUnitPrice = Math.round(totalComboPrice / totalEntries)
                 const comboInstanceId = `CMB-${pickingCombo.maCombo}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-                slots.forEach((sl, idx) => {
-                  const chosenCode = comboSelections[sl.id] || sl.items?.[0]?.maMon
-                  const chosen = (sl.items || []).find((i) => i.maMon === chosenCode) || sl.items?.[0]
-                  if (!chosen) return
+                expandedChoices.forEach(({ sl, chosen }, idx) => {
                   const price =
-                    idx === count - 1
-                      ? Math.max(0, Number(pickingCombo.giaBanCombo || 0) - perSlotPrice * (count - 1))
-                      : perSlotPrice
+                    idx === totalEntries - 1
+                      ? Math.max(0, totalComboPrice - perUnitPrice * (totalEntries - 1))
+                      : perUnitPrice
                   addToCart({
                     maMon: chosen.maMon,
                     tenMon: `[Combo] ${chosen.tenMon || chosen.maMon}`,

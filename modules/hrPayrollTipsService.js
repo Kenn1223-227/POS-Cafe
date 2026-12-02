@@ -1,5 +1,32 @@
 'use strict';
 
+const { isValidIsoDate, parseOptionalIsoDate } = require('../src/core/dateValidation');
+
+async function writeHrAuditLog(client, auditFn, payload) {
+    if (typeof auditFn === 'function') {
+        await auditFn(client, payload);
+        return;
+    }
+    await client.query(
+        `INSERT INTO public.Audit_Logs
+            (TenantId, BranchId, MaNV, VaiTro, HanhDong, DoiTuong, MaDoiTuong, GiaTriCu, GiaTriMoi, LyDo, DiaChiIP)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11)`,
+        [
+            String(payload.tenantId),
+            payload.branchId || null,
+            String(payload.maNV || 'SYSTEM'),
+            payload.vaiTro ?? null,
+            payload.hanhDong,
+            payload.doiTuong,
+            payload.maDoiTuong !== undefined && payload.maDoiTuong !== null ? String(payload.maDoiTuong) : null,
+            payload.giaTriCu !== undefined && payload.giaTriCu !== null ? JSON.stringify(payload.giaTriCu) : null,
+            payload.giaTriMoi !== undefined && payload.giaTriMoi !== null ? JSON.stringify(payload.giaTriMoi) : null,
+            payload.lyDo || null,
+            payload.ip || null,
+        ]
+    );
+}
+
 const OT_MULTIPLIERS = {
     WEEKDAY: 1.5,
     WEEKEND: 2.0,
@@ -111,8 +138,10 @@ function calculateVietnamOvertimePay({
 
     const otPay = Math.round(rate * ot * multiplier);
     const nightBaseAllowance = Math.round(rate * night * 0.30);
+    // Điều 57 NĐ 145/2020/NĐ-CP: làm thêm ban đêm được hưởng thêm 20% tiền lương tính theo đơn giá ban ngày của ngày đó
+    // => Ngày thường: 210%; Ngày nghỉ: 270%; Ngày lễ: 390%
     const nightOtOverlapHours = Math.min(ot, night);
-    const nightOtExtraAllowance = Math.round(rate * nightOtOverlapHours * 0.20);
+    const nightOtExtraAllowance = Math.round(rate * nightOtOverlapHours * 0.20 * multiplier);
     const nightAllowance = nightBaseAllowance + nightOtExtraAllowance;
     const totalPay = otPay + nightAllowance;
 
@@ -144,13 +173,17 @@ async function createTipPoolEntry(client, {
     allocationMethod = 'BY_HOURS',
     note = null,
     createdBy = null,
+    actorVaiTro = 1,
+    ip = null,
+    ghiAuditLog = null,
     participants = [],
 }) {
     const cleanSource = String(source || 'CASH_JAR').trim().toUpperCase();
     const cleanMethod = String(allocationMethod || 'BY_HOURS').trim().toUpperCase();
     const total = Math.round(Number(totalAmount || 0));
 
-    if (!businessDate) {
+    const cleanBusinessDate = parseOptionalIsoDate(businessDate, 'businessDate', HrPayrollError);
+    if (!cleanBusinessDate) {
         throw new HrPayrollError(400, 'Thiếu ngày kinh doanh (businessDate)!', 'INVALID_DATE');
     }
     if (!VALID_TIP_SOURCES.has(cleanSource)) {
@@ -188,6 +221,10 @@ async function createTipPoolEntry(client, {
             tipPoolId: entry.id,
             participants,
             method: cleanMethod,
+            actorMaNV: createdBy,
+            actorVaiTro,
+            ip,
+            ghiAuditLog,
         });
     }
 
@@ -199,14 +236,26 @@ async function distributeAndSaveTipPool(client, {
     tipPoolId,
     participants = [],
     method = null,
+    actorMaNV = null,
+    actorVaiTro = 1,
+    ip = null,
+    ghiAuditLog = null,
 }) {
+    const cleanTenant = String(tenantId || '').trim();
     const rowRes = await client.query(
         `SELECT * FROM public.tip_pool_entries WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
-        [Number(tipPoolId), String(tenantId)]
+        [Number(tipPoolId), cleanTenant]
     );
     const entry = rowRes.rows[0];
     if (!entry) {
         throw new HrPayrollError(404, 'Không tìm thấy quỹ Tip Pool!', 'TIP_POOL_NOT_FOUND');
+    }
+    if (String(entry.status || '').toUpperCase() === 'DISTRIBUTED') {
+        throw new HrPayrollError(
+            409,
+            'Quỹ Tip Pool này đã được chia (DISTRIBUTED), không được phép chia đè lại!',
+            'TIP_POOL_ALREADY_DISTRIBUTED'
+        );
     }
 
     const usedMethod = method || entry.allocation_method || 'BY_HOURS';
@@ -215,9 +264,28 @@ async function distributeAndSaveTipPool(client, {
         throw new HrPayrollError(400, 'Danh sách nhân viên nhận tip (participants) không được rỗng!', 'EMPTY_PARTICIPANTS');
     }
 
+    // Xác thực toàn bộ nhân viên nhận tip đều thuộc Tenant
+    const participantIds = [...new Set(result.allocations.map((a) => String(a.maNV || '').trim()).filter(Boolean))];
+    const nvRes = await client.query(
+        `SELECT MaNV
+           FROM public.NhanVien
+          WHERE COALESCE(TenantId, 'DEFAULT') = $1
+            AND MaNV = ANY($2::text[])`,
+        [cleanTenant, participantIds]
+    );
+    const validStaffSet = new Set(nvRes.rows.map((r) => String(r.manv)));
+    const invalidIds = participantIds.filter((id) => !validStaffSet.has(id));
+    if (invalidIds.length > 0) {
+        throw new HrPayrollError(
+            400,
+            `Nhân viên nhận tip không hợp lệ hoặc không thuộc quán: ${invalidIds.join(', ')}!`,
+            'INVALID_TIP_PARTICIPANT'
+        );
+    }
+
     await client.query(
         `DELETE FROM public.tip_pool_distributions WHERE tip_pool_id = $1 AND tenant_id = $2`,
-        [entry.id, String(tenantId)]
+        [entry.id, cleanTenant]
     );
 
     const savedDistributions = [];
@@ -227,7 +295,7 @@ async function distributeAndSaveTipPool(client, {
                 (tenant_id, tip_pool_id, ma_nv, hours_worked, weight, allocated_amount)
              VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING *`,
-            [String(tenantId), entry.id, a.maNV, a.hoursWorked, a.weight, a.allocatedAmount]
+            [cleanTenant, entry.id, a.maNV, a.hoursWorked, a.weight, a.allocatedAmount]
         );
         savedDistributions.push(dRes.rows[0]);
     }
@@ -237,8 +305,27 @@ async function distributeAndSaveTipPool(client, {
             SET status = 'DISTRIBUTED', allocation_method = $3
           WHERE id = $1 AND tenant_id = $2
           RETURNING *`,
-        [entry.id, String(tenantId), result.method]
+        [entry.id, cleanTenant, result.method]
     );
+
+    await writeHrAuditLog(client, ghiAuditLog, {
+        tenantId: cleanTenant,
+        branchId: entry.branch_id || null,
+        maNV: actorMaNV || 'SYSTEM',
+        vaiTro: actorVaiTro,
+        hanhDong: 'TIP_POOL_DISTRIBUTED',
+        doiTuong: 'TIP_POOL_ENTRIES',
+        maDoiTuong: String(entry.id),
+        giaTriCu: { status: entry.status, totalAmount: Number(entry.total_amount || 0) },
+        giaTriMoi: {
+            status: 'DISTRIBUTED',
+            method: result.method,
+            allocatedTotal: result.allocatedTotal,
+            participants: result.allocations.map((x) => ({ maNV: x.maNV, amount: x.allocatedAmount })),
+        },
+        ip,
+        batBuoc: true,
+    });
 
     return {
         entry: updRes.rows[0],
@@ -252,6 +339,8 @@ async function distributeAndSaveTipPool(client, {
 }
 
 async function listTipPools(client, { tenantId, fromDate = null, toDate = null }) {
+    const cleanFrom = parseOptionalIsoDate(fromDate, 'fromDate', HrPayrollError);
+    const cleanTo = parseOptionalIsoDate(toDate, 'toDate', HrPayrollError);
     const entriesRes = await client.query(
         `SELECT *
            FROM public.tip_pool_entries
@@ -260,7 +349,7 @@ async function listTipPools(client, { tenantId, fromDate = null, toDate = null }
             AND ($3::date IS NULL OR business_date <= $3::date)
           ORDER BY business_date DESC, id DESC
           LIMIT 100`,
-        [String(tenantId), fromDate || null, toDate || null]
+        [String(tenantId), cleanFrom, cleanTo]
     );
     const distRes = await client.query(
         `SELECT *
@@ -286,17 +375,48 @@ async function createOvertimeLog(client, {
     dayType = 'WEEKDAY',
     otHours = 0,
     nightHours = 0,
-    baseHourlyRate,
+    baseHourlyRate: _ignoredClientRate,
     approvedBy = null,
+    actorVaiTro = 1,
+    ip = null,
+    ghiAuditLog = null,
     note = null,
 }) {
+    const cleanTenant = String(tenantId || '').trim();
     const cleanNV = String(maNV || '').trim();
-    if (!cleanNV || !workDate) {
-        throw new HrPayrollError(400, 'Thiếu mã nhân viên (maNV) hoặc ngày làm (workDate)!', 'INVALID_INPUT');
+    const cleanWorkDate = String(workDate || '').trim().slice(0, 10);
+    if (!cleanNV || !isValidIsoDate(cleanWorkDate)) {
+        throw new HrPayrollError(400, 'Thiếu mã nhân viên (maNV) hoặc ngày làm hợp lệ (YYYY-MM-DD)!', 'INVALID_INPUT');
+    }
+
+    // Luôn lấy MucLuongTheoGio từ DB theo đúng Tenant, bỏ qua baseHourlyRate do client gửi lên
+    const nvRes = await client.query(
+        `SELECT MaNV, TenNV,
+                COALESCE(
+                    NULLIF((to_jsonb(nv)->>'mucluongtheogio')::numeric, 0),
+                    NULLIF((to_jsonb(nv)->>'mucluonggio')::numeric, 0),
+                    0
+                ) AS db_hourly_rate
+           FROM public.NhanVien nv
+          WHERE COALESCE(nv.TenantId, 'DEFAULT') = $1
+            AND nv.MaNV = $2
+          LIMIT 1`,
+        [cleanTenant, cleanNV]
+    );
+    if (nvRes.rows.length === 0) {
+        throw new HrPayrollError(404, `Không tìm thấy nhân viên ${cleanNV} thuộc quán này!`, 'STAFF_NOT_FOUND');
+    }
+    const dbHourlyRate = Math.max(0, Number(nvRes.rows[0].db_hourly_rate || 0));
+    if (!(dbHourlyRate > 0)) {
+        throw new HrPayrollError(
+            400,
+            `Nhân viên ${cleanNV} chưa được cấu hình đơn giá lương theo giờ trong hồ sơ nhân sự!`,
+            'MISSING_DB_HOURLY_RATE'
+        );
     }
 
     const calc = calculateVietnamOvertimePay({
-        baseHourlyRate,
+        baseHourlyRate: dbHourlyRate,
         otHours,
         dayType,
         nightHours,
@@ -309,10 +429,10 @@ async function createOvertimeLog(client, {
          VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING *`,
         [
-            String(tenantId),
+            cleanTenant,
             branchId ? String(branchId) : null,
             cleanNV,
-            workDate,
+            cleanWorkDate,
             calc.dayType,
             calc.otHours,
             calc.nightHours,
@@ -324,10 +444,37 @@ async function createOvertimeLog(client, {
             note ? String(note) : null,
         ]
     );
-    return { log: res.rows[0], breakdown: calc };
+    const createdLog = res.rows[0];
+
+    await writeHrAuditLog(client, ghiAuditLog, {
+        tenantId: cleanTenant,
+        branchId: branchId ? String(branchId) : null,
+        maNV: approvedBy || 'SYSTEM',
+        vaiTro: actorVaiTro,
+        hanhDong: 'OVERTIME_LOG_CREATED',
+        doiTuong: 'PAYROLL_OT_LOGS',
+        maDoiTuong: String(createdLog.id),
+        giaTriMoi: {
+            maNV: cleanNV,
+            workDate: cleanWorkDate,
+            dayType: calc.dayType,
+            otHours: calc.otHours,
+            nightHours: calc.nightHours,
+            baseHourlyRate: calc.baseHourlyRate,
+            otPay: calc.otPay,
+            nightAllowance: calc.nightAllowance,
+            totalPay: calc.totalPay,
+        },
+        ip,
+        batBuoc: true,
+    });
+
+    return { log: createdLog, breakdown: calc };
 }
 
 async function listOvertimeLogs(client, { tenantId, fromDate = null, toDate = null, maNV = null }) {
+    const cleanFrom = parseOptionalIsoDate(fromDate, 'fromDate', HrPayrollError);
+    const cleanTo = parseOptionalIsoDate(toDate, 'toDate', HrPayrollError);
     const res = await client.query(
         `SELECT *
            FROM public.payroll_ot_logs
@@ -337,7 +484,7 @@ async function listOvertimeLogs(client, { tenantId, fromDate = null, toDate = nu
             AND ($4::text IS NULL OR ma_nv = $4)
           ORDER BY work_date DESC, id DESC
           LIMIT 200`,
-        [String(tenantId), fromDate || null, toDate || null, maNV ? String(maNV) : null]
+        [String(tenantId), cleanFrom, cleanTo, maNV ? String(maNV) : null]
     );
     return res.rows;
 }
@@ -352,7 +499,9 @@ async function getHourlySalesVsLabor(client, {
     fromDate,
     toDate = null,
 }) {
-    const startDay = fromDate || new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    const cleanFrom = parseOptionalIsoDate(fromDate, 'fromDate', HrPayrollError);
+    const cleanTo = parseOptionalIsoDate(toDate, 'toDate', HrPayrollError);
+    const startDay = cleanFrom || new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
     const endDay = toDate || startDay;
     const cleanBranch = branchId ? String(branchId).trim() : null;
 
@@ -397,7 +546,11 @@ async function getHourlySalesVsLabor(client, {
         const laborRes = await client.query(
             `SELECT COALESCE(cc.manv, pc.manv) AS manv,
                     COALESCE(cc.giovaothucte, cc.thoigiancheckin) AS check_in,
-                    COALESCE(cc.giorathucte, cc.thoigiancheckout, now()) AS check_out,
+                    COALESCE(
+                        cc.giorathucte,
+                        cc.thoigiancheckout,
+                        LEAST(now(), COALESCE(cc.giovaothucte, cc.thoigiancheckin) + interval '12 hours')
+                    ) AS check_out,
                     COALESCE(
                         NULLIF((to_jsonb(nv)->>'mucluongtheogio')::numeric, 0),
                         NULLIF((to_jsonb(nv)->>'mucluonggio')::numeric, 0),
@@ -409,10 +562,15 @@ async function getHourlySalesVsLabor(client, {
                  ON nv.manv = COALESCE(cc.manv, pc.manv)
                 AND COALESCE(nv.tenantid, 'DEFAULT') = COALESCE(pc.tenantid, 'DEFAULT')
               WHERE COALESCE(pc.tenantid, 'DEFAULT') = $1
+                AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(cc)->>'branchid', ''), NULLIF(to_jsonb(pc)->>'branchid', ''), NULLIF(to_jsonb(nv)->>'branchid', ''), 'DEFAULT') = $4)
                 AND COALESCE(cc.giovaothucte, cc.thoigiancheckin) IS NOT NULL
                 AND COALESCE(cc.giovaothucte, cc.thoigiancheckin) <= $3::timestamptz
-                AND COALESCE(cc.giorathucte, cc.thoigiancheckout, now()) >= $2::timestamptz`,
-            [String(tenantId), new Date(rangeStartMs).toISOString(), new Date(rangeEndMs).toISOString()]
+                AND COALESCE(
+                    cc.giorathucte,
+                    cc.thoigiancheckout,
+                    LEAST(now(), COALESCE(cc.giovaothucte, cc.thoigiancheckin) + interval '12 hours')
+                ) >= $2::timestamptz`,
+            [String(tenantId), new Date(rangeStartMs).toISOString(), new Date(rangeEndMs).toISOString(), cleanBranch]
         );
         await client.query('RELEASE SAVEPOINT sp_hourly_labor');
 

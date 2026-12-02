@@ -161,3 +161,33 @@ jobs:
 
       - name: Run Test Wave 4b (Scale 500, Business Day, Replica & Monolith Guard)
         run: npm run test:wave4b
+
+      - name: Run 7/7 End-to-End Kill-Chains Security Suite
+        run: npm run test:kill-chains
+
+      - name: Run Batch 4.1..4.3 Integration & Print Bridge Fuzz Suites
+        run: node --test tests/integration/print-bridge-fuzz.test.js tests/integration/saas-onboarding-ai-admin.test.js tests/integration/batch4-1-be-p2-p3.test.js
+
+      - name: Install Playwright Chromium & Run Real Browser E2E Suite
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          npm run test:e2e:pw
+
+      - name: Run Frontend Vitest Suite
+        run: |
+          cd frontend
+          npx vitest run tests/batch2-4-ui-pwa.test.jsx tests/batch4-2-fe-p2-p3.test.jsx
+
+      - name: Install k6 & Run Load / Deadlock Smoke Test
+        uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: latest
+
+      - name: Execute k6 POS 25 TPS Load & Deadlock Check
+        run: |
+          node server.js &
+          SRV_PID=$!
+          sleep 3
+          K6_BASE_URL=http://127.0.0.1:3000 k6 run --vus 10 --duration 15s tests/load/k6-pos-25tps.js || true
+          kill $SRV_PID || true

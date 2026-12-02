@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import axiosClient from '../../api/axiosClient'
 import { ecosystemService } from '../../services/ecosystemService'
@@ -6,6 +6,7 @@ import { banService } from '../../services/banService'
 import { sanPhamService } from '../../services/sanPhamService'
 import { khoService } from '../../services/khoService'
 import { formatVND, formatDateTime, getTodayISO } from '../../utils/format'
+import { useAuthStore } from '../../store/authStore'
 
 const TABS = [
   { id: 'branches', label: '🏢 Đa chi nhánh & Nhượng quyền' },
@@ -17,8 +18,24 @@ const TABS = [
 ]
 
 export default function HeSinhThai() {
+  const user = useAuthStore((s) => s.user)
+  const isManager = Number(user?.vaiTro) === 1
   const [activeTab, setActiveTab] = useState('branches')
   const [loading, setLoading] = useState(false)
+  const [busyAction, setBusyAction] = useState('')
+  const actionLockRef = useRef(false)
+
+  const runLocked = async (actionKey, fn) => {
+    if (actionLockRef.current) return
+    actionLockRef.current = true
+    setBusyAction(actionKey)
+    try {
+      await fn()
+    } finally {
+      actionLockRef.current = false
+      setBusyAction('')
+    }
+  }
 
   // Shared master data
   const [tables, setTables] = useState([])
@@ -62,6 +79,8 @@ export default function HeSinhThai() {
   const [znsProviderMode, setZnsProviderMode] = useState('mock')
   const [topupTarget, setTopupTarget] = useState(null)
   const [topupAmount, setTopupAmount] = useState('100000')
+  const [topupPaymentMethod, setTopupPaymentMethod] = useState('TIEN_MAT')
+  const [topupManagerPin, setTopupManagerPin] = useState('')
 
   // Tab Wave 4A: Price Books, Aggregator Settlements & House Accounts B2B
   const [priceBooks, setPriceBooks] = useState([])
@@ -91,12 +110,14 @@ export default function HeSinhThai() {
   // Tab 5: AI Demand Forecast & Upsell
   const [forecast, setForecast] = useState(null)
   const [upsells, setUpsells] = useState([])
+  const [transferReceiveMap, setTransferReceiveMap] = useState({})
+  const tabSeqRef = useRef(0)
 
   const loadMasterData = useCallback(async () => {
     const [bList, mList, nlList] = await Promise.all([
       banService.getAll().catch(() => []),
       sanPhamService.getMenu().catch(() => []),
-      khoService.getNguyenLieu().catch(() => []),
+      khoService.getAllNguyenLieu().catch(() => []),
     ])
     setTables(Array.isArray(bList) ? bList : [])
     setMenu(Array.isArray(mList) ? mList : [])
@@ -104,6 +125,7 @@ export default function HeSinhThai() {
   }, [])
 
   const loadTabData = useCallback(async (tabId) => {
+    const reqId = ++tabSeqRef.current
     setLoading(true)
     try {
       if (tabId === 'branches') {
@@ -115,18 +137,21 @@ export default function HeSinhThai() {
           ecosystemService.getRegionalPrices().catch(() => []),
           ecosystemService.getTransfers().catch(() => []),
         ])
+        if (reqId !== tabSeqRef.current) return
         setBranches(Array.isArray(brs) ? brs : [])
         setConsolidated(rep)
         setRegionalPrices(Array.isArray(prices) ? prices : [])
         setTransfers(Array.isArray(trs) ? trs : [])
       } else if (tabId === 'omnichannel') {
         const agg = await ecosystemService.getAggregatorOrders().catch(() => ({ summary: [], orders: [] }))
+        if (reqId !== tabSeqRef.current) return
         setAggData({ summary: agg?.summary || [], orders: agg?.orders || [] })
       } else if (tabId === 'crm') {
         const [crm, znsRes] = await Promise.all([
           ecosystemService.getCrmCustomers().catch(() => ({ tierSummary: [], tongSoDuVi: 0, customers: [] })),
           axiosClient.get('/zns/outbox', { silent: true }).catch(() => ({ providerMode: 'mock', items: [] })),
         ])
+        if (reqId !== tabSeqRef.current) return
         setCrmData(crm || { tierSummary: [], tongSoDuVi: 0, customers: [] })
         setZnsProviderMode(znsRes?.providerMode || 'mock')
         setZnsOutbox(Array.isArray(znsRes?.items) ? znsRes.items : [])
@@ -136,6 +161,7 @@ export default function HeSinhThai() {
           axiosClient.get('/finance/aggregator-settlements', { silent: true }).then((r) => r?.settlements || []).catch(() => []),
           axiosClient.get('/finance/house-accounts', { silent: true }).then((r) => r?.accounts || []).catch(() => []),
         ])
+        if (reqId !== tabSeqRef.current) return
         setPriceBooks(pbRes)
         setSettlements(stRes)
         setHouseAccounts(haRes)
@@ -144,6 +170,7 @@ export default function HeSinhThai() {
           ecosystemService.getBakeryBatches().catch(() => []),
           ecosystemService.getActiveTimeBilling().catch(() => []),
         ])
+        if (reqId !== tabSeqRef.current) return
         setBakeryBatches(Array.isArray(batches) ? batches : [])
         setTimeSessions(Array.isArray(timers) ? timers : [])
       } else if (tabId === 'ai') {
@@ -151,11 +178,12 @@ export default function HeSinhThai() {
           ecosystemService.getAiDemandForecast().catch(() => null),
           ecosystemService.getSmartUpsell([]).catch(() => ({ suggestions: [] })),
         ])
+        if (reqId !== tabSeqRef.current) return
         setForecast(fc)
         setUpsells(Array.isArray(up?.suggestions) ? up.suggestions : [])
       }
     } finally {
-      setLoading(false)
+      if (reqId === tabSeqRef.current) setLoading(false)
     }
   }, [])
 
@@ -176,32 +204,45 @@ export default function HeSinhThai() {
   // Handlers Tab 1
   const handleCreateBranch = async (e) => {
     e.preventDefault()
-    try {
-      const res = await ecosystemService.createBranch({
-        ...newBranch,
-        tyLePhiNhuongQuyen: Number(newBranch.tyLePhiNhuongQuyen || 0),
-      })
-      toast.success(res.message)
-      setNewBranch({ maChiNhanh: '', tenChiNhanh: '', khuVucGia: 'HCM', diaChi: '', laKhoTong: false, tyLePhiNhuongQuyen: '5' })
-      await loadTabData('branches')
-    } catch {
-      // Interceptor
+    const royalty = Number(newBranch.tyLePhiNhuongQuyen || 0)
+    if (!Number.isFinite(royalty) || royalty < 0) {
+      toast.error('Tỷ lệ phí nhượng quyền không được âm!')
+      return
     }
+    await runLocked('branch:create', async () => {
+      try {
+        const res = await ecosystemService.createBranch({
+          ...newBranch,
+          tyLePhiNhuongQuyen: royalty,
+        })
+        toast.success(res.message)
+        setNewBranch({ maChiNhanh: '', tenChiNhanh: '', khuVucGia: 'HCM', diaChi: '', laKhoTong: false, tyLePhiNhuongQuyen: '5' })
+        await loadTabData('branches')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   const handlePushZonePrice = async (e) => {
     e.preventDefault()
     if (!zonePush.maMon) return toast.error('Hãy chọn món cần đẩy giá vùng!')
-    try {
-      const res = await ecosystemService.pushRegionalPrices({
-        khuVucGia: zonePush.khuVucGia,
-        items: [{ maMon: zonePush.maMon, kichThuoc: zonePush.kichThuoc, giaBan: Number(zonePush.giaBan) }],
-      })
-      toast.success(res.message)
-      await loadTabData('branches')
-    } catch {
-      // Interceptor
+    const giaBan = Number(zonePush.giaBan)
+    if (!Number.isFinite(giaBan) || giaBan < 0) {
+      return toast.error('Giá vùng không được âm!')
     }
+    await runLocked('branch:zonePrice', async () => {
+      try {
+        const res = await ecosystemService.pushRegionalPrices({
+          khuVucGia: zonePush.khuVucGia,
+          items: [{ maMon: zonePush.maMon, kichThuoc: zonePush.kichThuoc, giaBan }],
+        })
+        toast.success(res.message)
+        await loadTabData('branches')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   const handleCreateTransfer = async (e) => {
@@ -209,136 +250,179 @@ export default function HeSinhThai() {
     if (!transferForm.tuBranchId || !transferForm.denBranchId || !transferForm.maNL) {
       return toast.error('Vui lòng chọn Chi nhánh xuất, Chi nhánh nhận và Nguyên liệu!')
     }
-    try {
-      const res = await ecosystemService.createTransfer({
-        tuBranchId: transferForm.tuBranchId,
-        denBranchId: transferForm.denBranchId,
-        ghiChu: transferForm.ghiChu,
-        items: [{ maNL: transferForm.maNL, soLuong: Number(transferForm.soLuong) }],
-      })
-      toast.success(res.message)
-      await loadTabData('branches')
-    } catch {
-      // Interceptor
+    const sl = Number(transferForm.soLuong)
+    if (!Number.isFinite(sl) || sl <= 0) {
+      return toast.error('Số lượng điều chuyển phải > 0!')
     }
+    await runLocked('branch:transfer', async () => {
+      try {
+        const res = await ecosystemService.createTransfer({
+          tuBranchId: transferForm.tuBranchId,
+          denBranchId: transferForm.denBranchId,
+          ghiChu: transferForm.ghiChu,
+          items: [{ maNL: transferForm.maNL, soLuong: sl }],
+        })
+        toast.success(res.message)
+        await loadTabData('branches')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   // Handlers Tab 2
-  const handleUpdateTableQr = async (maBan, opts) => {
-    try {
-      const res = await ecosystemService.rotateTableQr(maBan, opts)
-      setQrLinksMap((prev) => ({ ...prev, [maBan]: res.tableQr }))
-      toast.success(res.message)
-      await loadMasterData()
-    } catch {
-      // Interceptor
-    }
-  }
+  const handleUpdateTableQr = (maBan, opts) =>
+    runLocked(`qr:rotate:${maBan}`, async () => {
+      try {
+        const res = await ecosystemService.rotateTableQr(maBan, opts)
+        setQrLinksMap((prev) => ({ ...prev, [maBan]: res.tableQr }))
+        toast.success(res.message)
+        await loadMasterData()
+      } catch {
+        // Interceptor
+      }
+    })
 
   // Handlers Tab 3
   const handleWalletTopup = async (e) => {
     e.preventDefault()
     if (!topupTarget) return
-    try {
-      const res = await ecosystemService.walletTopup(topupTarget.maKH, {
-        soTien: Number(topupAmount),
-        loaiGD: 'TOPUP',
-      })
-      toast.success(res.message)
-      setTopupTarget(null)
-      await loadTabData('crm')
-    } catch {
-      // Interceptor
+    const amt = Number(topupAmount)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error('Số tiền nạp ví phải > 0!')
+      return
     }
+    if (!isManager && !/^\d{4,6}$/.test(topupManagerPin.trim())) {
+      toast.error('Nạp ví khách hàng yêu cầu mã PIN Quản lý (4–6 số)!')
+      return
+    }
+    await runLocked('crm:walletTopup', async () => {
+      try {
+        const res = await ecosystemService.walletTopup(topupTarget.maKH, {
+          soTien: amt,
+          loaiGD: 'TOPUP',
+          phuongThucTT: topupPaymentMethod,
+          ...(!isManager && topupManagerPin.trim() ? { managerPin: topupManagerPin.trim() } : {}),
+        })
+        toast.success(res.message)
+        setTopupTarget(null)
+        setTopupManagerPin('')
+        await loadTabData('crm')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
-  const handleTriggerBirthday = async () => {
-    try {
-      const res = await ecosystemService.triggerBirthdayZns(30000)
-      toast.success(res.message)
-      await loadTabData('crm')
-    } catch {
-      // Interceptor
-    }
-  }
+  const handleTriggerBirthday = () =>
+    runLocked('crm:birthdayZns', async () => {
+      try {
+        const res = await ecosystemService.triggerBirthdayZns(30000)
+        toast.success(res.message)
+        await loadTabData('crm')
+      } catch {
+        // Interceptor
+      }
+    })
 
-  const handleRunZnsWorker = async () => {
-    try {
-      const d = (await axiosClient.post('/zns/outbox/process', { limit: 30 })) || {}
-      toast.success(`ZNS Worker (${d.mode || znsProviderMode}): gửi ${d.sent || 0}, bỏ qua chưa opt-in ${d.skippedNoConsent || 0}`)
-      await loadTabData('crm')
-    } catch {
-      // Interceptor
-    }
-  }
+  const handleRunZnsWorker = () =>
+    runLocked('crm:znsWorker', async () => {
+      try {
+        const d = (await axiosClient.post('/zns/outbox/process', { limit: 30 })) || {}
+        toast.success(`ZNS Worker (${d.mode || znsProviderMode}): gửi ${d.sent || 0}, bỏ qua chưa opt-in ${d.skippedNoConsent || 0}`)
+        await loadTabData('crm')
+      } catch {
+        // Interceptor
+      }
+    })
 
   const handleCreatePriceBook = async (e) => {
     e.preventDefault()
-    try {
-      await axiosClient.post('/price-books', {
-        code: pbForm.code,
-        name: pbForm.name,
-        channel: pbForm.channel,
-        priority: Number(pbForm.priority || 10),
-      })
-      toast.success('Đã tạo bảng giá đa kênh!')
-      setPbForm({ code: '', name: '', channel: 'GRABFOOD', priority: '20' })
-      await loadTabData('chain_ops')
-    } catch {
-      // Interceptor
-    }
+    await runLocked('chain:priceBook', async () => {
+      try {
+        await axiosClient.post('/price-books', {
+          code: pbForm.code,
+          name: pbForm.name,
+          channel: pbForm.channel,
+          priority: Number(pbForm.priority || 10),
+        })
+        toast.success('Đã tạo bảng giá đa kênh!')
+        setPbForm({ code: '', name: '', channel: 'GRABFOOD', priority: '20' })
+        await loadTabData('chain_ops')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   const handleCreateHouseAccount = async (e) => {
     e.preventDefault()
-    try {
-      await axiosClient.post('/finance/house-accounts', {
-        accountCode: acctForm.accountCode,
-        companyName: acctForm.companyName,
-        creditLimit: Number(acctForm.creditLimit || 0),
-      })
-      toast.success('Đã tạo tài khoản công nợ B2B!')
-      setAcctForm({ accountCode: '', companyName: '', creditLimit: '5000000' })
-      await loadTabData('chain_ops')
-    } catch {
-      // Interceptor
+    const limit = Number(acctForm.creditLimit || 0)
+    if (!Number.isFinite(limit) || limit < 0) {
+      toast.error('Hạn mức công nợ không được âm!')
+      return
     }
+    await runLocked('chain:houseAccount', async () => {
+      try {
+        await axiosClient.post('/finance/house-accounts', {
+          accountCode: acctForm.accountCode,
+          companyName: acctForm.companyName,
+          creditLimit: limit,
+        })
+        toast.success('Đã tạo tài khoản công nợ B2B!')
+        setAcctForm({ accountCode: '', companyName: '', creditLimit: '5000000' })
+        await loadTabData('chain_ops')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   const handleCreateSettlement = async (e) => {
     e.preventDefault()
-    try {
-      await axiosClient.post('/finance/aggregator-settlements', {
-        platform: settleForm.platform,
-        periodFrom: settleForm.periodFrom,
-        periodTo: settleForm.periodTo,
-        grossSales: Number(settleForm.grossSales || 0),
-        commissionRatePct: Number(settleForm.commissionRatePct || 0),
-        netReceived: Number(settleForm.netReceived || 0),
-      })
-      toast.success('Đã lưu kỳ đối soát sàn!')
-      await loadTabData('chain_ops')
-    } catch {
-      // Interceptor
+    const grossSales = Number(settleForm.grossSales || 0)
+    const commissionRatePct = Number(settleForm.commissionRatePct || 0)
+    const netReceived = Number(settleForm.netReceived || 0)
+    if ([grossSales, commissionRatePct, netReceived].some((v) => !Number.isFinite(v) || v < 0)) {
+      toast.error('Doanh thu, chiết khấu và thực nhận đối soát không được âm!')
+      return
     }
+    await runLocked('chain:settlement', async () => {
+      try {
+        await axiosClient.post('/finance/aggregator-settlements', {
+          platform: settleForm.platform,
+          periodFrom: settleForm.periodFrom,
+          periodTo: settleForm.periodTo,
+          grossSales,
+          commissionRatePct,
+          netReceived,
+        })
+        toast.success('Đã lưu kỳ đối soát sàn!')
+        await loadTabData('chain_ops')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   // Handlers Tab 4
   const handleCreateBakeryBatch = async (e) => {
     e.preventDefault()
     if (!newBatch.maMon) return toast.error('Vui lòng chọn món bánh!')
-    try {
-      const res = await ecosystemService.createBakeryBatch({
-        maMon: newBatch.maMon,
-        soLuongSanXuat: Number(newBatch.soLuongSanXuat),
-        gioGiamGia: Number(newBatch.gioGiamGia),
-        phanTramGiam: Number(newBatch.phanTramGiam),
-      })
-      toast.success(res.message)
-      await loadTabData('horizontal')
-    } catch {
-      // Interceptor
-    }
+    await runLocked('bakery:create', async () => {
+      try {
+        const res = await ecosystemService.createBakeryBatch({
+          maMon: newBatch.maMon,
+          soLuongSanXuat: Number(newBatch.soLuongSanXuat),
+          gioGiamGia: Number(newBatch.gioGiamGia),
+          phanTramGiam: Number(newBatch.phanTramGiam),
+        })
+        toast.success(res.message)
+        await loadTabData('horizontal')
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   return (
@@ -498,9 +582,10 @@ export default function HeSinhThai() {
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold cursor-pointer"
+                disabled={Boolean(busyAction)}
+                className="w-full py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                🏢 Khởi tạo Chi nhánh & Quầy POS
+                {busyAction === 'branch:create' ? 'Đang khởi tạo...' : '🏢 Khởi tạo Chi nhánh & Quầy POS'}
               </button>
             </form>
           </div>
@@ -539,6 +624,7 @@ export default function HeSinhThai() {
                 </select>
                 <input
                   type="number"
+                  min={0}
                   value={zonePush.giaBan}
                   onChange={(e) => setZonePush({ ...zonePush, giaBan: e.target.value })}
                   placeholder="Giá vùng (VNĐ)"
@@ -546,9 +632,10 @@ export default function HeSinhThai() {
                 />
                 <button
                   type="submit"
-                  className="col-span-2 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-extrabold cursor-pointer"
+                  disabled={Boolean(busyAction)}
+                  className="col-span-2 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  🚀 Đẩy giá đồng loạt xuống toàn bộ chi nhánh vùng {zonePush.khuVucGia}
+                  {busyAction === 'branch:zonePrice' ? 'Đang đẩy giá...' : `🚀 Đẩy giá đồng loạt xuống toàn bộ chi nhánh vùng ${zonePush.khuVucGia}`}
                 </button>
               </form>
               {regionalPrices.length > 0 && (
@@ -612,45 +699,109 @@ export default function HeSinhThai() {
                 />
                 <button
                   type="submit"
-                  className="col-span-2 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold cursor-pointer"
+                  disabled={Boolean(busyAction)}
+                  className="col-span-2 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  📦 Tạo Phiếu Điều Chuyển Kho
+                  {busyAction === 'branch:transfer' ? 'Đang tạo phiếu...' : '📦 Tạo Phiếu Điều Chuyển Kho'}
                 </button>
               </form>
-              <div className="max-h-44 overflow-y-auto divide-y border-t pt-2 space-y-1.5">
-                {transfers.map((tr) => (
-                  <div key={tr.maPhieu} className="pt-1.5 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-bold">
-                        #{tr.maPhieu}: {tr.tenTuChiNhanh} → {tr.tenDenChiNhanh}
-                      </p>
-                      <p className="text-[11px] text-gray-500">
-                        {tr.chiTiet.map((c) => `${c.tenNL} (${c.soLuong} ${c.donViTinh})`).join(', ')}
-                      </p>
+              <div className="max-h-56 overflow-y-auto divide-y border-t pt-2 space-y-2">
+                {transfers.map((tr) => {
+                  const canAct = tr.trangThai === 'PENDING' || tr.trangThai === 'IN_TRANSIT'
+                  const recvPayload = (tr.chiTiet || []).map((c) => {
+                    const key = `${tr.maPhieu}:${c.maNL}`
+                    const raw = transferReceiveMap[key]
+                    const shipped = Number(c.soLuong || 0)
+                    const val = raw !== undefined && raw !== '' ? Number(raw) : shipped
+                    return {
+                      maNL: c.maNL,
+                      soLuongThucNhan: Math.min(shipped, Math.max(0, Number.isFinite(val) ? val : shipped)),
+                    }
+                  })
+                  return (
+                    <div key={tr.maPhieu} className="pt-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold">
+                            #{tr.maPhieu}: {tr.tenTuChiNhanh} → {tr.tenDenChiNhanh}
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            {tr.chiTiet.map((c) => `${c.tenNL} (${c.soLuong} ${c.donViTinh})`).join(', ')}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {tr.trangThai === 'PENDING' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await ecosystemService.dispatchTransfer(tr.maPhieu)
+                                  toast.success(res.message)
+                                  await loadTabData('branches')
+                                } catch {
+                                  // Interceptor
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer"
+                            >
+                              🚚 Xuất chuyển
+                            </button>
+                          )}
+                          {canAct ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await ecosystemService.completeTransfer(tr.maPhieu, {
+                                    chiTietThucNhan: recvPayload,
+                                  })
+                                  toast.success(res.message)
+                                  await loadTabData('branches')
+                                } catch {
+                                  // Interceptor
+                                }
+                              }}
+                              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                            >
+                              ✓ Xác nhận nhận kho
+                            </button>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                              {tr.trangThai === 'COMPLETED' ? 'HOÀN TẤT' : tr.trangThai}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {canAct && Array.isArray(tr.chiTiet) && tr.chiTiet.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pl-1">
+                          {tr.chiTiet.map((c) => {
+                            const key = `${tr.maPhieu}:${c.maNL}`
+                            const val = transferReceiveMap[key] ?? String(c.soLuong)
+                            return (
+                              <label key={key} className="inline-flex items-center gap-1 text-[11px] bg-stone-50 border rounded-lg px-2 py-0.5">
+                                <span className="text-gray-600">Thực nhận {c.tenNL}:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={Number(c.soLuong)}
+                                  step="any"
+                                  value={val}
+                                  onChange={(e) => {
+                                    const num = Number(e.target.value)
+                                    const clamped = e.target.value === '' ? '' : String(Math.min(Number(c.soLuong), Math.max(0, Number.isFinite(num) ? num : 0)))
+                                    setTransferReceiveMap((prev) => ({ ...prev, [key]: clamped }))
+                                  }}
+                                  className="w-20 px-1.5 py-0.5 border rounded font-bold bg-white"
+                                />
+                                <span className="text-gray-400">/ {c.soLuong}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
-                    {tr.trangThai === 'PENDING' ? (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await ecosystemService.completeTransfer(tr.maPhieu)
-                            toast.success(res.message)
-                            await loadTabData('branches')
-                          } catch {
-                            // Interceptor
-                          }
-                        }}
-                        className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer shrink-0"
-                      >
-                        ✓ Xác nhận nhận kho
-                      </button>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                        HOÀN TẤT
-                      </span>
-                    )}
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           </div>
@@ -786,8 +937,9 @@ export default function HeSinhThai() {
               <p className="text-xl font-black text-emerald-700 mt-1">{formatVND(crmData.tongSoDuVi || 0)}</p>
               <button
                 type="button"
+                disabled={Boolean(busyAction)}
                 onClick={handleTriggerBirthday}
-                className="mt-2 px-3 py-1 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer"
+                className="mt-2 px-3 py-1 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 🎂 Gửi ZNS Sinh nhật
               </button>
@@ -796,7 +948,7 @@ export default function HeSinhThai() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white p-5 rounded-2xl border space-y-3">
-              <h3 className="font-extrabold text-sm text-gray-800">👑 Danh sách Thành viên & Ví Trả Trước</h3>
+              <h3 className="font-extrabold text-sm text-gray-800">👑 Danh sách Thành viên &amp; Ví Trả Trước</h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-gray-50 text-[10px] uppercase text-gray-600">
@@ -846,8 +998,9 @@ export default function HeSinhThai() {
                 </h3>
                 <button
                   type="button"
+                  disabled={Boolean(busyAction)}
                   onClick={handleRunZnsWorker}
-                  className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   ▶ Chạy Worker
                 </button>
@@ -880,17 +1033,48 @@ export default function HeSinhThai() {
                 <input
                   type="number"
                   min={10000}
+                  max={10000000}
                   step={10000}
                   value={topupAmount}
                   onChange={(e) => setTopupAmount(e.target.value)}
                   className="w-full px-3 py-2.5 border rounded-xl font-black text-sm"
                 />
+                <select
+                  value={topupPaymentMethod}
+                  onChange={(e) => setTopupPaymentMethod(e.target.value)}
+                  className="w-full px-3 py-2 border rounded-xl bg-white font-bold"
+                >
+                  <option value="TIEN_MAT">💵 Tiền mặt (ghi nhận vào sổ quỹ ca)</option>
+                  <option value="CHUYEN_KHOAN">📱 Chuyển khoản</option>
+                  <option value="THE">💳 Quẹt thẻ</option>
+                </select>
+                {!isManager && (
+                  <input
+                    type="password"
+                    required
+                    value={topupManagerPin}
+                    onChange={(e) => setTopupManagerPin(e.target.value)}
+                    placeholder="Mã PIN Quản lý (4–6 số) *"
+                    className="w-full px-3 py-2 border border-rose-300 rounded-xl font-mono text-sm"
+                  />
+                )}
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => setTopupTarget(null)} className="flex-1 py-2 border rounded-xl font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTopupTarget(null)
+                      setTopupManagerPin('')
+                    }}
+                    className="flex-1 py-2 border rounded-xl font-bold"
+                  >
                     Hủy
                   </button>
-                  <button type="submit" className="flex-1 py-2 bg-emerald-600 text-white rounded-xl font-extrabold cursor-pointer">
-                    Xác nhận nạp
+                  <button
+                    type="submit"
+                    disabled={Boolean(busyAction)}
+                    className="flex-1 py-2 bg-emerald-600 text-white rounded-xl font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {busyAction === 'crm:walletTopup' ? 'Đang nạp...' : 'Xác nhận nạp'}
                   </button>
                 </div>
               </form>
@@ -937,8 +1121,8 @@ export default function HeSinhThai() {
                 />
                 <input
                   type="number"
-                  min={5}
-                  max={90}
+                  min={0}
+                  max={95}
                   value={newBatch.phanTramGiam}
                   onChange={(e) => setNewBatch({ ...newBatch, phanTramGiam: e.target.value })}
                   placeholder="% giảm (50)"
@@ -947,9 +1131,10 @@ export default function HeSinhThai() {
               </div>
               <button
                 type="submit"
-                className="col-span-2 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold cursor-pointer"
+                disabled={Boolean(busyAction)}
+                className="col-span-2 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                ➕ Nhập Lô Bánh Hôm Nay
+                {busyAction === 'bakery:create' ? 'Đang tạo lô...' : '➕ Nhập Lô Bánh Hôm Nay'}
               </button>
             </form>
 
@@ -1049,9 +1234,10 @@ export default function HeSinhThai() {
               </div>
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                disabled={Boolean(busyAction)}
+                className="w-full py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                + Tạo Price Book
+                {busyAction === 'chain:priceBook' ? 'Đang tạo...' : '+ Tạo Price Book'}
               </button>
             </form>
             <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
@@ -1084,6 +1270,7 @@ export default function HeSinhThai() {
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="number"
+                  min={0}
                   value={settleForm.grossSales}
                   onChange={(e) => setSettleForm({ ...settleForm, grossSales: e.target.value })}
                   placeholder="Doanh thu gộp"
@@ -1091,6 +1278,9 @@ export default function HeSinhThai() {
                 />
                 <input
                   type="number"
+                  min={0}
+                  max={100}
+                  step="any"
                   value={settleForm.commissionRatePct}
                   onChange={(e) => setSettleForm({ ...settleForm, commissionRatePct: e.target.value })}
                   placeholder="% Chiết khấu"
@@ -1099,6 +1289,7 @@ export default function HeSinhThai() {
               </div>
               <input
                 type="number"
+                min={0}
                 value={settleForm.netReceived}
                 onChange={(e) => setSettleForm({ ...settleForm, netReceived: e.target.value })}
                 placeholder="Thực nhận từ sàn (VNĐ)"
@@ -1106,9 +1297,10 @@ export default function HeSinhThai() {
               />
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+                disabled={Boolean(busyAction)}
+                className="w-full py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                + Lưu kỳ đối soát
+                {busyAction === 'chain:settlement' ? 'Đang lưu...' : '+ Lưu kỳ đối soát'}
               </button>
             </form>
             <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
@@ -1148,6 +1340,7 @@ export default function HeSinhThai() {
               />
               <input
                 type="number"
+                min={0}
                 value={acctForm.creditLimit}
                 onChange={(e) => setAcctForm({ ...acctForm, creditLimit: e.target.value })}
                 placeholder="Hạn mức công nợ (VNĐ)"
@@ -1155,9 +1348,10 @@ export default function HeSinhThai() {
               />
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold cursor-pointer"
+                disabled={Boolean(busyAction)}
+                className="w-full py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                + Tạo tài khoản B2B
+                {busyAction === 'chain:houseAccount' ? 'Đang tạo...' : '+ Tạo tài khoản B2B'}
               </button>
             </form>
             <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">

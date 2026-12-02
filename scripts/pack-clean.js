@@ -25,8 +25,10 @@ const EXCLUDED_DIRS = new Set([
 
 const EXCLUDED_FILES = new Set([
     '.env',
+    '.env.test',
     'bridge-config.json',
     'lan-orders.json',
+    'spool-queue.json',
 ]);
 
 const EXCLUDED_EXTS = new Set(['.zip', '.log', '.gz']);

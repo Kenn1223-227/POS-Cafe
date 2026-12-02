@@ -61,8 +61,15 @@ export const caService = {
     axiosClient.get('/vietqr/unmatched', { params: { minutes } }),
   matchUnmatchedVietQr: ({ webhookEventId, maHoaDon }) =>
     axiosClient.post('/vietqr/match-unmatched', { webhookEventId, maHoaDon }),
-  resolveVietQrOverpayment: ({ webhookEventId, action, maKH = null, lyDo = null }) =>
-    axiosClient.post('/vietqr/resolve-overpayment', { webhookEventId, action, maKH, lyDo }),
+  resolveVietQrOverpayment: ({ webhookEventId, action, maKH = null, lyDo = null, managerPin = null, maNVDuyet = null }) =>
+    axiosClient.post('/vietqr/resolve-overpayment', {
+      webhookEventId,
+      action,
+      maKH,
+      lyDo,
+      ...(managerPin ? { managerPin } : {}),
+      ...(maNVDuyet ? { maNVDuyet } : {}),
+    }),
   getEodReconciliation: (params = {}) =>
     axiosClient.get('/ca/reconciliation-eod', { params }),
   settleEdcBatch: ({ maCaThuNgan, tongChotLoEDC }) =>

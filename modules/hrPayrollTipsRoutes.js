@@ -26,6 +26,7 @@ function registerHrPayrollTipsRoutes(app, deps) {
         yeuCauTinhNang,
         layTenantId,
         layChiNhanhHienTai,
+        ghiAuditLog,
     } = deps;
     const gate = (flag) => (typeof yeuCauTinhNang === 'function' ? yeuCauTinhNang(flag) : (_req, _res, next) => next());
     const gateHrAdvanced = gate('horizontal_fnb');
@@ -63,6 +64,9 @@ function registerHrPayrollTipsRoutes(app, deps) {
                         tenantId,
                         branchId: req.body?.branchId || branchId,
                         createdBy: req.user?.maNV || null,
+                        actorVaiTro: req.user?.vaiTro || 1,
+                        ip: req.ip || null,
+                        ghiAuditLog,
                     }),
                 tenantId
             );
@@ -82,6 +86,10 @@ function registerHrPayrollTipsRoutes(app, deps) {
                         tipPoolId: req.params.id,
                         participants: req.body?.participants || [],
                         method: req.body?.allocationMethod || req.body?.method || null,
+                        actorMaNV: req.user?.maNV || null,
+                        actorVaiTro: req.user?.vaiTro || 1,
+                        ip: req.ip || null,
+                        ghiAuditLog,
                     }),
                 tenantId
             );
@@ -124,6 +132,9 @@ function registerHrPayrollTipsRoutes(app, deps) {
                         tenantId,
                         branchId: req.body?.branchId || branchId,
                         approvedBy: req.body?.approvedBy || req.user?.maNV || null,
+                        actorVaiTro: req.user?.vaiTro || 1,
+                        ip: req.ip || null,
+                        ghiAuditLog,
                     }),
                 tenantId
             );

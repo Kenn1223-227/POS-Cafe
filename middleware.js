@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const pool = require('./db');
-const { createRateLimitStore } = require('./modules/redisCluster');
+const { createRateLimitStore, createDistributedCache } = require('./modules/redisCluster');
+const { auditContextStorage } = require('./src/core/auditAndSecurity');
 require('dotenv').config();
 
 // Chỉ chấp nhận đúng thuật toán đã dùng để ký (chặn "alg confusion").
@@ -11,22 +12,28 @@ const REFRESH_COOKIE_NAME = 'pos_refresh_token';
 const REFRESH_TTL_STANDARD_DAYS = Math.max(1, Number(process.env.JWT_REFRESH_DAYS || 7));
 const REFRESH_TTL_DEVICE_DAYS = Math.max(7, Number(process.env.JWT_DEVICE_SESSION_DAYS || 30));
 
-// Cache ngắn 30 giây kiểm tra trạng thái nhân viên đang hoạt động (key theo ${tenantId}:${maNV} tránh đụng cross-tenant)
+// Cache ngắn 30 giây kiểm tra trạng thái nhân viên & Tenant (Redis đa node + fallback LRU RAM)
 const STAFF_STATUS_TTL_MS = 30 * 1000;
-const staffStatusCache = new Map(); // `${tenantId}:${maNV}` -> { active: boolean, expiresAt: number }
+const staffStatusCache = createDistributedCache('staff_status', {
+    ttlMs: STAFF_STATUS_TTL_MS,
+    maxEntries: 5000,
+});
 
-const buildStaffCacheKey = (maNV, tenantId = 'DEFAULT') => `${String(tenantId || 'DEFAULT')}:${String(maNV)}`;
+const buildStaffCacheKey = (maNV, tenantId) => `${String(tenantId || '').trim()}:${String(maNV || '').trim()}`;
 
 const xoaCacheTrangThaiNV = (maNV, tenantId = null) => {
-    if (!maNV) return;
+    if (!maNV) return Promise.resolve();
     if (tenantId) {
-        staffStatusCache.delete(buildStaffCacheKey(maNV, tenantId));
-        return;
+        return staffStatusCache.del(buildStaffCacheKey(maNV, tenantId));
     }
     const suffix = `:${String(maNV)}`;
-    for (const k of staffStatusCache.keys()) {
-        if (k.endsWith(suffix)) staffStatusCache.delete(k);
-    }
+    return staffStatusCache.delMatching((k) => k.endsWith(suffix), `*${suffix}`);
+};
+
+const xoaCacheTrangThaiTenant = (tenantId) => {
+    if (!tenantId) return Promise.resolve();
+    const prefix = `${String(tenantId)}:`;
+    return staffStatusCache.delMatching((k) => k.startsWith(prefix), `${prefix}*`);
 };
 
 // ==========================================
@@ -117,32 +124,39 @@ function hashRefreshToken(rawToken) {
     return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
 }
 
-async function kiemTraNhanVienConHoatDong(maNV, tenantId = 'DEFAULT') {
-    const rawId = String(maNV || '');
-    if (!rawId) return false;
-    const cacheKey = buildStaffCacheKey(rawId, tenantId);
-    const cached = staffStatusCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-        return cached.active;
+async function kiemTraPhienHoatDong(maNV, tenantId) {
+    const rawId = String(maNV || '').trim();
+    const cleanTenant = String(tenantId || '').trim();
+    if (!rawId || !cleanTenant) return null;
+    const cacheKey = buildStaffCacheKey(rawId, cleanTenant);
+    const cached = await staffStatusCache.get(cacheKey);
+    if (cached) {
+        return cached;
     }
     try {
-        let active;
-        try {
-            // Ưu tiên hàm SECURITY DEFINER phạm vi hẹp (chạy được với app_runtime NOBYPASSRLS + Fail-Closed RLS)
-            const fnRes = await pool.query('SELECT public.fn_check_staff_active($1) AS active', [rawId]);
-            active = fnRes.rows[0]?.active === true;
-        } catch {
-            // Fallback tương thích ngược nếu Migration 007 chưa được chạy
-            const r = await pool.query('SELECT TrangThaiLamViec FROM NhanVien WHERE MaNV = $1', [rawId]);
-            active = r.rows.length > 0 && r.rows[0].trangthailamviec === true;
+        const fnRes = await pool.query('SELECT * FROM public.fn_check_session_valid($1, $2)', [rawId, cleanTenant]);
+        let info;
+        if (fnRes.rows[0]) {
+            info = {
+                active: fnRes.rows[0].staff_active === true,
+                staffTokenVersion: Number(fnRes.rows[0].staff_token_version || 1),
+                tenantStatus: String(fnRes.rows[0].tenant_status || 'UNKNOWN').toUpperCase(),
+                tenantTokenVersion: Number(fnRes.rows[0].tenant_token_version || 1),
+            };
+        } else {
+            info = { active: false, staffTokenVersion: 0, tenantStatus: 'UNKNOWN', tenantTokenVersion: 0 };
         }
-        staffStatusCache.set(cacheKey, { active, expiresAt: Date.now() + STAFF_STATUS_TTL_MS });
-        return active;
+        await staffStatusCache.set(cacheKey, info, STAFF_STATUS_TTL_MS);
+        return info;
     } catch {
-        // [P0/P1 FIX] Không mở cửa mù (Fail-Open) cho token chưa từng xác thực!
-        // Chỉ dùng lại trạng thái cache gần nhất nếu nhân viên đó đã được xác nhận active trước đó; ngược lại chặn Fail-Closed.
-        return cached ? Boolean(cached.active) : false;
+        // Fail-closed khi mất kết nối / lỗi kiểm tra trạng thái phiên hoặc Tenant
+        return null;
     }
+}
+
+async function kiemTraNhanVienConHoatDong(maNV, tenantId) {
+    const info = await kiemTraPhienHoatDong(maNV, tenantId);
+    return Boolean(info && info.active && !['SUSPENDED', 'LOCKED', 'CANCELLED', 'UNKNOWN'].includes(info.tenantStatus));
 }
 
 const kiemTraToken = (req, res, next) => {
@@ -158,11 +172,47 @@ const kiemTraToken = (req, res, next) => {
                 message: 'Token Platform Admin không dùng trực tiếp cho API bán hàng của quán! Hãy dùng chức năng Hỗ trợ giả lập (Impersonate).',
             });
         }
-        const conHoatDong = await kiemTraNhanVienConHoatDong(user.maNV, user.tenantId || 'DEFAULT');
-        if (!conHoatDong) {
+        if (!user?.tenantId) {
+            return res.status(401).json({ message: 'Token thiếu ngữ cảnh quán (TenantId)!' });
+        }
+        const sessionInfo = await kiemTraPhienHoatDong(user.maNV, user.tenantId);
+        if (!sessionInfo || !sessionInfo.active) {
             return res.status(401).json({ message: 'Tài khoản nhân viên đã bị khóa hoặc ngừng làm việc!' });
         }
+        if (['SUSPENDED', 'LOCKED', 'CANCELLED', 'UNKNOWN'].includes(sessionInfo.tenantStatus)) {
+            return res.status(401).json({ code: 'TENANT_SUSPENDED', message: 'Tài khoản quán đã bị tạm khóa!' });
+        }
+        if (user.tokenVersion !== undefined && Number(user.tokenVersion) !== Number(sessionInfo.staffTokenVersion)) {
+            return res.status(401).json({ code: 'TOKEN_REVOKED', message: 'Phiên đăng nhập đã bị thu hồi, vui lòng đăng nhập lại!' });
+        }
+        if (user.tenantTokenVersion !== undefined && Number(user.tenantTokenVersion) !== Number(sessionInfo.tenantTokenVersion)) {
+            return res.status(401).json({ code: 'TENANT_SESSION_REVOKED', message: 'Phiên làm việc của quán đã bị làm mới, vui lòng đăng nhập lại!' });
+        }
+
+        // [FS-005 / FS-018] Chặn nhân viên không phải Quản lý (vaiTro !== 1) giả mạo x-branch-id / branchId sang chi nhánh khác
+        if (Number(user.vaiTro) !== 1) {
+            const userBranchId = String(user.branchId || `${user.tenantId}_MAIN`).trim();
+            const requestedBranch = String(
+                req.headers['x-branch-id'] || req.query?.branchId || req.body?.branchId || ''
+            ).trim();
+            if (requestedBranch && requestedBranch !== userBranchId) {
+                return res.status(403).json({
+                    code: 'CROSS_BRANCH_FORBIDDEN',
+                    message: 'Không có quyền truy cập dữ liệu của chi nhánh khác!',
+                });
+            }
+        }
+
         req.user = user;
+        if (user.impersonatedBy) {
+            return auditContextStorage.run(
+                {
+                    impersonatedBy: user.impersonatedBy,
+                    impersonatedByAdminId: user.impersonatedByAdminId || null,
+                },
+                () => next()
+            );
+        }
         next();
     });
 };
@@ -177,12 +227,22 @@ const TOI_DA_MOI_IP = 30;       // toàn bộ tài khoản từ cùng 1 IP
 
 const loginRateStore = createRateLimitStore('login_fail');
 
-const khoaTaiKhoan = (req, ten) => `tk:${req.ip}|${String(ten || '').toLowerCase().slice(0, 64)}`;
+const khoaTaiKhoan = (req, ten) => `tk:${req.ip}|${String(ten || '').trim().toLowerCase().slice(0, 64)}`;
 const khoaIP = (req) => `ip:${req.ip}`;
+
+function extractLoginRateKey(req) {
+    if (req.body && typeof req.body.username === 'string' && req.body.username.trim()) {
+        return `platform:${req.body.username.trim().toLowerCase()}`;
+    }
+    if (req.body && typeof req.body.tenDangNhap === 'string') {
+        return req.body.tenDangNhap.trim().toLowerCase();
+    }
+    return '';
+}
 
 const gioiHanDangNhap = async (req, res, next) => {
     try {
-        const ten = req.body && typeof req.body.tenDangNhap === 'string' ? req.body.tenDangNhap : '';
+        const ten = extractLoginRateKey(req);
         const [tk, ip] = await Promise.all([
             loginRateStore.get(khoaTaiKhoan(req, ten)),
             loginRateStore.get(khoaIP(req)),
@@ -212,15 +272,16 @@ const xoaDangNhapSai = (req, ten) => {
 };
 
 setInterval(() => {
-    const now = Date.now();
     loginRateStore.cleanup();
-    for (const [k, v] of staffStatusCache) if (v.expiresAt <= now) staffStatusCache.delete(k);
+    staffStatusCache.cleanup();
 }, 5 * 60 * 1000).unref();
 
 module.exports = {
     kiemTraToken,
+    kiemTraPhienHoatDong,
     kiemTraNhanVienConHoatDong,
     xoaCacheTrangThaiNV,
+    xoaCacheTrangThaiTenant,
     gioiHanDangNhap,
     ghiNhanDangNhapSai,
     xoaDangNhapSai,

@@ -159,10 +159,10 @@ describe('Wave 4A Unit Tests [Tầng 1]: Price Books, Bida Time-Billing, Tip Poo
         });
         assert.equal(holidayNight.otMultiplier, 3.0);
         assert.equal(holidayNight.otPay, 240000);
-        // 30% phụ cấp đêm (24.000) + 20% phụ trội OT đêm (16.000) = 40.000
+        // Điều 57 NĐ 145/2020/NĐ-CP: 30% phụ cấp đêm (24.000) + 20% * 300% phụ trội OT đêm (48.000) = 72.000 (tổng 390%)
         assert.equal(holidayNight.nightBaseAllowance, 24000);
-        assert.equal(holidayNight.nightOtExtraAllowance, 16000);
-        assert.equal(holidayNight.nightAllowance, 40000);
-        assert.equal(holidayNight.totalPay, 280000);
+        assert.equal(holidayNight.nightOtExtraAllowance, 48000);
+        assert.equal(holidayNight.nightAllowance, 72000);
+        assert.equal(holidayNight.totalPay, 312000);
     });
 });

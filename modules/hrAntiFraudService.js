@@ -182,6 +182,41 @@ function parseTimeToMinutes(timeStr) {
     return hh * 60 + mm;
 }
 
+function formatDateVN(dateInput) {
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateInput.trim())) {
+        return dateInput.trim().slice(0, 10);
+    }
+    const d = dateInput instanceof Date ? dateInput : new Date(dateInput || Date.now());
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(d);
+}
+
+/**
+ * Tính cặp timestamp UTC (ms) [startMs, endMs] theo múi giờ Asia/Ho_Chi_Minh (+07:00),
+ * tự động cộng +24h khi ca làm việc qua đêm (GioKetThuc <= GioBatDau).
+ */
+function getShiftWindowMs(ngayLam, gioBatDau, gioKetThuc) {
+    const cleanDate = formatDateVN(ngayLam);
+    const startMin = parseTimeToMinutes(gioBatDau);
+    const endMin = parseTimeToMinutes(gioKetThuc);
+    if (!Number.isFinite(startMin) || !Number.isFinite(endMin)) return null;
+    const baseMidnightMs = Date.parse(`${cleanDate}T00:00:00+07:00`);
+    if (!Number.isFinite(baseMidnightMs)) return null;
+    const isOvernight = endMin <= startMin;
+    const startMs = baseMidnightMs + startMin * 60 * 1000;
+    const endMs = baseMidnightMs + (isOvernight ? endMin + 24 * 60 : endMin) * 60 * 1000;
+    return { startMs, endMs, isOvernight, durationMinutes: Math.round((endMs - startMs) / 60000) };
+}
+
+/**
+ * Kiểm tra 2 khung giờ ca có chồng lấn nhau theo ngày + giờ thực tế (hỗ trợ cả ca qua đêm D <-> D+1).
+ */
+function isShiftDatetimeOverlapping(dateA, startA, endA, dateB, startB, endB) {
+    const wA = getShiftWindowMs(dateA, startA, endA);
+    const wB = getShiftWindowMs(dateB, startB, endB);
+    if (!wA || !wB) return false;
+    return wA.startMs < wB.endMs && wB.startMs < wA.endMs;
+}
+
 /**
  * Kiểm tra 2 khung giờ ca có chồng lấn nhau trong cùng ngày không.
  */
@@ -197,13 +232,26 @@ function isShiftTimeOverlapping(startA, endA, startB, endB) {
 }
 
 /**
- * Tính số phút đi trễ có ân hạn mặc định 5 phút:
+ * Tính số phút đi trễ có ân hạn mặc định 5 phút (hỗ trợ check-in sau 00:00 đối với ca qua đêm):
  * late_minutes = Math.max(0, diffMin - graceMinutes)
  */
-function calculateLateMinutes(shiftStartTimeStr, checkinTimeStr, graceMinutes = DEFAULT_LATE_GRACE_MINUTES) {
+function calculateLateMinutes(
+    shiftStartTimeStr,
+    checkinTimeStr,
+    graceMinutes = DEFAULT_LATE_GRACE_MINUTES,
+    shiftEndTimeStr = null
+) {
     const shiftMin = parseTimeToMinutes(shiftStartTimeStr);
-    const checkinMin = parseTimeToMinutes(checkinTimeStr);
+    let checkinMin = parseTimeToMinutes(checkinTimeStr);
     if (!Number.isFinite(shiftMin) || !Number.isFinite(checkinMin)) return 0;
+
+    if (shiftEndTimeStr) {
+        const endMin = parseTimeToMinutes(shiftEndTimeStr);
+        if (Number.isFinite(endMin) && endMin <= shiftMin && checkinMin < shiftMin && checkinMin <= endMin + 120) {
+            checkinMin += 24 * 60;
+        }
+    }
+
     const diffMin = checkinMin - shiftMin;
     return Math.max(0, diffMin - Number(graceMinutes || 0));
 }
@@ -220,6 +268,9 @@ module.exports = {
     isIpAllowed,
     verifyLocationOrIp,
     parseTimeToMinutes,
+    formatDateVN,
+    getShiftWindowMs,
+    isShiftDatetimeOverlapping,
     isShiftTimeOverlapping,
     calculateLateMinutes,
 };

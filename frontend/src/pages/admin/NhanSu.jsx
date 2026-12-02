@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import QRCode from 'qrcode'
 import { nhanSuService } from '../../services/nhanSuService'
-import { useAuthStore } from '../../store/authStore'
+import { useAuthStore, getActiveBranchId } from '../../store/authStore'
 import { ROLE_LABEL } from '../../constants/roles'
 import { formatVND, getTodayISO } from '../../utils/format'
 import ConfirmPinModal from '../../components/ConfirmPinModal'
@@ -20,6 +20,7 @@ export default function NhanSu() {
   const [tatCaNV, setTatCaNV] = useState([])
   const [danhSachNV, setDanhSachNV] = useState([])
   const [danhSachCa, setDanhSachCa] = useState([])
+  const [tipParticipants, setTipParticipants] = useState([])
   const [loadingInit, setLoadingInit] = useState(true)
   const [creatingNV, setCreatingNV] = useState(false)
   const [newStaff, setNewStaff] = useState({
@@ -64,6 +65,22 @@ export default function NhanSu() {
         setTatCaNV(allNv)
         setDanhSachNV(nvDangLam)
         setDanhSachCa(caList)
+        setTipParticipants((prev) => {
+          const prevMap = new Map(prev.map((p) => [p.maNV, p]))
+          return nvDangLam.map((nv) => {
+            const existing = prevMap.get(nv.maNV)
+            if (existing) return { ...existing, tenNV: nv.tenNV, vaiTro: nv.vaiTro }
+            const roleWeight = Number(nv.vaiTro) === 1 ? 1.5 : Number(nv.vaiTro) === 2 ? 1.2 : 1
+            return {
+              maNV: nv.maNV,
+              tenNV: nv.tenNV,
+              vaiTro: nv.vaiTro,
+              included: true,
+              hoursWorked: 8,
+              weight: roleWeight,
+            }
+          })
+        })
 
         // Chọn sẵn dòng đầu tiên cho form phân ca khỏi bị rỗng
         setPhanCaForm((prev) => ({
@@ -88,8 +105,25 @@ export default function NhanSu() {
     try {
       const nvRes = await nhanSuService.getNhanVien()
       const allNv = Array.isArray(nvRes) ? nvRes : []
+      const nvDangLam = allNv.filter((nv) => nv.trangThaiLamViec !== false)
       setTatCaNV(allNv)
-      setDanhSachNV(allNv.filter((nv) => nv.trangThaiLamViec !== false))
+      setDanhSachNV(nvDangLam)
+      setTipParticipants((prev) => {
+        const prevMap = new Map(prev.map((p) => [p.maNV, p]))
+        return nvDangLam.map((nv) => {
+          const existing = prevMap.get(nv.maNV)
+          if (existing) return { ...existing, tenNV: nv.tenNV, vaiTro: nv.vaiTro }
+          const roleWeight = Number(nv.vaiTro) === 1 ? 1.5 : Number(nv.vaiTro) === 2 ? 1.2 : 1
+          return {
+            maNV: nv.maNV,
+            tenNV: nv.tenNV,
+            vaiTro: nv.vaiTro,
+            included: true,
+            hoursWorked: 8,
+            weight: roleWeight,
+          }
+        })
+      })
     } catch {
       // Interceptor xử lý
     }
@@ -116,9 +150,30 @@ export default function NhanSu() {
 
   const [staffDialog, setStaffDialog] = useState(null) // { kind: 'lock'|'resetPassword'|'setPin', nv }
   const [weeklyShifts, setWeeklyShifts] = useState([])
-  const [kioskQr, setKioskQr] = useState({ token: '', qrDataUrl: '', expiresInSec: 30, branchId: 'DEFAULT' })
+  const activeBranchId = getActiveBranchId(user) || ''
+  const [kioskQr, setKioskQr] = useState({
+    token: '',
+    qrDataUrl: '',
+    expiresInSec: 30,
+    branchId: activeBranchId,
+    blockedReason: '',
+  })
 
   // [Wave 4A — P3-01] Tip Pool & Tăng ca OT (150% / 200% / 300%)
+  const [hrBusy, setHrBusy] = useState('')
+  const hrLockRef = useRef(false)
+  const runHrLocked = async (key, fn) => {
+    if (hrLockRef.current) return
+    hrLockRef.current = true
+    setHrBusy(key)
+    try {
+      await fn()
+    } finally {
+      hrLockRef.current = false
+      setHrBusy('')
+    }
+  }
+
   const [tipPools, setTipPools] = useState([])
   const [otLogs, setOtLogs] = useState([])
   const [tipForm, setTipForm] = useState({
@@ -151,24 +206,37 @@ export default function NhanSu() {
 
   const handleCreateTipPool = async (e) => {
     e.preventDefault()
-    try {
-      const participants = danhSachNV.slice(0, 5).map((nv) => ({
-        maNV: nv.maNV,
-        hoursWorked: 8,
-        weight: 1,
-      }))
-      await axiosClient.post('/hr/tip-pools', {
-        businessDate: tipForm.businessDate,
-        source: tipForm.source,
-        totalAmount: Number(tipForm.totalAmount || 0),
-        allocationMethod: tipForm.allocationMethod,
-        participants,
-      })
-      toast.success('Đã tạo & phân bổ quỹ Tip Pool (lệch 0đ)!')
-      await loadTipAndOt()
-    } catch {
-      // Interceptor
+    const totalAmount = Number(tipForm.totalAmount || 0)
+    if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+      toast.error('Tổng tiền tip không được âm.')
+      return
     }
+    const selectedParticipants = tipParticipants
+      .filter((p) => p.included && Number(p.hoursWorked) > 0)
+      .map((p) => ({
+        maNV: p.maNV,
+        hoursWorked: Number(p.hoursWorked),
+        weight: Number(p.weight || 1),
+      }))
+    if (selectedParticipants.length === 0) {
+      toast.error('Vui lòng chọn ít nhất 1 nhân viên có số giờ công > 0 để chia Tip Pool!')
+      return
+    }
+    await runHrLocked('tipPool', async () => {
+      try {
+        await axiosClient.post('/hr/tip-pools', {
+          businessDate: tipForm.businessDate,
+          source: tipForm.source,
+          totalAmount,
+          allocationMethod: tipForm.allocationMethod,
+          participants: selectedParticipants,
+        })
+        toast.success('Đã tạo & phân bổ quỹ Tip Pool (lệch 0đ)!')
+        await loadTipAndOt()
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   const handleCreateOtLog = async (e) => {
@@ -178,32 +246,47 @@ export default function NhanSu() {
       toast.error('Chưa có nhân viên để ghi nhận tăng ca OT!')
       return
     }
-    try {
-      await axiosClient.post('/hr/ot-logs', {
-        maNV: targetNV,
-        workDate: otForm.workDate,
-        dayType: otForm.dayType,
-        otHours: Number(otForm.otHours || 0),
-        nightHours: Number(otForm.nightHours || 0),
-        baseHourlyRate: Number(otForm.baseHourlyRate || 0),
-      })
-      toast.success('Đã ghi nhận tăng ca OT chuẩn BLLĐ VN!')
-      await loadTipAndOt()
-    } catch {
-      // Interceptor
+    const otHours = Number(otForm.otHours || 0)
+    const nightHours = Number(otForm.nightHours || 0)
+    const baseHourlyRate = Number(otForm.baseHourlyRate || 0)
+    if (otHours < 0 || nightHours < 0 || baseHourlyRate < 0) {
+      toast.error('Số giờ OT, ca đêm và đơn giá giờ không được âm.')
+      return
     }
+    await runHrLocked('otLog', async () => {
+      try {
+        await axiosClient.post('/hr/ot-logs', {
+          maNV: targetNV,
+          workDate: otForm.workDate,
+          dayType: otForm.dayType,
+          otHours,
+          nightHours,
+          baseHourlyRate,
+        })
+        toast.success('Đã ghi nhận tăng ca OT chuẩn BLLĐ VN!')
+        await loadTipAndOt()
+      } catch {
+        // Interceptor
+      }
+    })
   }
 
   const weekDates = (() => {
-    const today = new Date()
-    const day = today.getDay()
-    const diffToMon = day === 0 ? -6 : 1 - day
-    const mon = new Date(today)
-    mon.setDate(today.getDate() + diffToMon)
+    const todayIso = getTodayISO()
+    const [y, m, dayNum] = todayIso.split('-').map(Number)
+    const todayVnUtc = new Date(Date.UTC(y, m - 1, dayNum))
+    const dow = todayVnUtc.getUTCDay()
+    const diffToMon = dow === 0 ? -6 : 1 - dow
+    const mon = new Date(todayVnUtc.getTime() + diffToMon * 86400000)
+    const vnDateFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
     return Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(mon)
-      d.setDate(mon.getDate() + i)
-      const iso = d.toISOString().slice(0, 10)
+      const d = new Date(mon.getTime() + i * 86400000)
+      const iso = vnDateFmt.format(d)
       const labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
       return { iso, label: `${labels[i]} (${iso.slice(8, 10)}/${iso.slice(5, 7)})` }
     })
@@ -224,21 +307,29 @@ export default function NhanSu() {
   }, [])
 
   const refreshKioskQr = useCallback(async () => {
+    const reqBranch = getActiveBranchId(user) || ''
     try {
-      const res = await axiosClient.get('/hr/kiosk-qr-token', { silent: true })
+      const res = await axiosClient.get('/hr/kiosk-qr-token', {
+        params: reqBranch ? { branchId: reqBranch } : undefined,
+        silent: true,
+      })
       if (res?.token) {
         const qrDataUrl = await QRCode.toDataURL(res.token, { width: 180, margin: 1 })
         setKioskQr({
           token: res.token,
           qrDataUrl,
           expiresInSec: Number(res.expiresInSec || 30),
-          branchId: res.branchId || 'DEFAULT',
+          branchId: res.branchId || reqBranch,
+          blockedReason: '',
         })
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      const msg = err?.response?.data?.message || ''
+      if (msg) {
+        setKioskQr((prev) => ({ ...prev, qrDataUrl: '', token: '', blockedReason: msg }))
+      }
     }
-  }, [])
+  }, [user])
 
   useEffect(() => {
     void loadWeeklyShifts()
@@ -323,16 +414,19 @@ export default function NhanSu() {
       toast.error('Vui lòng chọn nhân viên và ca làm việc!')
       return
     }
-    try {
-      await nhanSuService.phanCa(phanCaForm)
-      const nv = danhSachNV.find((n) => n.maNV === phanCaForm.maNV)
-      const ca = danhSachCa.find((c) => c.maCa === phanCaForm.maCa)
-      toast.success(
-        `Đã xếp ${ca?.tenCa || phanCaForm.maCa} cho ${nv?.tenNV || phanCaForm.maNV}`
-      )
-    } catch {
-      // Interceptor xử lý
-    }
+    await runHrLocked('phanCa', async () => {
+      try {
+        await nhanSuService.phanCa(phanCaForm)
+        const nv = danhSachNV.find((n) => n.maNV === phanCaForm.maNV)
+        const ca = danhSachCa.find((c) => c.maCa === phanCaForm.maCa)
+        toast.success(
+          `Đã xếp ${ca?.tenCa || phanCaForm.maCa} cho ${nv?.tenNV || phanCaForm.maNV}`
+        )
+        await loadWeeklyShifts()
+      } catch {
+        // Interceptor xử lý
+      }
+    })
   }
 
   const handleTinhLuong = async (e) => {
@@ -598,10 +692,10 @@ export default function NhanSu() {
 
           <button
             type="submit"
-            disabled={loadingInit || danhSachNV.length === 0 || danhSachCa.length === 0}
+            disabled={loadingInit || danhSachNV.length === 0 || danhSachCa.length === 0 || hrBusy === 'phanCa'}
             className="bg-amber-700 hover:bg-amber-800 disabled:bg-gray-300 text-white font-semibold rounded-xl text-sm py-2.5 cursor-pointer"
           >
-            + Xếp ca làm việc
+            {hrBusy === 'phanCa' ? 'Đang xếp ca...' : '+ Xếp ca làm việc'}
           </button>
         </div>
       </form>
@@ -652,14 +746,16 @@ export default function NhanSu() {
               <th className="p-3">Mã NV</th>
               <th className="p-3">Họ tên nhân viên</th>
               <th className="p-3 text-right">Số ca</th>
-              <th className="p-3 text-right">Tổng giờ làm thực tế</th>
+              <th className="p-3 text-right">Tổng giờ làm</th>
+              <th className="p-3 text-right">OT &amp; Đêm</th>
+              <th className="p-3 text-right">Tip Pool</th>
               <th className="p-3 text-right">Tổng lương nhận</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {bangLuong.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-6 text-center text-gray-400 text-xs">
+                <td colSpan={7} className="p-6 text-center text-gray-400 text-xs">
                   Chọn tháng/năm rồi bấm &ldquo;Tính lương tự động&rdquo; để xem bảng lương
                 </td>
               </tr>
@@ -669,7 +765,9 @@ export default function NhanSu() {
                   <td className="p-3 font-mono text-xs">{nv.maNV}</td>
                   <td className="p-3 font-bold">{nv.tenNV}</td>
                   <td className="p-3 text-right">{nv.soCaHoanThanh} ca</td>
-                  <td className="p-3 text-right">{nv.tongSoGio.toFixed(2)} giờ</td>
+                  <td className="p-3 text-right">{Number(nv.tongSoGio ?? 0).toFixed(2)} giờ</td>
+                  <td className="p-3 text-right text-indigo-700">{formatVND(nv.tongTienOT || 0)}</td>
+                  <td className="p-3 text-right text-amber-700">{formatVND(nv.tongTienTip || 0)}</td>
                   <td className="p-3 text-right font-bold text-emerald-700">
                     {formatVND(nv.tongLuong)}
                   </td>
@@ -696,8 +794,8 @@ export default function NhanSu() {
               className="w-44 h-44 rounded-xl border border-stone-200 p-1 bg-white"
             />
           ) : (
-            <div className="w-44 h-44 rounded-xl bg-stone-100 flex items-center justify-center text-xs text-stone-400">
-              Đang tạo mã QR...
+            <div className="w-44 h-44 rounded-xl bg-stone-100 flex items-center justify-center text-xs text-stone-500 p-3 text-center">
+              {kioskQr.blockedReason || 'Đang tạo mã QR...'}
             </div>
           )}
           <p className="text-[11px] text-stone-500">
@@ -812,11 +910,72 @@ export default function NhanSu() {
               <option value="BY_ROLE_WEIGHT">Theo trọng số vai trò</option>
               <option value="EQUAL">Chia đều (EQUAL)</option>
             </select>
+            <div className="col-span-2 rounded-xl border border-stone-200 bg-stone-50 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-stone-700">
+                <span>
+                  Nhân viên tham gia &amp; giờ công ({tipParticipants.filter((p) => p.included && Number(p.hoursWorked) > 0).length} người)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allOn = tipParticipants.every((p) => p.included)
+                    setTipParticipants((prev) => prev.map((p) => ({ ...p, included: !allOn })))
+                  }}
+                  className="text-amber-700 hover:underline cursor-pointer"
+                >
+                  {tipParticipants.every((p) => p.included) ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+                </button>
+              </div>
+              {tipParticipants.length === 0 ? (
+                <p className="text-[11px] text-stone-400">Chưa có nhân viên đang làm việc</p>
+              ) : (
+                <div className="max-h-32 overflow-y-auto space-y-1">
+                  {tipParticipants.map((p) => (
+                    <div key={p.maNV} className="flex items-center justify-between gap-2 text-[11px] bg-white px-2 py-1 rounded-lg border border-stone-200">
+                      <label className="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={p.included}
+                          onChange={(e) =>
+                            setTipParticipants((prev) =>
+                              prev.map((row) =>
+                                row.maNV === p.maNV ? { ...row, included: e.target.checked } : row
+                              )
+                            )
+                          }
+                        />
+                        <span className="truncate font-semibold text-stone-800">{p.tenNV}</span>
+                      </label>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          aria-label={`Giờ công ${p.tenNV}`}
+                          disabled={!p.included}
+                          value={p.hoursWorked}
+                          onChange={(e) =>
+                            setTipParticipants((prev) =>
+                              prev.map((row) =>
+                                row.maNV === p.maNV ? { ...row, hoursWorked: e.target.value } : row
+                              )
+                            )
+                          }
+                          className="w-14 px-1.5 py-0.5 border border-stone-300 rounded text-right disabled:bg-stone-100"
+                        />
+                        <span className="text-stone-400">h</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type="submit"
-              className="col-span-2 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+              disabled={hrBusy === 'tipPool'}
+              className="col-span-2 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 disabled:bg-stone-300 text-white font-bold cursor-pointer"
             >
-              + Tạo &amp; Phân Bổ Tip Pool
+              {hrBusy === 'tipPool' ? 'Đang phân bổ...' : '+ Tạo & Phân Bổ Tip Pool'}
             </button>
           </form>
           <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
@@ -898,9 +1057,10 @@ export default function NhanSu() {
             />
             <button
               type="submit"
-              className="col-span-2 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+              disabled={hrBusy === 'otLog'}
+              className="col-span-2 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-stone-300 text-white font-bold cursor-pointer"
             >
-              + Ghi Nhận Tăng Ca OT
+              {hrBusy === 'otLog' ? 'Đang ghi nhận...' : '+ Ghi Nhận Tăng Ca OT'}
             </button>
           </form>
           <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">

@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { orderService } from '../../../services/orderService'
 import { sanPhamService } from '../../../services/sanPhamService'
 import { authService } from '../../../services/authService'
 import { formatVND, formatDateTime, getTodayISO } from '../../../utils/format'
 import { parseStaffQuickList } from '../../../utils/staffQuickList'
+import { newIdempotencyKey } from '../../../utils/idempotency'
 
 const REFUND_METHODS = [
   { value: 'TIEN_MAT', label: '💵 Tiền mặt (cộng/trừ quỹ két)' },
@@ -26,29 +27,36 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
   const [managerPin, setManagerPin] = useState('')
   const [approvers, setApprovers] = useState([])
   const [maNVDuyet, setMaNVDuyet] = useState('')
+  const [refundIdemKey, setRefundIdemKey] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   // Chế độ Đổi món sau thanh toán (Swap Item — không cần hủy cả hóa đơn nếu món chưa pha!)
   const [swapOrderDetail, setSwapOrderDetail] = useState(null)
   const [menuList, setMenuList] = useState([])
+  const [toppingList, setToppingList] = useState([])
   const [selectedSwapCTHD, setSelectedSwapCTHD] = useState('')
   const [maMonMoi, setMaMonMoi] = useState('')
   const [kichThuocMoi, setKichThuocMoi] = useState('M')
   const [soLuongMoi, setSoLuongMoi] = useState(1)
   const [ghiChuMoi, setGhiChuMoi] = useState('')
+  const [swapToppings, setSwapToppings] = useState([])
+  const [swapModifiers, setSwapModifiers] = useState([])
   const [ptttChenhLech, setPtttChenhLech] = useState('TIEN_MAT')
   const [lyDoDoi, setLyDoDoi] = useState('Khách xin đổi món ngay tại quầy')
   const [loadingSwapDetail, setLoadingSwapDetail] = useState(false)
+  const historySeqRef = useRef(0)
 
   const loadHistory = useCallback(async () => {
+    const reqId = ++historySeqRef.current
     setLoading(true)
     try {
       const list = await orderService.getLichSuHomNay(ngay)
+      if (reqId !== historySeqRef.current) return
       setOrders(Array.isArray(list) ? list : [])
     } catch {
-      setOrders([])
+      if (reqId === historySeqRef.current) setOrders([])
     } finally {
-      setLoading(false)
+      if (reqId === historySeqRef.current) setLoading(false)
     }
   }, [ngay])
 
@@ -83,6 +91,7 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
     )
     setHoanKho(false)
     setManagerPin('')
+    setRefundIdemKey(newIdempotencyKey())
     try {
       const detail = await orderService.getById(order.maHoaDon)
       setRefundOrderDetail(detail)
@@ -99,12 +108,14 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
     setSelectedOrder(null)
     setLoadingSwapDetail(true)
     try {
-      const [detail, menus] = await Promise.all([
+      const [detail, menus, tops] = await Promise.all([
         orderService.getById(order.maHoaDon),
         menuList.length > 0 ? Promise.resolve(menuList) : sanPhamService.getMenu(),
+        toppingList.length > 0 ? Promise.resolve(toppingList) : orderService.getToppings().catch(() => []),
       ])
       const validMenus = Array.isArray(menus) ? menus.filter((m) => !m.tamHet) : []
       setMenuList(validMenus)
+      setToppingList(Array.isArray(tops) ? tops.filter((t) => !t.tamHet) : [])
       const swappable = (detail?.danhSachMon || []).filter(
         (m) => !m.daHuy && ['ChoPhaChe', 'ChoPha', 'DangLam', 'DaXong'].includes(m.trangThaiPhaChe)
       )
@@ -122,6 +133,8 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
       setKichThuocMoi(defaultNewMon?.sizes?.[0]?.kichThuoc || 'M')
       setSoLuongMoi(Number(firstItem.soLuong || 1))
       setGhiChuMoi(firstItem.ghiChu || '')
+      setSwapToppings([])
+      setSwapModifiers([])
       setPtttChenhLech(
         ['TIEN_MAT', 'CHUYEN_KHOAN', 'THE'].includes(order.phuongThucTT)
           ? order.phuongThucTT
@@ -154,6 +167,8 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
           kichThuoc: kichThuocMoi,
           soLuong: Number(soLuongMoi || 1),
           ghiChu: ghiChuMoi.trim() || null,
+          toppings: swapToppings.map((t) => ({ maTopping: t.maTopping, soLuongMoiLy: Number(t.soLuong || 1) })),
+          modifiers: swapModifiers.map((m) => ({ optionId: m.optionId, groupId: m.groupId, qty: Number(m.qty || 1) })),
         },
         phuongThucBuHoan: ptttChenhLech,
         lyDo: lyDoDoi.trim() || 'Khách xin đổi món tại quầy',
@@ -190,6 +205,10 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
     if (activeItems.length > 0 && refundSelectedIds.length === 0) {
       return toast.error('Vui lòng chọn ít nhất 1 món cần hoàn tiền!')
     }
+    const selectedActiveItems = activeItems.filter((m) => refundSelectedIds.includes(m.maCTHD))
+    if (selectedActiveItems.length > 0 && selectedActiveItems.every((m) => m.laMonTang)) {
+      return toast.error('Không thể hoàn tiền mặt/ví cho món tặng miễn phí (0đ)!')
+    }
     const isPartial =
       activeItems.length > 1 &&
       refundSelectedIds.length > 0 &&
@@ -197,6 +216,8 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
 
     setSubmitting(true)
     try {
+      const idemKey = refundIdemKey || newIdempotencyKey()
+      if (!refundIdemKey) setRefundIdemKey(idemKey)
       const res = await orderService.hoanTienSauTT({
         maHoaDon: selectedOrder.maHoaDon,
         lyDo: lyDo.trim(),
@@ -205,10 +226,12 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
         managerPin: managerPin.trim() || null,
         maNVDuyet: !isManager && maNVDuyet ? maNVDuyet : null,
         dsMaCTHDHoan: isPartial ? refundSelectedIds : null,
+        idempotencyKey: idemKey,
       })
       toast.success(res.message)
       setSelectedOrder(null)
       setRefundOrderDetail(null)
+      setRefundIdemKey('')
       await loadHistory()
       if (typeof onRefundSuccess === 'function') {
         onRefundSuccess(res)
@@ -263,8 +286,10 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
               newProduct?.sizes?.find((s) => s.kichThuoc === kichThuocMoi) ||
               newProduct?.sizes?.[0]
             const donGiaMoi = Number(newSizeObj?.giaBan || 0)
+            const swapModPerCup = swapModifiers.reduce((s, m) => s + Number(m.giaThem || 0) * Number(m.qty || 1), 0)
+            const swapTpPerCup = swapToppings.reduce((s, t) => s + Number(t.giaTopping || 0) * Number(t.soLuong || 1), 0)
             const thanhTienCu = Number(currentOldItem?.thanhTien || 0)
-            const thanhTienMoi = donGiaMoi * Number(soLuongMoi || 1)
+            const thanhTienMoi = (donGiaMoi + swapModPerCup + swapTpPerCup) * Number(soLuongMoi || 1)
             const chenhLech = thanhTienMoi - thanhTienCu
 
             return (
@@ -296,8 +321,15 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
                       setSelectedSwapCTHD(val)
                       const found = swappableItems.find((m) => String(m.maCTHD) === String(val))
                       if (found) {
+                        const altMon = menuList.find((m) => m.maMon !== found.maMon) || menuList[0]
+                        if (altMon) {
+                          setMaMonMoi(altMon.maMon)
+                          setKichThuocMoi(altMon.sizes?.[0]?.kichThuoc || 'M')
+                        }
                         setSoLuongMoi(Number(found.soLuong || 1))
                         setGhiChuMoi(found.ghiChu || '')
+                        setSwapToppings([])
+                        setSwapModifiers([])
                       }
                     }}
                     className="w-full px-3 py-2 border rounded-xl bg-white font-bold"
@@ -352,6 +384,8 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
                       onChange={(e) => {
                         const nextMa = e.target.value
                         setMaMonMoi(nextMa)
+                        setSwapToppings([])
+                        setSwapModifiers([])
                         const sp = menuList.find((m) => m.maMon === nextMa)
                         if (sp?.sizes?.length && !sp.sizes.some((s) => s.kichThuoc === kichThuocMoi)) {
                           setKichThuocMoi(sp.sizes[0].kichThuoc)
@@ -391,6 +425,89 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
                     </div>
                   </div>
                 </div>
+
+                {/* Bộ chọn Modifier & Topping đi kèm món đổi (FS-099) */}
+                {(Array.isArray(newProduct?.modifierGroups) && newProduct.modifierGroups.length > 0) && (
+                  <div className="bg-white rounded-xl p-2.5 border border-sky-200 space-y-1.5">
+                    <p className="text-[11px] font-bold text-stone-700">Tùy chọn (Modifiers):</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {newProduct.modifierGroups.flatMap((grp) =>
+                        (grp.options || []).filter((opt) => !opt.tamHet).map((opt) => {
+                          const selected = swapModifiers.some((m) => Number(m.optionId) === Number(opt.id))
+                          return (
+                            <button
+                              key={`${grp.id}-${opt.id}`}
+                              type="button"
+                              onClick={() =>
+                                setSwapModifiers((prev) =>
+                                  selected
+                                    ? prev.filter((m) => Number(m.optionId) !== Number(opt.id))
+                                    : [
+                                        ...prev,
+                                        {
+                                          groupId: grp.id,
+                                          optionId: opt.id,
+                                          tenOption: opt.tenOption,
+                                          giaThem: Number(opt.giaThem || 0),
+                                          qty: 1,
+                                        },
+                                      ]
+                                )
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                selected
+                                  ? 'bg-sky-600 text-white border-sky-600'
+                                  : 'bg-stone-50 text-stone-700 border-stone-300'
+                              }`}
+                            >
+                              {opt.tenOption}
+                              {Number(opt.giaThem || 0) > 0 ? ` (+${formatVND(opt.giaThem)})` : ''}
+                            </button>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {toppingList.length > 0 && (
+                  <div className="bg-white rounded-xl p-2.5 border border-sky-200 space-y-1.5">
+                    <p className="text-[11px] font-bold text-stone-700">Topping thêm cho món mới:</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {toppingList.map((tp) => {
+                        const selected = swapToppings.some((t) => t.maTopping === tp.maTopping)
+                        return (
+                          <button
+                            key={tp.maTopping}
+                            type="button"
+                            onClick={() =>
+                              setSwapToppings((prev) =>
+                                selected
+                                  ? prev.filter((t) => t.maTopping !== tp.maTopping)
+                                  : [
+                                      ...prev,
+                                      {
+                                        maTopping: tp.maTopping,
+                                        tenTopping: tp.tenTopping,
+                                        giaTopping: Number(tp.giaTopping || 0),
+                                        soLuong: 1,
+                                      },
+                                    ]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                              selected
+                                ? 'bg-amber-600 text-white border-amber-600'
+                                : 'bg-stone-50 text-stone-700 border-stone-300'
+                            }`}
+                          >
+                            + {tp.tenTopping} ({formatVND(tp.giaTopping)})
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
@@ -507,16 +624,22 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
                             <input
                               type="checkbox"
                               checked={checked}
-                              onChange={() =>
+                              onChange={() => {
+                                setRefundIdemKey(newIdempotencyKey())
                                 setRefundSelectedIds((prev) =>
                                   checked
                                     ? prev.filter((id) => id !== m.maCTHD)
                                     : [...prev, m.maCTHD]
                                 )
-                              }
+                              }}
                               className="w-4 h-4 accent-rose-600"
                             />
                             {m.tenMon} (Size {m.kichThuoc}) ×{m.soLuong}
+                            {m.laMonTang && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                🎁 Món tặng (0đ)
+                              </span>
+                            )}
                           </span>
                           <b className="text-stone-700">{formatVND(m.thanhTien)}</b>
                         </label>
@@ -606,10 +729,35 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="px-5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold cursor-pointer disabled:opacity-50"
+                disabled={submitting || ((refundOrderDetail?.danhSachMon || []).some((m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy') && refundSelectedIds.length === 0)}
+                className="px-5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {submitting ? 'Đang xử lý...' : `✅ Xác nhận hoàn ${formatVND(selectedOrder.tongTienThanhToan)}`}
+                {(() => {
+                  if (submitting) return 'Đang xử lý...'
+                  const activeItems = (refundOrderDetail?.danhSachMon || []).filter(
+                    (m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy'
+                  )
+                  const isPartial =
+                    activeItems.length > 0 &&
+                    refundSelectedIds.length > 0 &&
+                    refundSelectedIds.length < activeItems.length
+                  const paidTotal = Number(selectedOrder.tongTienThanhToan || 0)
+                  if (activeItems.length > 0 && refundSelectedIds.length === 0) {
+                    return `✅ Xác nhận hoàn ${formatVND(0)}`
+                  }
+                  if (isPartial) {
+                    const selectedSum = activeItems
+                      .filter((m) => refundSelectedIds.includes(m.maCTHD))
+                      .reduce((s, m) => s + Number(m.thanhTien || 0), 0)
+                    const totalItemsSum = activeItems.reduce((s, m) => s + Number(m.thanhTien || 0), 0)
+                    const estRefund =
+                      totalItemsSum > 0 && paidTotal > 0 && Math.abs(totalItemsSum - paidTotal) > 1
+                        ? Math.round((selectedSum / totalItemsSum) * paidTotal)
+                        : selectedSum
+                    return `✅ Xác nhận hoàn ${formatVND(estRefund)}`
+                  }
+                  return `✅ Xác nhận hoàn ${formatVND(paidTotal)}`
+                })()}
               </button>
             </div>
           </form>

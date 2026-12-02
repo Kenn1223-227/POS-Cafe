@@ -43,7 +43,7 @@ const {
     kiemTraHopLeKhuyenMai,
     registerPromotionAndPinRoutes,
 } = require('./modules/promotionAndPinService');
-const { kiemTraVaTangVersionHoaDon } = require('./modules/fohEngineService');
+const { kiemTraVaTangVersionHoaDon, recalculateInvoiceTotals } = require('./modules/fohEngineService');
 const { registerFohPhase1Routes } = require('./modules/fohPhase1Routes');
 const { autoUn86OnRestock, recordAndEmitOrderNewByStation } = require('./modules/kdsPhase2Engine');
 const { registerKdsPhase2Routes } = require('./modules/kdsPhase2Routes');
@@ -61,6 +61,7 @@ const {
     kiemTraToken,
     kiemTraNhanVienConHoatDong,
     xoaCacheTrangThaiNV,
+    xoaCacheTrangThaiTenant,
     gioiHanDangNhap,
     ghiNhanDangNhapSai,
     xoaDangNhapSai,
@@ -77,8 +78,8 @@ const {
 const {
     logger,
     requestContextMiddleware,
+    sanitizeUrlForLog,
     captureException,
-    getObservabilitySnapshot,
 } = require('./modules/observability');
 const {
     attachSocketIoRedisAdapter,
@@ -141,20 +142,27 @@ if (isProdEnv && allowedOrigins.length === 0) {
     console.warn('⚠️ [SECURITY] NODE_ENV=production nhưng chưa cấu hình FRONTEND_URL — CORS sẽ từ chối mọi cross-origin request!');
 }
 const isLocalDevOrigin = (origin) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin || '');
+const createCorsForbiddenError = (message) => {
+    const err = new Error(message);
+    err.status = 403;
+    err.statusCode = 403;
+    err.code = 'CORS_ORIGIN_FORBIDDEN';
+    return err;
+};
 const corsOrigin = isProdEnv
     ? (origin, callback) => {
           // Production: bắt buộc khớp FRONTEND_URL, TẮT hoàn toàn isLocalDevOrigin!
           if (!origin || allowedOrigins.includes(origin)) {
               return callback(null, true);
           }
-          return callback(new Error(`Origin ${origin} không được phép bởi CORS Production`));
+          return callback(createCorsForbiddenError(`Origin ${origin} không được phép bởi CORS Production`));
       }
     : allowedOrigins.length
     ? (origin, callback) => {
           if (!origin || allowedOrigins.includes(origin) || (process.env.STRICT_CORS !== 'true' && isLocalDevOrigin(origin))) {
               return callback(null, true);
           }
-          return callback(new Error(`Origin ${origin} không được phép bởi CORS`));
+          return callback(createCorsForbiddenError(`Origin ${origin} không được phép bởi CORS`));
       }
     : true; // Dev mode: phản hồi đúng Origin yêu cầu để hỗ trợ HttpOnly Cookie (credentials: true)
 
@@ -210,12 +218,18 @@ app.use(cors({
     origin: corsOrigin,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Token', 'Idempotency-Key', 'X-Offline-Sync', 'X-Request-Id', 'X-Device-Id', 'X-Branch-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Token', 'Idempotency-Key', 'X-Offline-Sync', 'X-Offline-Proof', 'X-Request-Id', 'X-Device-Id', 'X-Branch-Id'],
     exposedHeaders: ['X-Request-Id', 'Date'],
 }));
 // Chỉ mở body limit 8mb riêng cho /api/ai/parse-menu; toàn cục siết còn 512kb chống Memory DoS
-app.use('/api/ai/parse-menu', express.json({ limit: '8mb' }));
-app.use(express.json({ limit: '512kb' }));
+// Lưu req.rawBody (Buffer gốc) để xác thực chữ ký HMAC Webhook chính xác trên raw bytes (FS-009)
+const captureRawBody = (req, _res, buf) => {
+    if (buf && buf.length > 0) {
+        req.rawBody = buf;
+    }
+};
+app.use('/api/ai/parse-menu', express.json({ limit: '8mb', verify: captureRawBody }));
+app.use(express.json({ limit: '512kb', verify: captureRawBody }));
 
 // ============================================================================
 // COMPOSITION ROOT: DỰNG CORE RUNTIME, SOCKET.IO & DEPENDENCY INJECTION CONTEXT
@@ -237,6 +251,9 @@ const {
     khoiTaoMoRongSchema,
     ghiAuditLog,
     donDepIdempotency,
+    kiemTraGioiHanPin,
+    ghiNhanPinSai,
+    xoaDemPinSai,
     xacThucPinQuanLy,
 } = coreRuntime;
 
@@ -258,8 +275,22 @@ const orderHelpers = createOrderHelpers({
     coQuyenHan,
 });
 
-const layChiNhanhHienTai = (req) =>
-    String(req.headers['x-branch-id'] || req.query?.branchId || req.body?.branchId || 'CN01').trim();
+function resolveAuthorizedBranchId(req) {
+    const tenantId = layTenantId(req);
+    const userBranchId = String(req?.user?.branchId || `${tenantId}_MAIN`).trim();
+    const requested = String(
+        req?.headers?.['x-branch-id'] || req?.query?.branchId || req?.body?.branchId || ''
+    ).trim();
+    if (!requested || requested === userBranchId) {
+        return userBranchId;
+    }
+    if (Number(req?.user?.vaiTro) !== 1) {
+        throw new LoiNghiepVu(403, 'Không có quyền truy cập dữ liệu của chi nhánh khác!');
+    }
+    return requested;
+}
+
+const layChiNhanhHienTai = resolveAuthorizedBranchId;
 
 const sharedDeps = {
     pool,
@@ -272,6 +303,7 @@ const sharedDeps = {
     qTenant,
     layTenantId,
     layChiNhanhHienTai,
+    resolveAuthorizedBranchId,
     kiemTraToken,
     choPhepVaiTro,
     coQuyenHan,
@@ -284,6 +316,7 @@ const sharedDeps = {
     hashPassword,
     verifyPassword,
     xoaCacheTrangThaiNV,
+    xoaCacheTrangThaiTenant,
     JWT_VERIFY_OPTIONS,
     ACCESS_TOKEN_TTL,
     REFRESH_TTL_STANDARD_DAYS,
@@ -320,7 +353,7 @@ const inventoryDomain = registerInventoryDomain(app, sharedDeps);
 registerHrDomain(app, sharedDeps);
 registerCrmDomain(app, sharedDeps);
 const reportsDomain = registerReportsDomain(app, sharedDeps);
-registerSystemDomain(app, sharedDeps);
+const systemDomain = registerSystemDomain(app, sharedDeps);
 
 // ============================================================================
 // ĐĂNG KÝ CÁC MODULE CHUYÊN BIỆT HIỆN HỮU (modules/*Routes.js)
@@ -329,6 +362,7 @@ const kiemTraPlatformAdmin = taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OP
 
 registerSaasRoutes(app, {
     pool,
+    platformPool,
     chayGiaoDich,
     kiemTraToken,
     choPhepVaiTro,
@@ -341,6 +375,7 @@ registerSaasRoutes(app, {
     LoiNghiepVu,
     yeuCauTinhNang,
     xoaCacheEntitlement,
+    layTenantId,
 });
 
 registerFraudAlertRoutes(app, {
@@ -378,6 +413,8 @@ registerPromotionAndPinRoutes(app, {
 registerPlatformAdminRoutes(app, {
     pool,
     platformPool,
+    io,
+    xoaCacheTrangThaiTenant,
     chayGiaoDich,
     gioiHanDangNhap,
     ghiNhanDangNhapSai,
@@ -395,6 +432,7 @@ registerFohPhase1Routes(app, {
     chayGiaoDich,
     qTenant,
     layTenantId,
+    resolveAuthorizedBranchId,
     kiemTraToken,
     choPhepVaiTro,
     coQuyenHan,
@@ -410,6 +448,7 @@ registerFohPhase1Routes(app, {
     layHoaDonChiTiet: orderHelpers.layHoaDonChiTiet,
     layHoaDonMoCuaBan: orderHelpers.layHoaDonMoCuaBan,
     layMonTheoMa: orderHelpers.layMonTheoMa,
+    resolveDraftCartLines: orderHelpers.resolveDraftCartLines,
     xoayQrTokenChoCacBan,
     kiemTraHopLeKhuyenMai,
     paymentsSanSangRef: () => runtimeFlags.paymentsSanSang,
@@ -421,6 +460,7 @@ registerKdsPhase2Routes(app, {
     chayGiaoDich,
     qTenant,
     layTenantId,
+    resolveAuthorizedBranchId,
     kiemTraToken,
     choPhepVaiTro,
     coQuyenHan,
@@ -438,6 +478,7 @@ registerKdsPhase2Routes(app, {
     mapMonPhaChe: orderHelpers.mapMonPhaChe,
     layMonTheoMa: orderHelpers.layMonTheoMa,
     layHoaDonChiTiet: orderHelpers.layHoaDonChiTiet,
+    resolveDraftCartLines: orderHelpers.resolveDraftCartLines,
     layCaDangMo: orderHelpers.layCaDangMo,
     layMapGiaVonNguyenLieu: orderHelpers.layMapGiaVonNguyenLieu,
     congDinhLuongNguyenLieuDongMon: orderHelpers.congDinhLuongNguyenLieuDongMon,
@@ -451,6 +492,7 @@ registerPaymentShiftPhase3Routes(app, {
     chayGiaoDich,
     qTenant,
     layTenantId,
+    resolveAuthorizedBranchId,
     kiemTraToken,
     choPhepVaiTro,
     coQuyenHan,
@@ -467,6 +509,7 @@ registerPaymentShiftPhase3Routes(app, {
     layCaDangMo: orderHelpers.layCaDangMo,
     loiChuaMoCa: orderHelpers.loiChuaMoCa,
     ghiNhanThanhToanTrongGiaoDich: orderHelpers.ghiNhanThanhToanTrongGiaoDich,
+    xacThucPinQuanLy,
     ngayHomNayVN,
     handlers: {
         handleMoCa: reportsDomain.handleMoCa,
@@ -481,6 +524,7 @@ registerInventoryCogsPhase4Routes(app, {
     chayGiaoDich,
     qTenant,
     layTenantId,
+    resolveAuthorizedBranchId,
     kiemTraToken,
     choPhepVaiTro,
     coQuyenHan,
@@ -502,10 +546,15 @@ registerEcosystemPhase8Routes(app, {
     chayGiaoDich,
     qTenant,
     layTenantId,
+    resolveAuthorizedBranchId,
     kiemTraToken,
     choPhepVaiTro,
+    coQuyenHan,
     yeuCauTinhNang,
     layEntitlementTenant,
+    xacThucPinQuanLy,
+    layCaDangMo: orderHelpers.layCaDangMo,
+    loiChuaMoCa: orderHelpers.loiChuaMoCa,
     ghiAuditLog,
     guiLoi,
     LoiNghiepVu,
@@ -562,7 +611,15 @@ const wave4aRouteDeps = {
     yeuCauTinhNang,
     layTenantId,
     layChiNhanhHienTai,
+    resolveAuthorizedBranchId,
+    layCaDangMo: orderHelpers.layCaDangMo,
+    loiChuaMoCa: orderHelpers.loiChuaMoCa,
+    tinhDoiSoatCa: orderHelpers.tinhDoiSoatCa,
+    kiemTraGioiHanPin,
+    ghiNhanPinSai,
+    xoaDemPinSai,
     ghiAuditLog,
+    recalculateInvoiceTotals,
 };
 registerChainFinanceOpsRoutes(app, wave4aRouteDeps);
 registerPriceBookAndZnsRoutes(app, wave4aRouteDeps);
@@ -599,14 +656,15 @@ app.get('/api/health', async (req, res) => {
         dbOk = false;
     }
 
+    const redisStatus = getRedisStatus();
     const payload = {
         status: dbOk ? 'ok' : 'degraded',
         version: '3.1.0',
         timestamp: new Date().toISOString(),
+        uptimeSec: Math.round(process.uptime()),
         requestId: req.requestId,
         db: { ok: dbOk, pingMs: dbPingMs, readReplicaConfigured: isReadReplicaConfigured },
-        redis: getRedisStatus(),
-        observability: getObservabilitySnapshot(),
+        redis: { configured: redisStatus.configured, connected: redisStatus.connected },
     };
     res.status(dbOk ? 200 : 503).json(payload);
 });
@@ -617,7 +675,13 @@ app.get('/api/ready', async (req, res) => {
     }
     try {
         await pool.query('SELECT 1');
-        res.status(200).json({ ready: true, status: 'READY' });
+        const now = new Date();
+        res.status(200).json({
+            ready: true,
+            status: 'READY',
+            serverTime: now.toISOString(),
+            serverNowMs: now.getTime(),
+        });
     } catch {
         res.status(503).json({ ready: false, status: 'DEGRADED' });
     }
@@ -635,13 +699,20 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
     const status = err.status || err.statusCode || 500;
+    if (status === 403 || err.code === 'CORS_ORIGIN_FORBIDDEN') {
+        return res.status(403).json({
+            code: err.code || 'FORBIDDEN',
+            message: 'Origin hoặc truy cập không được phép!',
+            requestId: req.requestId,
+        });
+    }
     if (status >= 500) {
         captureException(err, {
             requestId: req.requestId,
             tenantId: req.user?.tenantId || null,
             maNV: req.user?.maNV || null,
             method: req.method,
-            path: req.originalUrl || req.path,
+            path: sanitizeUrlForLog(req.originalUrl || req.path),
         });
         return res.status(500).json({ message: 'Lỗi máy chủ nội bộ', requestId: req.requestId });
     }
@@ -652,7 +723,13 @@ const donDepRefreshTokens = () =>
     pool.query('SELECT public.fn_cleanup_expired_refresh_tokens()').catch(() => {});
 
 async function runStartupBootstrap() {
-    attachSocketIoRedisAdapter(io).catch(() => {});
+    const adapterStatus = await attachSocketIoRedisAdapter(io);
+    if (process.env.REDIS_URL && adapterStatus && adapterStatus.enabled === false) {
+        logger.error('Redis Adapter không thể kích hoạt dù đã cấu hình REDIS_URL!', {
+            event: 'REDIS_ADAPTER_ATTACH_FAILED',
+            mode: adapterStatus.mode,
+        });
+    }
     // Kiểm tra kết nối DB trước khi bootstrap (fail-fast nếu DB không phản hồi)
     await pool.query('SELECT 1');
 
@@ -777,6 +854,7 @@ module.exports = {
     computeBusinessDate,
     refreshDailyBranchFinancialSummary,
     checkExpiringBatchesAndEmitKds: inventoryDomain.checkExpiringBatchesAndEmitKds,
+    xuLyBienDongSoDuVietQR: systemDomain.xuLyBienDongSoDuVietQR,
     runStartupBootstrap,
     gracefulShutdown,
 };

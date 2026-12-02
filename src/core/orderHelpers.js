@@ -44,6 +44,7 @@ const {
     LoiNghiepVu,
     roomTen,
     lam3,
+    coQuyenHan,
 } = require('./auditAndSecurity');
 const {
     tinhGiaToppingBacThang,
@@ -58,6 +59,46 @@ const {
     phaVoComboKhiHuyMon,
     taoComboGroupUid,
 } = require('../../modules/fohEngineService');
+const { resolveEffectivePrice } = require('../../modules/priceBookAndZnsService');
+const { PLAN_FEATURES } = require('../../modules/industryTemplates');
+
+const PRICE_BOOK_CHANNELS = new Set(['DINE_IN', 'TAKEAWAY', 'GRABFOOD', 'SHOPEEFOOD', 'BEFOOD', 'VIP']);
+function resolvePriceBookChannel({ priceChannel = null, loaiDonHang = null } = {}) {
+    const raw = String(priceChannel || '').trim().toUpperCase();
+    if (PRICE_BOOK_CHANNELS.has(raw)) return raw;
+    const ld = String(loaiDonHang || '').trim().toUpperCase();
+    if (ld === 'TAI_QUAN') return 'DINE_IN';
+    if (ld === 'APP_SAN' || ld === 'APP') return 'GRABFOOD';
+    return 'TAKEAWAY';
+}
+
+async function loadPriceBookEntriesMap(client, tenantId, maMonList) {
+    const map = new Map();
+    if (!Array.isArray(maMonList) || maMonList.length === 0) return map;
+    await client.query('SAVEPOINT sp_ord_pricebooks');
+    try {
+        const res = await client.query(
+            `SELECT pbi.ma_sp, pb.id, pb.code, pb.name, pb.channel, pb.branch_id, pb.priority,
+                    pb.effective_from, pb.effective_to, pb.is_active,
+                    pbi.override_price, COALESCE(pbi.kich_thuoc, 'ALL') AS kich_thuoc
+               FROM public.price_book_items pbi
+               JOIN public.price_books pb ON pb.id = pbi.price_book_id
+              WHERE pbi.tenant_id = $1
+                AND pb.tenant_id = $1
+                AND pbi.ma_sp = ANY($2::varchar[])
+                AND pb.is_active = TRUE`,
+            [String(tenantId), maMonList]
+        );
+        await client.query('RELEASE SAVEPOINT sp_ord_pricebooks');
+        for (const r of res.rows) {
+            if (!map.has(r.ma_sp)) map.set(r.ma_sp, []);
+            map.get(r.ma_sp).push(r);
+        }
+    } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_ord_pricebooks').catch(() => {});
+    }
+    return map;
+}
 const {
     VALID_STATIONS,
     normalizeBranchId,
@@ -351,6 +392,7 @@ async function layHoaDonChiTiet(db, maHoaDon, options = {}) {
     const hdRes = await db.query(
         `SELECT hd.MaHoaDon, hd.MaKH, COALESCE(to_jsonb(kh)->>'tenkh', to_jsonb(kh)->>'hoten') AS TenKH, kh.SoDienThoai, kh.DiemTichLuy,
                 hd.TrangThaiTT, hd.PhuongThucTT, hd.TongTienThanhToan, hd.ThoiGianTao, hd.ThoiGianThanhToan,
+                hd.MaCaThuNgan,
                 COALESCE(hd.SoLanIn, 0) AS SoLanIn, COALESCE(hd.DaInTamTinh, FALSE) AS DaInTamTinh,
                 hd.SoThuTuNgay,
                 to_jsonb(hd)->>'makhuyenmai' AS MaKhuyenMai,
@@ -584,6 +626,33 @@ async function layHoaDonChiTiet(db, maHoaDon, options = {}) {
         : Math.max(0, Math.round((tongPhaiTra - daThanhToan) * 100) / 100);
     const distinctMethods = new Set(danhSachThanhToan.map((p) => p.phuongThucTT));
 
+    const roleVal = options.vaiTro ?? options.user?.vaiTro ?? null;
+    const canViewXReport =
+        (roleVal !== null && roleVal !== undefined && Number(roleVal) === 1) ||
+        (options.user ? coQuyenHan(options.user, 'shift.view_x_report') : false);
+
+    let blindDropMasked = false;
+    if (options.maskBlindDrop && !canViewXReport && hd.macathungan) {
+        const caSt = await db.query(
+            `SELECT TrangThaiCa FROM CaThuNgan WHERE MaCaThuNgan = $1 LIMIT 1`,
+            [hd.macathungan]
+        );
+        const shiftOpen = caSt.rows.length > 0 && Number(caSt.rows[0].trangthaica) === 1;
+        const ptttUpper = String(hd.phuongthuctt || '').toUpperCase();
+        const hasCashPayment =
+            ptttUpper === 'TIEN_MAT' ||
+            ptttUpper === 'HON_HOP' ||
+            danhSachThanhToan.some((p) => String(p.phuongThucTT || '').toUpperCase() === 'TIEN_MAT');
+        if (shiftOpen && hasCashPayment) {
+            blindDropMasked = true;
+            danhSachThanhToan = danhSachThanhToan.map((p) =>
+                String(p.phuongThucTT || '').toUpperCase() === 'TIEN_MAT'
+                    ? { ...p, soTien: null, tienKhachDua: null, tienThua: null, blindDropMasked: true }
+                    : p
+            );
+        }
+    }
+
     return {
         maHoaDon: hd.mahoadon,
         version: Number(hd.version || 1),
@@ -636,10 +705,11 @@ async function layHoaDonChiTiet(db, maHoaDon, options = {}) {
         taxBreakdown,
         einvoiceLookupCode: hd.einvoicelookupcode || null,
         tienLamTron: Number(hd.tienlamtron || keToan.tienLamTron || 0),
-        tongPhaiTra,
-        daThanhToan,
-        conLaiCanThu,
-        tongTienThanhToan: hd.trangthaitt === 1 ? Number(hd.tongtienthanhtoan) : null,
+        tongPhaiTra: blindDropMasked ? null : tongPhaiTra,
+        daThanhToan: blindDropMasked ? null : daThanhToan,
+        conLaiCanThu: blindDropMasked ? null : conLaiCanThu,
+        tongTienThanhToan: blindDropMasked ? null : hd.trangthaitt === 1 ? Number(hd.tongtienthanhtoan) : null,
+        blindDropMasked,
     };
 }
 
@@ -879,25 +949,45 @@ async function tinhDoiSoatCa(db, maCaThuNgan, tienMatThucTe) {
     }
 
     const tcRes = await db.query(
-        `SELECT LoaiPhieu, COUNT(*) AS SoPhieu, COALESCE(SUM(SoTien), 0) AS Tong
-           FROM PhieuThuChiLatVat WHERE MaCaThuNgan = $1 GROUP BY LoaiPhieu`,
+        `SELECT LoaiPhieu,
+                COALESCE(to_jsonb(PhieuThuChiLatVat)->>'trangthaixacnhan', 'CONFIRMED') AS TrangThaiXacNhan,
+                COUNT(*) AS SoPhieu,
+                COALESCE(SUM(SoTien), 0) AS Tong
+           FROM PhieuThuChiLatVat
+          WHERE MaCaThuNgan = $1
+          GROUP BY LoaiPhieu, COALESCE(to_jsonb(PhieuThuChiLatVat)->>'trangthaixacnhan', 'CONFIRMED')`,
         [maCaThuNgan]
     );
     let thuLatVat = 0;
     let chiLatVat = 0;
     let rutKet = 0;
+    let rutKetChoXacNhan = 0;
+    let rutKetTranhChap = 0;
     let thoiCkDu = 0;
     let soPhieuRutKet = 0;
+    let soPhieuRutKetChoXacNhan = 0;
     for (const r of tcRes.rows) {
         const lp = Number(r.loaiphieu);
-        if (lp === 1) thuLatVat = Number(r.tong);
-        else if (lp === 3) {
-            rutKet = Number(r.tong);
-            soPhieuRutKet = Number(r.sophieu || 0);
+        const st = String(r.trangthaixacnhan || 'CONFIRMED').toUpperCase();
+        const tong = Number(r.tong || 0);
+        const soPhieu = Number(r.sophieu || 0);
+        if (lp === 1) {
+            thuLatVat += tong;
+        } else if (lp === 3) {
+            // [Batch 2.1 — FS-015] Chỉ khấu trừ RUT_KET khỏi tiền mặt lý thuyết khi Quản lý đã CONFIRMED!
+            if (st === 'CONFIRMED') {
+                rutKet += tong;
+                soPhieuRutKet += soPhieu;
+            } else if (st === 'PENDING_RECEIPT') {
+                rutKetChoXacNhan += tong;
+                soPhieuRutKetChoXacNhan += soPhieu;
+            } else if (st === 'DISPUTED') {
+                rutKetTranhChap += tong;
+            }
         } else if (lp === 4) {
-            thoiCkDu = Number(r.tong);
+            thoiCkDu += tong;
         } else {
-            chiLatVat += Number(r.tong);
+            chiLatVat += tong;
         }
     }
 
@@ -937,8 +1027,11 @@ async function tinhDoiSoatCa(db, maCaThuNgan, tienMatThucTe) {
         thuLatVat,
         chiLatVat,
         rutKet,
+        rutKetChoXacNhan,
+        rutKetTranhChap,
         thoiCkDu,
         soPhieuRutKet,
+        soPhieuRutKetChoXacNhan,
         tienMatLyThuyet,
         tienMatThucTe: thucTe,
         chenhLech,
@@ -995,6 +1088,7 @@ async function taoOrderTrongGiaoDich(
         maKH = null,
         soTheRung = null,
         loaiDonHang = null,
+        priceChannel = null,
         tenKhachVangLai = null,
         diaChiGiao = null,
         soKhach = 1,
@@ -1023,6 +1117,7 @@ async function taoOrderTrongGiaoDich(
     const soldOutWarnings = [];
     const countdownUpdates = [];
     const openItemAuditRows = [];
+    const bakeryBatchNeed = new Map();
 
     // 0. Xác định KhuVucGia theo Branch (ưu tiên giá vùng SanPham_GiaVung) & Lô bánh giảm giá (LoBanhNgay)
     let khuVucGia = 'DEFAULT';
@@ -1039,8 +1134,9 @@ async function taoOrderTrongGiaoDich(
             await client.query('ROLLBACK TO SAVEPOINT sp_ord_branch').catch(() => {});
         }
     }
-    const bakeryMap = await layBanDoGiamGiaLoBanhHomNay(client, tenantId);
     const effective86BranchId = normalizeBranchId(branchId || 'DEFAULT');
+    const effectiveBakeryBranchId = branchId ? normalizeBranchId(branchId) : `${String(tenantId || 'DEFAULT').trim()}_MAIN`;
+    const bakeryMap = await layBanDoGiamGiaLoBanhHomNay(client, tenantId, effectiveBakeryBranchId);
     const branch86 = await loadBranchAvailability86Map(client, tenantId, effective86BranchId);
 
     // 0.5. Mở rộng danh sách Combo (nếu có) thành các dòng món con kèm giá phân bổ Pro-rata 0đ sai số
@@ -1063,12 +1159,20 @@ async function taoOrderTrongGiaoDich(
             [tenantId, comboCodes]
         );
         const slotItemLookup = new Map(); // `${maCombo}|${slotId}|${maMon}` -> row
-        const slotItemByMon = new Map(); // `${maCombo}|${maMon}` -> row
+        const slotItemListByMon = new Map(); // `${maCombo}|${maMon}` -> row[]
+        const slotsByCombo = new Map(); // `${maCombo}` -> Map<slotId, { slotId, tenSlot, soLuongChon }>
         for (const r of slotRes.rows) {
-            slotItemLookup.set(`${r.macombo}|${r.slotid}|${r.mamon}`, r);
-            if (!slotItemByMon.has(`${r.macombo}|${r.mamon}`)) {
-                slotItemByMon.set(`${r.macombo}|${r.mamon}`, r);
-            }
+            const slotIdNum = Number(r.slotid);
+            slotItemLookup.set(`${r.macombo}|${slotIdNum}|${r.mamon}`, r);
+            const listKey = `${r.macombo}|${r.mamon}`;
+            if (!slotItemListByMon.has(listKey)) slotItemListByMon.set(listKey, []);
+            slotItemListByMon.get(listKey).push(r);
+            if (!slotsByCombo.has(r.macombo)) slotsByCombo.set(r.macombo, new Map());
+            slotsByCombo.get(r.macombo).set(slotIdNum, {
+                slotId: slotIdNum,
+                tenSlot: r.tenslot,
+                soLuongChon: Math.max(1, Number(r.soluongchon || 1)),
+            });
         }
 
         // Tải bảng giá lẻ cho tất cả món trong combo để tính Pro-rata & phụ thu nâng size
@@ -1099,16 +1203,36 @@ async function taoOrderTrongGiaoDich(
                 throw new LoiNghiepVu(400, `Combo "${cmbDef.tencombo}" chưa chọn món con nào!`);
             }
             const comboQty = Math.max(1, Math.floor(Number(cmbReq.soLuong || 1)));
+            const comboSlots = slotsByCombo.get(code) || new Map();
 
             // Với mỗi bộ Combo, cấp 1 comboGroupUid duy nhất để phá vỡ độc lập nếu hủy 1 món con
             for (let copyIdx = 0; copyIdx < comboQty; copyIdx += 1) {
                 const comboGroupUid = taoComboGroupUid();
+                const slotCountMap = new Map();
                 const proRataInput = sels.map((sel) => {
-                    const rule =
-                        (sel.slotId ? slotItemLookup.get(`${code}|${sel.slotId}|${sel.maMon}`) : null) ||
-                        slotItemByMon.get(`${code}|${sel.maMon}`);
+                    let rule = null;
+                    if (sel.slotId !== undefined && sel.slotId !== null) {
+                        rule = slotItemLookup.get(`${code}|${Number(sel.slotId)}|${sel.maMon}`) || null;
+                    } else {
+                        const candidates = slotItemListByMon.get(`${code}|${sel.maMon}`) || [];
+                        rule =
+                            candidates.find(
+                                (c) => (slotCountMap.get(Number(c.slotid)) || 0) < Math.max(1, Number(c.soluongchon || 1))
+                            ) ||
+                            candidates[0] ||
+                            null;
+                    }
                     if (!rule) {
                         throw new LoiNghiepVu(400, `Món ${sel.maMon} không nằm trong danh sách hợp lệ của Combo "${cmbDef.tencombo}"!`);
+                    }
+                    const matchedSlotId = Number(rule.slotid);
+                    const selQty = Math.max(1, Math.floor(Number(sel.soLuong || 1)));
+                    slotCountMap.set(matchedSlotId, (slotCountMap.get(matchedSlotId) || 0) + selQty);
+                    if (selQty > 1) {
+                        throw new LoiNghiepVu(
+                            400,
+                            `Mỗi lựa chọn trong Slot Combo "${rule.tenslot}" phải gửi thành từng phần (soLuong = 1)!`
+                        );
                     }
                     const defaultSz = rule.kichthuocmacdinh || 'M';
                     const chosenSz = sel.kichThuoc && SIZE_HOP_LE.includes(sel.kichThuoc) ? sel.kichThuoc : defaultSz;
@@ -1129,6 +1253,24 @@ async function taoOrderTrongGiaoDich(
                         phuThuNangSize,
                     };
                 });
+
+                // Kiểm định đủ đúng số lượng chọn (soluongchon) cho mọi Slot trong Combo
+                for (const slot of comboSlots.values()) {
+                    const actualSelected = slotCountMap.get(slot.slotId) || 0;
+                    if (actualSelected !== slot.soLuongChon) {
+                        throw new LoiNghiepVu(
+                            400,
+                            `Slot "${slot.tenSlot}" của Combo "${cmbDef.tencombo}" yêu cầu chọn đúng ${slot.soLuongChon} món (đang chọn ${actualSelected})!`,
+                            {
+                                maLoi: 'COMBO_SLOT_QUANTITY_MISMATCH',
+                                code: 'COMBO_SLOT_QUANTITY_MISMATCH',
+                                slotId: slot.slotId,
+                                expectedQty: slot.soLuongChon,
+                                actualQty: actualSelected,
+                            }
+                        );
+                    }
+                }
 
                 const distributed = phanBoGiaComboProRata(Number(cmbDef.giabancombo), proRataInput);
                 for (const child of distributed) {
@@ -1166,16 +1308,20 @@ async function taoOrderTrongGiaoDich(
     for (const r of giaRes.rows) {
         const bProd = branch86.products.get(String(r.mamon));
         const prodTamHet = bProd !== undefined ? Boolean(bProd.isSoldOut) : Boolean(r.tamhet);
+        const branchCountdownQty =
+            bProd && bProd.dailyRemainingQty !== null && bProd.dailyRemainingQty !== undefined
+                ? Number(bProd.dailyRemainingQty)
+                : null;
         bangGia.set(`${r.mamon}|${r.kichthuoc}`, {
             giaBan: Number(r.giaban),
             tenMon: r.tenmon,
             tamHet: prodTamHet,
-            soLuongGioiHan86: r.soluonggioihan86 !== null && r.soluonggioihan86 !== undefined ? Number(r.soluonggioihan86) : null,
+            soLuongGioiHan86: branchCountdownQty,
             laMonThoiGia: Boolean(r.lamonthoigia),
             donViBanHang: r.donvibanhang || 'LY',
         });
-        if (r.soluonggioihan86 !== null && r.soluonggioihan86 !== undefined) {
-            monCountdownMap.set(r.mamon, { tenMon: r.tenmon, limit: Number(r.soluonggioihan86) });
+        if (branchCountdownQty !== null) {
+            monCountdownMap.set(r.mamon, { tenMon: r.tenmon, limit: branchCountdownQty });
         }
     }
 
@@ -1197,6 +1343,9 @@ async function taoOrderTrongGiaoDich(
             await client.query('ROLLBACK TO SAVEPOINT sp_ord_giavung').catch(() => {});
         }
     }
+
+    // [Wave 4A — FS-078] Tải Price Books đa kênh + Size (DINE_IN, TAKEAWAY, GRABFOOD, SHOPEEFOOD, BEFOOD, VIP)
+    const priceBooksByMon = await loadPriceBookEntriesMap(client, tenantId, cacMon);
 
     // Tải Modifiers & Substitution BOM cho các món có trong đơn
     const attachedGroupsByMon = new Map();
@@ -1392,6 +1541,7 @@ async function taoOrderTrongGiaoDich(
         : maBan
         ? 'TAI_QUAN'
         : 'MANG_DI';
+    const effectivePbChannel = resolvePriceBookChannel({ priceChannel, loaiDonHang: loaiDonFinal });
 
     // Chuẩn hóa từng dòng + Modifiers + Clamped Substitution BOM + Takeaway Packaging + Giá vốn snapshot
     const tieuHao = new Map();
@@ -1422,12 +1572,37 @@ async function taoOrderTrongGiaoDich(
             }
         }
 
-        // Thứ tự ưu tiên giá bán chuẩn Server: Combo Pro-rata > Open Item (thời giá + RBAC) > Lô bánh giảm 50% > Giá vùng/Size
-        let donGiaServer = infoMon.giaBan;
-        let giaGocNiemYet = infoMon.giaBan;
+        // Thứ tự ưu tiên giá bán chuẩn Server: Combo Pro-rata > Open Item (thời giá + RBAC) > Lô bánh giảm 50% > Price Book (kênh + Size + Branch) > Giá vùng/Size
+        const pbResolved = resolveEffectivePrice({
+            basePrice: infoMon.giaBan,
+            priceBookEntries: priceBooksByMon.get(mon.maMon) || [],
+            channel: effectivePbChannel,
+            branchId: branchId || effective86BranchId,
+            kichThuoc: mon.kichThuoc,
+        });
+        let donGiaServer = pbResolved.effectivePrice;
+        let giaGocNiemYet = pbResolved.effectivePrice;
         const mdBakery = bakeryMap.get(mon.maMon);
-        if (mdBakery?.dangGiamGia && Number(mdBakery.soLuongConLai || 0) > 0) {
-            donGiaServer = Math.round((infoMon.giaBan * (100 - mdBakery.phanTramGiam)) / 100 / 500) * 500;
+        if (mdBakery?.dangGiamGia && Number(mdBakery.soLuongConLai || 0) > 0 && mon._comboAllocatedPrice === undefined) {
+            const needSoFar = (bakeryBatchNeed.get(mdBakery.maLo)?.qty || 0) + Number(mon.soLuong || 1);
+            if (!laAwaitingPayment && !laOfflineSync && needSoFar > Number(mdBakery.soLuongConLai || 0)) {
+                throw new LoiNghiepVu(
+                    409,
+                    `Lô bánh giảm giá "${mdBakery.tenMon || infoMon.tenMon}" chỉ còn ${mdBakery.soLuongConLai} phần!`,
+                    {
+                        code: 'BAKERY_BATCH_INSUFFICIENT',
+                        maLo: mdBakery.maLo,
+                        available: Number(mdBakery.soLuongConLai || 0),
+                    }
+                );
+            }
+            bakeryBatchNeed.set(mdBakery.maLo, {
+                maLo: mdBakery.maLo,
+                maMon: mon.maMon,
+                tenMon: mdBakery.tenMon || infoMon.tenMon,
+                qty: needSoFar,
+            });
+            donGiaServer = Math.round((pbResolved.effectivePrice * (100 - mdBakery.phanTramGiam)) / 100 / 500) * 500;
             giaGocNiemYet = donGiaServer;
         }
         if (mon._comboAllocatedPrice !== undefined) {
@@ -1635,8 +1810,8 @@ async function taoOrderTrongGiaoDich(
             giaGocNiemYet,
             giaModifiers: modEval.giaModifiers,
             modifiersSnapshot: modEval.modifiersSnapshot,
-            giaVonSnapshot: bomPerCup.giaVonMotLy,
-            bomPerCupMap: bomPerCup.perCupMap,
+            giaVonSnapshot: bomPerCup.giaVonMonKhongTopping,
+            bomPerCupMap: bomPerCup.perCupMapKhongTopping,
             bomSnapshotJson: lineBomSnapshot,
             chietKhauMon,
             laMonTang,
@@ -1669,7 +1844,15 @@ async function taoOrderTrongGiaoDich(
         } else {
             const mgr =
                 managerPin && typeof xacThucPinQuanLy === 'function'
-                    ? await xacThucPinQuanLy(client, tenantId, managerPin, ip, maNVDuyet, 'order.discount.apply')
+                    ? await xacThucPinQuanLy(
+                          client,
+                          tenantId,
+                          managerPin,
+                          ip,
+                          maNVDuyet,
+                          'order.discount.apply',
+                          branchId || user?.branchId || null
+                      )
                     : null;
             if (!mgr) {
                 throw new LoiNghiepVu(
@@ -1803,6 +1986,54 @@ async function taoOrderTrongGiaoDich(
                 ? Math.max(0, Number(phiDongGoi))
                 : Math.max(0, Number(phiDongGoiMoiLy || 0)) * takeawayCupsCount;
 
+        // [FS-087] Kiểm tra hạn mức đơn hàng/tháng nguyên tử ngay trong transaction (Advisory Lock)
+        if (tenantId && tenantId !== 'DEFAULT') {
+            let maxOrdersPerMonth = 350;
+            try {
+                const entRes = await client.query('SELECT * FROM public.fn_get_tenant_entitlement($1)', [tenantId]);
+                if (entRes.rows.length === 0) {
+                    throw new LoiNghiepVu(403, 'Không tìm thấy thông tin gói dịch vụ của quán!', {
+                        code: 'TENANT_NOT_FOUND',
+                    });
+                }
+                const row = entRes.rows[0];
+                const planKey = String(row.goicuoc || 'FREE').trim().toUpperCase();
+                const planDefaults = PLAN_FEATURES[planKey] || PLAN_FEATURES.FREE;
+                const rawFlags = row.featureflags && typeof row.featureflags === 'object' ? row.featureflags : {};
+                const resolvedMax =
+                    rawFlags.maxOrdersPerMonth !== undefined && rawFlags.maxOrdersPerMonth !== null
+                        ? Number(rawFlags.maxOrdersPerMonth)
+                        : Number(planDefaults.maxOrdersPerMonth ?? -1);
+                maxOrdersPerMonth = Number.isFinite(resolvedMax) ? resolvedMax : -1;
+            } catch (entErr) {
+                if (entErr instanceof LoiNghiepVu) throw entErr;
+                throw new LoiNghiepVu(503, 'Không thể xác minh hạn mức đơn hàng của quán!', {
+                    code: 'ENTITLEMENT_CHECK_UNAVAILABLE',
+                });
+            }
+
+            if (maxOrdersPerMonth > 0) {
+                const qRes = await client.query(
+                    'SELECT allowed, used_count FROM public.fn_check_tenant_order_quota_locked($1, $2)',
+                    [tenantId, maxOrdersPerMonth]
+                );
+                const qRow = qRes.rows[0];
+                if (!qRow || !qRow.allowed) {
+                    const used = Number(qRow?.used_count ?? maxOrdersPerMonth);
+                    throw new LoiNghiepVu(
+                        402,
+                        `Quán đã đạt giới hạn ${used}/${maxOrdersPerMonth} đơn/tháng của gói FREE. Vui lòng nâng cấp lên STARTER hoặc PRO để tiếp tục tạo đơn!`,
+                        {
+                            code: 'ORDER_QUOTA_EXCEEDED',
+                            limit: maxOrdersPerMonth,
+                            used,
+                            requiredPlan: 'STARTER',
+                        }
+                    );
+                }
+            }
+        }
+
         let hd;
         await client.query('SAVEPOINT sp_ins_hd_v23');
         try {
@@ -1867,19 +2098,22 @@ async function taoOrderTrongGiaoDich(
         }
         for (const [cdMaMon, needQty] of [...qtyByCountdownMon.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
             const cdRes = await client.query(
-                `UPDATE public.sanpham
-                    SET soluonggioihan86 = soluonggioihan86 - $1,
-                        tamhet = CASE WHEN soluonggioihan86 - $1 <= 0 THEN TRUE ELSE tamhet END,
-                        tamhettudong = CASE WHEN soluonggioihan86 - $1 <= 0 THEN TRUE ELSE tamhettudong END
-                  WHERE mamon = $2
-                    AND COALESCE(tenantid, 'DEFAULT') = $3
-                    AND soluonggioihan86 IS NOT NULL
-                    AND soluonggioihan86 >= $1
-                  RETURNING mamon, tenmon, soluonggioihan86, tamhet`,
-                [needQty, cdMaMon, tenantId]
+                `UPDATE public.branch_availability_86
+                    SET daily_remaining_qty = daily_remaining_qty - $1,
+                        is_sold_out = CASE WHEN daily_remaining_qty - $1 <= 0 THEN TRUE ELSE is_sold_out END,
+                        is_auto_cascaded = CASE WHEN daily_remaining_qty - $1 <= 0 THEN TRUE ELSE is_auto_cascaded END,
+                        updated_at = now()
+                  WHERE tenant_id = $2
+                    AND branch_id = $3
+                    AND entity_type = 'PRODUCT'
+                    AND entity_id = $4
+                    AND daily_remaining_qty IS NOT NULL
+                    AND daily_remaining_qty >= $1
+                  RETURNING entity_id, daily_remaining_qty, is_sold_out`,
+                [needQty, tenantId, effective86BranchId, cdMaMon]
             );
+            const info = monCountdownMap.get(cdMaMon);
             if (cdRes.rows.length === 0) {
-                const info = monCountdownMap.get(cdMaMon);
                 if (laOfflineSync) {
                     soldOutWarnings.push({
                         code: 'OUT_OF_COUNTDOWN_STOCK',
@@ -1897,11 +2131,59 @@ async function taoOrderTrongGiaoDich(
             } else {
                 const row = cdRes.rows[0];
                 countdownUpdates.push({
-                    maMon: row.mamon,
-                    tenMon: row.tenmon,
-                    soLuongGioiHan86: Number(row.soluonggioihan86),
-                    tamHet: Boolean(row.tamhet),
+                    branchId: effective86BranchId,
+                    maMon: row.entity_id,
+                    tenMon: info?.tenMon || row.entity_id,
+                    soLuongGioiHan86: Number(row.daily_remaining_qty),
+                    tamHet: Boolean(row.is_sold_out),
                 });
+            }
+        }
+    }
+
+    // [FS-093] Trừ nguyên tử SoLuongConLai của Lô bánh giảm giá theo đúng chi nhánh (chống race bán vượt số lượng lô)
+    if (bakeryBatchNeed.size > 0 && !laAwaitingPayment) {
+        for (const [maLo, info] of [...bakeryBatchNeed.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+            if (laOfflineSync) {
+                const syncRes = await client.query(
+                    `UPDATE LoBanhNgay
+                        SET SoLuongConLai = GREATEST(0, SoLuongConLai - $1),
+                            TrangThai = CASE WHEN GREATEST(0, SoLuongConLai - $1) = 0 THEN 'SOLD_OUT' ELSE 'MARKDOWN' END
+                      WHERE MaLo = $2 AND TenantId = $3
+                      RETURNING MaLo, SoLuongConLai`,
+                    [info.qty, maLo, tenantId]
+                );
+                if (syncRes.rows.length === 0) {
+                    soldOutWarnings.push({
+                        code: 'BAKERY_BATCH_INSUFFICIENT',
+                        type: 'BAKERY',
+                        maMon: info.maMon,
+                        tenMon: info.tenMon,
+                    });
+                }
+            } else {
+                const bkRes = await client.query(
+                    `UPDATE LoBanhNgay
+                        SET SoLuongConLai = SoLuongConLai - $1,
+                            TrangThai = CASE WHEN SoLuongConLai - $1 = 0 THEN 'SOLD_OUT' ELSE 'MARKDOWN' END
+                      WHERE MaLo = $2
+                        AND TenantId = $3
+                        AND TrangThai IN ('ACTIVE', 'MARKDOWN')
+                        AND SoLuongConLai >= $1
+                      RETURNING MaLo, SoLuongConLai`,
+                    [info.qty, maLo, tenantId]
+                );
+                if (bkRes.rows.length === 0) {
+                    throw new LoiNghiepVu(
+                        409,
+                        `Lô bánh giảm giá "${info.tenMon || info.maMon}" đã hết suất giảm giá!`,
+                        {
+                            code: 'BAKERY_BATCH_INSUFFICIENT',
+                            maLo,
+                            maMon: info.maMon,
+                        }
+                    );
+                }
             }
         }
     }
@@ -3046,6 +3328,19 @@ async function ghiNhanThanhToanTrongGiaoDich(
         if (banDaTrong.length > 0) {
             await xoayQrTokenChoCacBan(client, banDaTrong);
         }
+    } else if (tongSauThu > 0) {
+        await client.query('SAVEPOINT sp_pay_partial_lifecycle');
+        try {
+            await client.query(
+                `UPDATE HoaDon
+                    SET lifecycle_status = 'PARTIALLY_PAID'
+                  WHERE MaHoaDon = $1 AND TrangThaiTT = 0`,
+                [maHoaDon]
+            );
+            await client.query('RELEASE SAVEPOINT sp_pay_partial_lifecycle');
+        } catch {
+            await client.query('ROLLBACK TO SAVEPOINT sp_pay_partial_lifecycle').catch(() => {});
+        }
     }
 
     const coCkThuCong = dongGhi.some((d) => d.phuongThucTT === 'CHUYEN_KHOAN' && d.nguonXacNhan === 'POS_MANUAL');
@@ -3097,8 +3392,8 @@ async function ghiNhanThanhToanTrongGiaoDich(
 // ==========================================
 // PHÂN HỆ: PHA CHẾ (BARISTA) — TELEMETRY 3 MỐC & EXPO ALL_STATIONS_READY
 // ==========================================
-async function doiTrangThaiMon(maCTHD, tuTrangThai, denTrangThai, tenantId = 'DEFAULT', maNV = null) {
-    return pool.withTenant(tenantId, async (client) => {
+async function doiTrangThaiMon(maCTHD, tuTrangThai, denTrangThai, tenantId = 'DEFAULT', maNV = null, externalClient = null) {
+    const runWithClient = async (client) => {
         let r;
         await client.query('SAVEPOINT sp_doi_tt_mon');
         try {
@@ -3158,7 +3453,8 @@ async function doiTrangThaiMon(maCTHD, tuTrangThai, denTrangThai, tenantId = 'DE
         }
         const [mon] = await layMonTheoMa(client, [maCTHD]);
         return mon;
-    });
+    };
+    return externalClient ? runWithClient(externalClient) : pool.withTenant(tenantId, runWithClient);
 }
 
 // Kiểm tra xem 100% các món của (maHoaDon, dotGoi) trên tất cả các trạm đã xong chưa -> phát ORDER_ALL_READY tới Expo & Phục vụ!
@@ -3224,6 +3520,263 @@ async function kiemTraVaPhatAllStationsReady(mon, tenantId = 'DEFAULT') {
     return check;
 }
 
+async function resolveDraftCartLines(client, { tenantId, branchId = null, danhSachMon = [], vaiTro = 4, loaiDonHang = null, priceChannel = null } = {}) {
+    const cleanTenant = String(tenantId || '').trim();
+    if (!cleanTenant) throw new LoiNghiepVu(401, 'Thiếu TenantId hợp lệ!');
+    const effectiveBranchId = normalizeBranchId(branchId || 'DEFAULT');
+
+    const maMonList = [...new Set((Array.isArray(danhSachMon) ? danhSachMon : []).map((x) => String(x?.maMon || '').trim()).filter(Boolean))];
+    if (maMonList.length === 0) {
+        throw new LoiNghiepVu(400, 'Giỏ hàng lưu tạm không có món hợp lệ!');
+    }
+
+    const giaRes = await client.query(
+        `SELECT sz.MaMon, sz.KichThuoc, sz.GiaBan, sp.TenMon,
+                COALESCE((to_jsonb(sp)->>'lamonthoigia')::boolean, FALSE) AS LaMonThoiGia,
+                COALESCE(to_jsonb(sp)->>'donvibanhang', 'LY') AS DonViBanHang
+           FROM SanPham_Size sz
+           JOIN SanPham sp ON sp.MaMon = sz.MaMon
+          WHERE sp.DangKinhDoanh = TRUE
+            AND COALESCE(sp.TenantId, 'DEFAULT') = $2
+            AND sz.MaMon = ANY($1::varchar[])`,
+        [maMonList, cleanTenant]
+    );
+    const bangGia = new Map();
+    for (const r of giaRes.rows) {
+        bangGia.set(`${r.mamon}|${r.kichthuoc}`, {
+            giaBan: Number(r.giaban || 0),
+            tenMon: r.tenmon,
+            laMonThoiGia: Boolean(r.lamonthoigia),
+            donViBanHang: r.donvibanhang || 'LY',
+        });
+    }
+
+    // Ghi đè giá vùng chi nhánh nếu có
+    const brRes = await client.query(
+        `SELECT khuvucgia FROM chinhanh WHERE tenantid = $1 AND branchid = $2 LIMIT 1`,
+        [cleanTenant, effectiveBranchId]
+    );
+    const kvg = brRes.rows[0]?.khuvucgia;
+    if (kvg && kvg !== 'DEFAULT') {
+        const gvRes = await client.query(
+            `SELECT mamon, kichthuoc, giaban FROM sanpham_giavung
+              WHERE tenantid = $1 AND khuvucgia = $2 AND mamon = ANY($3::varchar[])`,
+            [cleanTenant, kvg, maMonList]
+        );
+        for (const gv of gvRes.rows) {
+            const hit = bangGia.get(`${gv.mamon}|${gv.kichthuoc}`);
+            if (hit) hit.giaBan = Number(gv.giaban || 0);
+        }
+    }
+
+    const effectiveBakeryBranchId = branchId ? normalizeBranchId(branchId) : `${cleanTenant}_MAIN`;
+    const bakeryMap = await layBanDoGiamGiaLoBanhHomNay(client, cleanTenant, effectiveBakeryBranchId);
+    const branch86 = await loadBranchAvailability86Map(client, cleanTenant, effectiveBranchId);
+    const priceBooksByMon = await loadPriceBookEntriesMap(client, cleanTenant, maMonList);
+    const draftPbChannel = resolvePriceBookChannel({ priceChannel, loaiDonHang });
+
+    // Modifiers gắn theo từng món
+    const attachedGroupsByMon = new Map();
+    const modGroupMap = new Map();
+    const modOptionMap = new Map();
+    const smgRes = await client.query(
+        `SELECT mamon, groupid FROM sanpham_modifier_groups
+          WHERE tenantid = $1 AND mamon = ANY($2::varchar[])`,
+        [cleanTenant, maMonList]
+    );
+    for (const r of smgRes.rows) {
+        if (!attachedGroupsByMon.has(r.mamon)) attachedGroupsByMon.set(r.mamon, []);
+        attachedGroupsByMon.get(r.mamon).push(Number(r.groupid));
+    }
+    const mgRes = await client.query(
+        `SELECT id, tengroup, loai, batbuoc, chontoithieu, chontoida, soluongmienphi, danghoatdong
+           FROM modifier_groups WHERE tenantid = $1`,
+        [cleanTenant]
+    );
+    for (const g of mgRes.rows) {
+        modGroupMap.set(Number(g.id), {
+            id: Number(g.id),
+            tenGroup: g.tengroup,
+            loai: g.loai,
+            batBuoc: Boolean(g.batbuoc),
+            chonToiThieu: Number(g.chontoithieu || 0),
+            chonToiDa: Number(g.chontoida || 1),
+            soLuongMienPhi: Number(g.soluongmienphi || 0),
+            dangHoatDong: Boolean(g.danghoatdong),
+        });
+    }
+    const moRes = await client.query(
+        `SELECT id, groupid, tenoption, teninngan, lamacdinh, giacongthem, toidasoluong, tamhet, thutuhienthi
+           FROM modifier_options WHERE tenantid = $1`,
+        [cleanTenant]
+    );
+    for (const o of moRes.rows) {
+        const bMod = branch86.modifiers.get(String(o.id));
+        const modTamHet = bMod !== undefined ? Boolean(bMod.isSoldOut) : Boolean(o.tamhet);
+        modOptionMap.set(Number(o.id), {
+            id: Number(o.id),
+            groupId: Number(o.groupid),
+            tenOption: o.tenoption,
+            tenInNgan: o.teninngan || o.tenoption,
+            laMacDinh: Boolean(o.lamacdinh),
+            giaCongThem: Number(o.giacongthem || 0),
+            toiDaSoLuong: Number(o.toidasoluong || 1),
+            tamHet: modTamHet,
+            thuTuHienThi: Number(o.thutuhienthi || 0),
+        });
+    }
+
+    // Toppings
+    const cacTopping = [...new Set(danhSachMon.flatMap((m) => (Array.isArray(m?.toppings) ? m.toppings : []).map((t) => t?.maTopping).filter(Boolean)))];
+    const bangTopping = new Map();
+    if (cacTopping.length > 0) {
+        const tpRes = await client.query(
+            `SELECT tp.MaTopping, tp.TenTopping, tp.GiaTopping,
+                    COALESCE((to_jsonb(tp)->>'toidamoily')::int, 3) AS ToiDaMoiLy,
+                    to_jsonb(tp)->'giabacthang' AS GiaBacThang
+               FROM Topping tp
+              WHERE tp.DangKinhDoanh = TRUE
+                AND COALESCE(tp.TenantId, 'DEFAULT') = $2
+                AND tp.MaTopping = ANY($1::varchar[])`,
+            [cacTopping, cleanTenant]
+        );
+        for (const r of tpRes.rows) {
+            bangTopping.set(r.matopping, {
+                tenTopping: r.tentopping,
+                giaTopping: Number(r.giatopping || 0),
+                toiDaMoiLy: Number(r.toidamoily || 3),
+                giaBacThang: Array.isArray(r.giabacthang) ? r.giabacthang : null,
+            });
+        }
+    }
+
+    let tongTamTinh = 0;
+    const resolvedLines = [];
+    for (const m of danhSachMon) {
+        const maMon = String(m?.maMon || '').trim();
+        const kichThuoc = String(m?.kichThuoc || 'M').trim().toUpperCase();
+        if (!maMon || !SIZE_HOP_LE.includes(kichThuoc)) {
+            throw new LoiNghiepVu(400, `Món hoặc kích thước (${kichThuoc}) không hợp lệ!`);
+        }
+        const soLuong = Math.floor(Number(m?.soLuong));
+        if (!Number.isInteger(soLuong) || soLuong < 1 || soLuong > 999) {
+            throw new LoiNghiepVu(400, `Số lượng món ${maMon} phải là số nguyên từ 1 đến 999!`);
+        }
+        if (m?.donGia !== undefined && m?.donGia !== null && Number(m.donGia) < 0) {
+            throw new LoiNghiepVu(400, `Đơn giá không được âm (${maMon})!`);
+        }
+        const infoMon = bangGia.get(`${maMon}|${kichThuoc}`);
+        if (!infoMon) {
+            throw new LoiNghiepVu(400, `Món ${maMon} (size ${kichThuoc}) không tồn tại hoặc đã ngừng kinh doanh!`);
+        }
+
+        const pbResolved = resolveEffectivePrice({
+            basePrice: infoMon.giaBan,
+            priceBookEntries: priceBooksByMon.get(maMon) || [],
+            channel: draftPbChannel,
+            branchId: effectiveBranchId,
+            kichThuoc,
+        });
+        let donGiaServer = pbResolved.effectivePrice;
+        const mdBakery = bakeryMap.get(maMon);
+        if (mdBakery?.dangGiamGia && Number(mdBakery.soLuongConLai || 0) > 0) {
+            donGiaServer = Math.round((pbResolved.effectivePrice * (100 - mdBakery.phanTramGiam)) / 100 / 500) * 500;
+        }
+        if (infoMon.laMonThoiGia && m?.donGia !== undefined && m?.donGia !== null) {
+            if (![1, 4].includes(Number(vaiTro || 4))) {
+                throw new LoiNghiepVu(403, 'Chỉ Thu ngân / Quản lý mới được nhập giá cho món thời giá!');
+            }
+            const customPrice = Number(m.donGia);
+            if (!Number.isFinite(customPrice) || customPrice < 0) {
+                throw new LoiNghiepVu(400, 'Giá món thời giá phải >= 0!');
+            }
+            donGiaServer = customPrice;
+        }
+
+        let trongLuongGram = null;
+        if (m?.trongLuongGram !== undefined && m?.trongLuongGram !== null && Number(m.trongLuongGram) > 0) {
+            trongLuongGram = Number(m.trongLuongGram);
+            if (infoMon.donViBanHang === 'KG') {
+                donGiaServer = Math.round((donGiaServer * trongLuongGram) / 1000);
+            } else if (infoMon.donViBanHang === 'GRAM') {
+                donGiaServer = Math.round(donGiaServer * trongLuongGram);
+            }
+        }
+        if (!Number.isFinite(donGiaServer) || donGiaServer < 0) {
+            throw new LoiNghiepVu(400, `Đơn giá DB của món ${maMon} không hợp lệ!`);
+        }
+
+        const modEval = danhGiaModifiersChoMon({
+            selectedModifiers: Array.isArray(m?.modifiers) ? m.modifiers : [],
+            attachedGroupIds: attachedGroupsByMon.get(maMon) || [],
+            groupMap: modGroupMap,
+            optionMap: modOptionMap,
+            optionBomMap: new Map(),
+            kichThuoc,
+            laOfflineSync: true,
+            LoiNghiepVu,
+        });
+        const giaModifiersServer = Math.max(0, Number(modEval.giaModifiers || 0));
+
+        const resolvedToppings = [];
+        let toppingLineSum = 0;
+        const gopToppingPerCup = new Map();
+        for (const tp of Array.isArray(m?.toppings) ? m.toppings : []) {
+            if (!tp?.maTopping) continue;
+            if (tp?.donGia !== undefined && tp?.donGia !== null && Number(tp.donGia) < 0) {
+                throw new LoiNghiepVu(400, `Giá topping ${tp.maTopping} không được âm!`);
+            }
+            const tpInfo = bangTopping.get(tp.maTopping);
+            if (!tpInfo) {
+                throw new LoiNghiepVu(400, `Topping ${tp.maTopping} không tồn tại hoặc đã ngừng kinh doanh!`);
+            }
+            const perCup = Math.floor(Number(tp.soLuongMoiLy ?? tp.soLuong ?? 1));
+            if (!Number.isInteger(perCup) || perCup < 1) {
+                throw new LoiNghiepVu(400, `Số lượng topping "${tpInfo.tenTopping}" phải >= 1!`);
+            }
+            const nextPerCup = (gopToppingPerCup.get(tp.maTopping) || 0) + perCup;
+            if (nextPerCup > tpInfo.toiDaMoiLy) {
+                throw new LoiNghiepVu(400, `Topping "${tpInfo.tenTopping}" chỉ cho phép tối đa ${tpInfo.toiDaMoiLy} phần mỗi ly!`);
+            }
+            gopToppingPerCup.set(tp.maTopping, nextPerCup);
+            const tpPricing = tinhGiaToppingBacThang(tpInfo.giaTopping, tpInfo.giaBacThang, perCup);
+            const giaTpServer = Math.max(0, Number(tpPricing?.donGiaBinhQuan ?? tpInfo.giaTopping ?? 0));
+            const totalTpQty = perCup * soLuong;
+            toppingLineSum += giaTpServer * totalTpQty;
+            resolvedToppings.push({
+                maTopping: tp.maTopping,
+                tenTopping: tpInfo.tenTopping,
+                soLuongMoiLy: perCup,
+                soLuong: totalTpQty,
+                donGia: giaTpServer,
+            });
+        }
+
+        tongTamTinh += (donGiaServer + giaModifiersServer) * soLuong + toppingLineSum;
+        resolvedLines.push({
+            maMon,
+            tenMon: infoMon.tenMon,
+            tenMonTuyChinh: infoMon.laMonThoiGia && m?.tenMonTuyChinh ? String(m.tenMonTuyChinh).trim().slice(0, 160) : null,
+            kichThuoc,
+            soLuong,
+            donGia: donGiaServer,
+            giaModifiers: giaModifiersServer,
+            modifiersSnapshot: modEval.modifiersSnapshot || [],
+            trongLuongGram,
+            ghiChu: m?.ghiChu ? String(m.ghiChu).slice(0, 255) : null,
+            isTakeaway: Boolean(m?.isTakeaway),
+            courseNo: Math.max(1, Math.floor(Number(m?.courseNo || 1))),
+            toppings: resolvedToppings,
+        });
+    }
+
+    return {
+        branchId: effectiveBranchId,
+        resolvedLines,
+        tongTamTinh: Math.round(tongTamTinh * 100) / 100,
+    };
+}
+
     return {
         KIEU_KHOA,
         SQL_MON_PHA_CHE,
@@ -3241,6 +3794,7 @@ async function kiemTraVaPhatAllStationsReady(mon, tenantId = 'DEFAULT') {
         validateDanhSachMon,
         capSoThuTuNgayNguyenTu,
         taoOrderTrongGiaoDich,
+        resolveDraftCartLines,
         layMapGiaVonNguyenLieu,
         congDinhLuongNguyenLieuDongMon,
         chonPhuongThucChinh,

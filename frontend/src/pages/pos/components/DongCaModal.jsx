@@ -5,50 +5,12 @@ import { useAuthStore } from '../../../store/authStore'
 import { formatVND } from '../../../utils/format'
 import { printZReportK80 } from '../../../utils/printHelper'
 import ConfirmPinModal from '../../../components/ConfirmPinModal'
+import DenominationCounterGrid, {
+  calcDenominationTotal,
+  buildDenominationMap,
+} from '../../../components/DenominationCounterGrid'
 
-const MENH_GIA = [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000]
-
-export function calcDenominationTotal(counts = {}) {
-  return MENH_GIA.reduce((s, mg) => s + mg * (Number(counts[mg]) || 0), 0)
-}
-
-export function buildDenominationMap(counts = {}) {
-  return Object.fromEntries(
-    MENH_GIA.map((mg) => [String(mg), Math.floor(Number(counts[mg]) || 0)]).filter(([, sl]) => sl > 0)
-  )
-}
-
-export function DenominationCounterGrid({ counts = {}, onChange, totalLabel = 'Tổng tiền mặt đã đếm:' }) {
-  const total = calcDenominationTotal(counts)
-  return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-3 gap-2">
-        {MENH_GIA.map((mg) => (
-          <div
-            key={mg}
-            className="flex items-center justify-between gap-1.5 bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-2"
-          >
-            <span className="text-xs font-bold text-stone-700">
-              {mg >= 1000 ? `${mg / 1000}k` : mg}
-            </span>
-            <input
-              type="number"
-              min="0"
-              placeholder="0"
-              value={counts[mg] ?? ''}
-              onChange={(e) => onChange({ ...counts, [mg]: e.target.value })}
-              className="w-16 px-2 py-1.5 bg-white border rounded-lg text-xs font-bold text-right"
-            />
-          </div>
-        ))}
-      </div>
-      <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex justify-between items-center">
-        <span className="text-xs font-bold text-blue-900">{totalLabel}</span>
-        <span className="text-lg font-black text-blue-800">{formatVND(total)}</span>
-      </div>
-    </div>
-  )
-}
+export { DenominationCounterGrid, calcDenominationTotal, buildDenominationMap }
 
 // [P0/P1] Đối soát MÙ thực sự (Blind Cash Reconciliation) + Bảng đếm mệnh giá + Tiền giữ lại két + In Z-Report K80
 export default function DongCaModal({

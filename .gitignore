@@ -6,6 +6,7 @@ frontend/node_modules/
 .env
 .env.*
 !.env.example
+!.env.test.example
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
@@ -14,6 +15,7 @@ frontend/.env.*
 frontend/dist/
 uploads/
 *.zip
+*.tar.gz
 tests/.tmp/
 
 # Runtime Print Bridge (chứa token & hàng đợi cục bộ)

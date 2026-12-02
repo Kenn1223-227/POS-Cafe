@@ -148,7 +148,7 @@ async function refreshDailyBranchFinancialSummary(
                 COALESCE(NULLIF(to_jsonb(hd)->>'giamgia', '')::numeric, 0)
                     + COALESCE(NULLIF(to_jsonb(hd)->>'tiengiamkm', '')::numeric, 0)
                     + COALESCE(NULLIF(to_jsonb(hd)->>'tiengiamdiem', '')::numeric, 0) AS discount_amount,
-                -- [P0-4] TongTienThanhToan đã được orders/index.js trừ sẵn khi hoàn 1 phần; không trừ SoTienHoan lần thứ 2
+                -- [FS-067 / A2-017] Net sales PHẢI trừ TienThueVAT để không đội doanh thu P&L lên phần thuế thu hộ Nhà nước
                 GREATEST(
                     0,
                     COALESCE(
@@ -156,7 +156,7 @@ async function refreshDailyBranchFinancialSummary(
                         NULLIF(to_jsonb(hd)->>'thanhtien', '')::numeric,
                         NULLIF(to_jsonb(hd)->>'tongtien', '')::numeric,
                         0
-                    )
+                    ) - COALESCE(NULLIF(to_jsonb(hd)->>'tienthuevat', '')::numeric, 0)
                 ) AS net_amount,
                 COALESCE(NULLIF(to_jsonb(hd)->>'tienthuevat', '')::numeric, 0) AS tax_amount,
                 COALESCE(NULLIF(to_jsonb(hd)->>'tienphiphucvu', '')::numeric, 0) AS service_charge_amount,
@@ -182,7 +182,7 @@ async function refreshDailyBranchFinancialSummary(
     );
     const oRow = ordersAggRes.rows[0] || {};
 
-    // 2. Tổng giá vốn (COGS) của các món hiệu lực thuộc đơn đã thanh toán trong cửa sổ
+    // 2. Tổng giá vốn (COGS) của các món hiệu lực + Topping kèm theo thuộc đơn đã thanh toán trong cửa sổ
     let cogsTotal = 0;
     await client.query('SAVEPOINT sp_bday_cogs');
     try {
@@ -195,6 +195,14 @@ async function refreshDailyBranchFinancialSummary(
                         SUM(
                             COALESCE((to_jsonb(ct)->>'soluong')::numeric, 0)
                             * COALESCE((to_jsonb(ct)->>'giavonsnapshot')::numeric, 0)
+                            + COALESCE((
+                                SELECT SUM(
+                                    COALESCE((to_jsonb(ctp)->>'soluong')::numeric, 0)
+                                    * COALESCE((to_jsonb(ctp)->>'giavontoppingsnapshot')::numeric, 0)
+                                )
+                                  FROM public.chitiethoadon_topping ctp
+                                 WHERE ctp.macthd = ct.macthd
+                            ), 0)
                         ),
                         0
                     ) AS cogs_total
@@ -318,6 +326,21 @@ async function refreshDailyBranchFinancialSummary(
                       AND UPPER(COALESCE(to_jsonb(op)->>'trangthai', '')) IN ('PAID', 'REFUNDED')
                       AND COALESCE(hd.thoigianthanhtoan, hd.thoigiantao) >= b.win_start
                       AND COALESCE(hd.thoigianthanhtoan, hd.thoigiantao) < b.win_end
+                   UNION ALL
+                   SELECT COALESCE(NULLIF(BTRIM(to_jsonb(rf)->>'phuongthuchoan'), ''), 'TIEN_MAT') AS method,
+                          -COALESCE((to_jsonb(rf)->>'sotienhoan')::numeric, 0) AS amount
+                     FROM public.order_refunds rf
+                     JOIN public.hoadon hd ON hd.mahoadon::text = rf.mahoadon::text
+                     CROSS JOIN bounds b
+                    WHERE COALESCE(NULLIF(BTRIM(to_jsonb(rf)->>'tenantid'), ''), 'DEFAULT') = $1
+                      AND COALESCE(NULLIF(BTRIM(to_jsonb(hd)->>'branchid'), ''), 'DEFAULT') = $2
+                      AND rf.thoigiantao >= b.win_start
+                      AND rf.thoigiantao < b.win_end
+                      AND NOT EXISTS (
+                          SELECT 1 FROM public.order_payments op3
+                           WHERE op3.mahoadon::text = rf.mahoadon::text
+                             AND UPPER(COALESCE(to_jsonb(op3)->>'trangthai', '')) = 'REFUNDED'
+                      )
                    UNION ALL
                    SELECT COALESCE(NULLIF(BTRIM(to_jsonb(hd)->>'phuongthuctt'), ''), 'TIEN_MAT') AS method,
                           GREATEST(

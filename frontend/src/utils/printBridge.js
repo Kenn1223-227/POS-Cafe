@@ -13,6 +13,32 @@ let activeSerialPort = null
 let activeUsbDevice = null
 let activeBleCharacteristic = null
 
+if (typeof navigator !== 'undefined') {
+  try {
+    navigator.serial?.addEventListener?.('disconnect', (ev) => {
+      if (activeSerialPort && (!ev?.target || ev.target === activeSerialPort)) {
+        activeSerialPort = null
+      }
+    })
+    navigator.usb?.addEventListener?.('disconnect', (ev) => {
+      if (activeUsbDevice && (!ev?.device || ev.device === activeUsbDevice)) {
+        activeUsbDevice = null
+      }
+    })
+  } catch {
+    // ignore in non-browser test env
+  }
+}
+
+export function isMixedContentBridgeUrl(url) {
+  if (typeof window === 'undefined') return false
+  const isHttpsPage = window.location?.protocol === 'https:'
+  if (!isHttpsPage) return false
+  const clean = String(url || '').trim().toLowerCase()
+  if (!clean.startsWith('http://')) return false
+  return !/^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(clean)
+}
+
 const BLE_PRINTER_SERVICE_UUIDS = [
   '000018f0-0000-1000-8000-00805f9b34fb', // Chuẩn máy in nhiệt BLE phổ biến (Xprinter / HPRT / Gprinter)
   '49535343-fe7d-4ae5-8fa9-9fafd205e455', // ISSC / Microchip BLE UART
@@ -296,6 +322,13 @@ export async function connectWebBluetoothPrinter() {
     throw new Error('Không tìm thấy GATT Characteristic ghi dữ liệu trên máy in Bluetooth này!')
   }
   activeBleCharacteristic = writableChar
+  device.addEventListener?.(
+    'gattserverdisconnected',
+    () => {
+      if (activeBleCharacteristic === writableChar) activeBleCharacteristic = null
+    },
+    { once: true }
+  )
   return {
     ok: true,
     mode: 'WEB_BLUETOOTH',
@@ -430,8 +463,24 @@ export function sendViaAndroidRawBt(uint8Bytes) {
 // ============================================================================
 // CLOUD-TO-LOCAL PRINT RELAY (iPad / Android Tablet trên HTTPS -> Backend -> LAN Bridge)
 // ============================================================================
+function resolveRelayBranchHeader(payload = null) {
+  try {
+    const explicit = payload?.branchId || payload?.hoaDon?.branchId || localStorage.getItem('active_branch_id')
+    if (explicit && String(explicit).trim()) return String(explicit).trim()
+    const userRaw = localStorage.getItem('pos_user')
+    const user = userRaw ? JSON.parse(userRaw) : null
+    if (user?.branchId) return String(user.branchId).trim()
+  } catch {
+    // ignore storage errors
+  }
+  return ''
+}
+
 export async function dispatchCloudPrintRelay(kind, payload) {
-  const res = await axiosClient.post('/print-relay/dispatch', { kind, payload }, { silent: true })
+  const branchId = resolveRelayBranchHeader(payload)
+  const headers = branchId ? { 'X-Branch-Id': branchId } : undefined
+  const body = branchId ? { kind, payload, branchId } : { kind, payload }
+  const res = await axiosClient.post('/print-relay/dispatch', body, { silent: true, headers })
   return {
     ok: Boolean(res?.ok),
     mode: 'CLOUD_RELAY',
@@ -441,7 +490,10 @@ export async function dispatchCloudPrintRelay(kind, payload) {
 
 export async function getCloudPrintRelayStatus() {
   try {
-    return await axiosClient.get('/print-relay/status', { silent: true })
+    const branchId = resolveRelayBranchHeader()
+    const params = branchId ? { branchId } : undefined
+    const headers = branchId ? { 'X-Branch-Id': branchId } : undefined
+    return await axiosClient.get('/print-relay/status', { silent: true, params, headers })
   } catch {
     return { ok: false, bridgeActive: false, pendingCount: 0, jobs: [] }
   }
@@ -505,7 +557,7 @@ export async function getBridgeJobs() {
 }
 
 export async function retryBridgeJob(jobId) {
-  return bridgeFetch(`/jobs/${jobId}/retry`, { method: 'POST', timeoutMs: 6000 })
+  return bridgeFetch(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST', timeoutMs: 6000 })
 }
 
 export async function bridgePrintReceipt(payload) {

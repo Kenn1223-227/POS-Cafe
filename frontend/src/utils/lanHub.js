@@ -35,13 +35,15 @@ export function saveLanHubSettings(patch = {}) {
   return next
 }
 
-async function lanFetch(path, { method = 'GET', body = null, timeoutMs = 1800 } = {}) {
+async function lanFetch(path, { method = 'GET', body = null, tenantId = '', timeoutMs = 1800 } = {}) {
   const cfg = getLanHubSettings()
   if (!cfg.enabled || !cfg.url) return null
+  const cleanTenant = String(tenantId || body?.tenantId || '').trim()
+  if (!cleanTenant) return null
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const headers = {}
+    const headers = { 'X-Tenant-Id': cleanTenant }
     if (body) headers['Content-Type'] = 'application/json'
     if (cfg.token) {
       headers['X-Lan-Hub-Token'] = cfg.token
@@ -63,11 +65,12 @@ async function lanFetch(path, { method = 'GET', body = null, timeoutMs = 1800 } 
 }
 
 export async function pushOrderToLanHub(job) {
-  if (!job || job.type === 'INVOICE_PAY') return null
+  if (!job || job.type === 'INVOICE_PAY' || !job.tenantId) return null
   return lanFetch('/lan/orders', {
     method: 'POST',
+    tenantId: job.tenantId,
     body: {
-      tenantId: job.tenantId || 'DEFAULT',
+      tenantId: job.tenantId,
       offlineClientId: job.payload?.offlineClientId || job.localInvoice?.maHoaDon,
       clientOrderUid: job.clientOrderUid || job.idempotencyKey || job.payload?.clientOrderUid || null,
       idempotencyKey: job.idempotencyKey || null,
@@ -80,57 +83,112 @@ export async function pushOrderToLanHub(job) {
   })
 }
 
-export async function markLanOrderSynced(offlineClientId) {
-  if (!offlineClientId) return null
+export async function markLanOrderSynced(offlineClientId, tenantId) {
+  const cleanTenant = String(tenantId || '').trim()
+  if (!offlineClientId || !cleanTenant) return null
   return lanFetch(`/lan/orders/${encodeURIComponent(offlineClientId)}/synced`, {
     method: 'POST',
-    body: {},
+    tenantId: cleanTenant,
+    body: { tenantId: cleanTenant },
   })
 }
 
-export async function fetchLanOrders(tenantId = 'DEFAULT') {
-  const data = await lanFetch(`/lan/orders?tenantId=${encodeURIComponent(tenantId)}`)
+export async function fetchLanOrders(tenantId) {
+  const cleanTenant = String(tenantId || '').trim()
+  if (!cleanTenant) return []
+  const data = await lanFetch(`/lan/orders?tenantId=${encodeURIComponent(cleanTenant)}`, {
+    tenantId: cleanTenant,
+  })
   return Array.isArray(data?.orders) ? data.orders : []
 }
 
-export async function updateLanItemStatus(orderId, itemId, trangThaiPhaChe) {
+export async function updateLanItemStatus(orderId, itemId, trangThaiPhaChe, tenantId) {
+  const cleanTenant = String(tenantId || '').trim()
+  if (!orderId || !itemId || !cleanTenant) return null
   return lanFetch(
     `/lan/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/status`,
     {
       method: 'PUT',
-      body: { trangThaiPhaChe },
+      tenantId: cleanTenant,
+      body: { trangThaiPhaChe, tenantId: cleanTenant },
     }
   )
 }
 
-export function subscribeLanEvents(tenantId = 'DEFAULT', handlers = {}) {
-  if (typeof EventSource === 'undefined') return () => {}
+export function subscribeLanEvents(tenantId, handlers = {}) {
+  const cleanTenant = String(tenantId || '').trim()
+  if (typeof fetch !== 'function' || !cleanTenant) return () => {}
   const cfg = getLanHubSettings()
   if (!cfg.enabled || !cfg.url) return () => {}
 
-  const params = new URLSearchParams({ tenantId: String(tenantId || 'DEFAULT') })
-  if (cfg.token) params.set('token', cfg.token)
-  const es = new EventSource(`${cfg.url}/lan/events?${params.toString()}`)
+  // Không truyền token qua URL query string (tránh lộ token trong access log / history); gửi qua Header bằng fetch streaming SSE
+  const params = new URLSearchParams({ tenantId: cleanTenant })
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+  let closed = false
 
-  const parseAndCall = (fn) => (ev) => {
-    if (typeof fn !== 'function') return
+  const dispatchEvent = (eventName, dataStr) => {
+    let parsed = null
     try {
-      fn(JSON.parse(ev.data))
+      parsed = JSON.parse(dataStr)
     } catch {
-      // ignore malformed event
+      return
     }
+    if (eventName === 'LAN_SNAPSHOT') handlers.onSnapshot?.(parsed)
+    else if (eventName === 'LAN_ORDER_CREATED') handlers.onOrderCreated?.(parsed)
+    else if (eventName === 'LAN_ITEM_UPDATED') handlers.onItemUpdated?.(parsed)
+    else if (eventName === 'LAN_ORDER_SYNCED') handlers.onOrderSynced?.(parsed)
   }
 
-  es.addEventListener('LAN_SNAPSHOT', parseAndCall(handlers.onSnapshot))
-  es.addEventListener('LAN_ORDER_CREATED', parseAndCall(handlers.onOrderCreated))
-  es.addEventListener('LAN_ITEM_UPDATED', parseAndCall(handlers.onItemUpdated))
-  es.addEventListener('LAN_ORDER_SYNCED', parseAndCall(handlers.onOrderSynced))
-  es.onopen = () => handlers.onConnected?.()
-  es.onerror = () => handlers.onError?.()
+  ;(async () => {
+    try {
+      const headers = { Accept: 'text/event-stream' }
+      if (cfg.token) {
+        headers.Authorization = `Bearer ${cfg.token}`
+        headers['X-Bridge-Token'] = cfg.token
+      }
+      const res = await fetch(`${cfg.url}/lan/events?${params.toString()}`, {
+        method: 'GET',
+        headers,
+        signal: ctrl?.signal,
+      })
+      if (!res.ok || !res.body) {
+        handlers.onError?.()
+        return
+      }
+      handlers.onConnected?.()
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let currentEvent = 'message'
+      let currentData = ''
+
+      while (!closed) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split(/\r?\n/)
+        buffer = lines.pop() || ''
+        for (const line of lines) {
+          if (line === '') {
+            if (currentData) dispatchEvent(currentEvent, currentData)
+            currentEvent = 'message'
+            currentData = ''
+          } else if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim()
+          } else if (line.startsWith('data:')) {
+            currentData += (currentData ? '\n' : '') + line.slice(5).trim()
+          }
+        }
+      }
+    } catch {
+      if (!closed) handlers.onError?.()
+    }
+  })()
 
   return () => {
+    closed = true
     try {
-      es.close()
+      ctrl?.abort()
     } catch {
       // ignore
     }

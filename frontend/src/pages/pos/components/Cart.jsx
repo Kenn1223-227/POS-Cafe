@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import { formatVND } from '../../../utils/format'
 import { getSmartCashSuggestions, buildVietQrEmvcoPayload } from '../../../utils/vietqrEmvco'
 import { buildVietQrUrl, getVietQrConfig } from '../../../utils/printHelper'
+import { computeFrontendInvoiceTotals } from '../../../utils/invoiceTotals'
 import { caService } from '../../../services/caService'
 import CartItemList from './CartItemList'
 
@@ -50,6 +51,7 @@ const Cart = memo(function Cart({
   onOpenSplitBill,
   onPayInvoice,
   onFireCourse,
+  firingCourse = false,
   onSimulateVietQr,
   onVoidInvoiceItem,
   onPrintInvoice,
@@ -73,6 +75,7 @@ const Cart = memo(function Cart({
   onDismissConcurrencyBanner,
   submitting,
   paying,
+  feeConfig = {},
 }) {
   const [payModeState, setPayModeState] = useState({ qrKey: 0, mode: 'TIEN_MAT' })
   const phuongThucTT =
@@ -115,31 +118,80 @@ const Cart = memo(function Cart({
     })
   }
 
-  const calcCartItemTotal = (item) => {
-    const tpPerCup = (item.toppings || []).reduce(
-      (s, t) => s + Number(t.donGia) * Number(t.soLuongMoiLy ?? t.soLuong ?? 1),
-      0
-    )
-    const modPerCup = Number(item.giaModifiers || 0)
-    return (Number(item.donGia) + modPerCup + tpPerCup) * Number(item.soLuong)
-  }
+  const cartTotals = computeFrontendInvoiceTotals({
+    activeInvoice: null,
+    cart,
+    orderType,
+    selectedTable,
+    promoPreview: !activeInvoice ? promoPreview : null,
+    feeConfig,
+  })
+  const invoiceTotals = activeInvoice
+    ? computeFrontendInvoiceTotals({
+        activeInvoice,
+        cart: [],
+        orderType,
+        selectedTable,
+        promoPreview,
+        feeConfig,
+      })
+    : null
 
-  const cartTotal = cart.reduce((s, i) => s + calcCartItemTotal(i), 0)
-  const invoiceTotal = Number(activeInvoice?.tongTamTinh || 0)
-  const daThanhToan = Number(activeInvoice?.daThanhToan || 0)
-  const rawConLai =
-    activeInvoice?.conLaiCanThu !== undefined
-      ? Number(activeInvoice.conLaiCanThu)
-      : Math.max(0, invoiceTotal - daThanhToan)
-
+  const cartTotal = cartTotals.tamTinhMon
+  const cartFinalTotal = cartTotals.tongPhaiTra
+  const invoiceTotal = invoiceTotals ? invoiceTotals.tamTinhMon : 0
+  const daThanhToan = invoiceTotals ? invoiceTotals.daThanhToan : 0
+  const conLaiCanThu = invoiceTotals ? invoiceTotals.conLaiCanThu : 0
   const previewAppliesToInvoice =
     Boolean(activeInvoice) &&
     Number(activeInvoice?.tongGiamGia || 0) === 0 &&
     promoPreview &&
     Number(promoPreview.tongGiamGia || 0) > 0
-  const conLaiCanThu = previewAppliesToInvoice
-    ? Math.max(0, Math.round((rawConLai - Number(promoPreview.tongGiamGia || 0)) * 100) / 100)
-    : rawConLai
+
+  const renderFeeTaxRows = (totals, testPrefix = 'summary') => {
+    if (!totals) return null
+    const hasDetails =
+      totals.tienPhiPhucVu > 0 ||
+      totals.phiDongGoi > 0 ||
+      totals.tienThueVAT > 0 ||
+      totals.tienLamTron !== 0
+    if (!hasDetails) return null
+    const vatModeLabel = totals.cachTinhThue === 'EXCLUDED' ? '+VAT' : 'Đã gồm VAT'
+    return (
+      <div className="space-y-0.5 text-[11px] text-gray-600" data-testid={`${testPrefix}-fee-tax-breakdown`}>
+        {totals.tienPhiPhucVu > 0 && (
+          <div className="flex justify-between">
+            <span>Phí phục vụ ({totals.phiPhucVuPhanTram}%):</span>
+            <span className="font-semibold text-gray-800">+{formatVND(totals.tienPhiPhucVu)}</span>
+          </div>
+        )}
+        {totals.phiDongGoi > 0 && (
+          <div className="flex justify-between">
+            <span>Phí đóng gói:</span>
+            <span className="font-semibold text-gray-800">+{formatVND(totals.phiDongGoi)}</span>
+          </div>
+        )}
+        {totals.tienThueVAT > 0 && (
+          <div className="flex justify-between">
+            <span>
+              Thuế VAT ({totals.thueVATPhanTram}% • {vatModeLabel}):
+            </span>
+            <span className="font-semibold text-gray-800">
+              {totals.cachTinhThue === 'EXCLUDED' ? `+${formatVND(totals.tienThueVAT)}` : formatVND(totals.tienThueVAT)}
+            </span>
+          </div>
+        )}
+        {totals.tienLamTron !== 0 && (
+          <div className="flex justify-between">
+            <span>Làm tròn:</span>
+            <span className="font-semibold text-gray-800">
+              {totals.tienLamTron > 0 ? `+${formatVND(totals.tienLamTron)}` : formatVND(totals.tienLamTron)}
+            </span>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const khachHangHienTai = activeInvoice?.khachHang || customer || null
   const diemKhachCo = Math.max(0, Math.floor(Number(khachHangHienTai?.diemTichLuy || 0)))
@@ -153,6 +205,7 @@ const Cart = memo(function Cart({
   const [loadingUnmatched, setLoadingUnmatched] = useState(false)
   const [showUnmatchedQueue, setShowUnmatchedQueue] = useState(false)
   const [resolvingOverpayId, setResolvingOverpayId] = useState(null)
+  const [overpayManagerPin, setOverpayManagerPin] = useState('')
   const [voucherManagerPin, setVoucherManagerPin] = useState('')
   const [manualQrProof, setManualQrProof] = useState({ key: '', idChungTu: '', preview: '' })
   const [uploadingManualQr, setUploadingManualQr] = useState(false)
@@ -191,14 +244,20 @@ const Cart = memo(function Cart({
       toast.error('Vui lòng chọn Khách hàng thành viên trước khi bảo lưu tiền dư vào ví!')
       return
     }
+    if (!isManager && ['CASH_RETURNED', 'WALLET_CREDITED'].includes(action) && !/^\d{4,6}$/.test(overpayManagerPin.trim())) {
+      toast.error('Thối tiền mặt hoặc nạp ví từ VietQR chuyển dư yêu cầu mã PIN Quản lý (4–6 số)!')
+      return
+    }
     setResolvingOverpayId(ev.id)
     try {
       const res = await caService.resolveVietQrOverpayment({
         webhookEventId: ev.id,
         action,
         maKH: action === 'WALLET_CREDITED' ? khachHangHienTai?.maKH : null,
+        managerPin: !isManager && overpayManagerPin.trim() ? overpayManagerPin.trim() : null,
       })
       toast.success(res?.message || 'Đã xử lý khoản chuyển khoản dư thành công!')
+      setOverpayManagerPin('')
       setUnmatchedQrList((prev) => prev.filter((item) => item.id !== ev.id))
     } catch {
       // Interceptor xử lý lỗi
@@ -392,7 +451,9 @@ const Cart = memo(function Cart({
                     ✂️ Tách đơn
                   </button>
                 )}
-              <span className="text-sm font-black text-orange-800">{formatVND(invoiceTotal)}</span>
+              <span className="text-sm font-black text-orange-800">
+                {formatVND(invoiceTotals?.tongPhaiTra ?? invoiceTotal)}
+              </span>
             </div>
           </div>
 
@@ -453,6 +514,24 @@ const Cart = memo(function Cart({
             })}
           </div>
 
+          {invoiceTotals &&
+            (invoiceTotals.tienPhiPhucVu > 0 ||
+              invoiceTotals.phiDongGoi > 0 ||
+              invoiceTotals.tienThueVAT > 0 ||
+              invoiceTotals.tienLamTron !== 0) && (
+              <div className="p-2 rounded-xl bg-white/80 border border-orange-200 space-y-1 text-[11px]">
+                <div className="flex justify-between text-gray-600">
+                  <span>Tạm tính món:</span>
+                  <span className="font-semibold text-gray-800">{formatVND(invoiceTotals.tamTinhMon)}</span>
+                </div>
+                {renderFeeTaxRows(invoiceTotals, 'invoice')}
+                <div className="flex justify-between font-extrabold text-orange-950 border-t border-orange-100 pt-1">
+                  <span>Tổng hóa đơn:</span>
+                  <span>{formatVND(invoiceTotals.tongPhaiTra)}</span>
+                </div>
+              </div>
+            )}
+
           {/* Nút 🔥 Báo bếp ra Đợt 2 (Course Firing) nếu hóa đơn có món đang HELD */}
           {onFireCourse &&
             (activeInvoice.danhSachMon || []).some(
@@ -460,16 +539,23 @@ const Cart = memo(function Cart({
             ) && (
               <button
                 type="button"
+                disabled={firingCourse}
                 onClick={() => onFireCourse(activeInvoice.maHoaDon)}
-                className="w-full min-h-11 px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs shadow cursor-pointer"
+                className="w-full min-h-11 px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs shadow cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                🔥 Báo bếp ra Đợt 2 (
-                {
-                  (activeInvoice.danhSachMon || []).filter(
-                    (m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy' && m.fireStatus === 'HELD'
-                  ).length
-                }{' '}
-                món đang chờ)
+                {firingCourse ? (
+                  '⏳ Đang báo bếp ra Đợt 2...'
+                ) : (
+                  <>
+                    🔥 Báo bếp ra Đợt 2 (
+                    {
+                      (activeInvoice.danhSachMon || []).filter(
+                        (m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy' && m.fireStatus === 'HELD'
+                      ).length
+                    }{' '}
+                    món đang chờ)
+                  </>
+                )}
               </button>
             )}
 
@@ -843,31 +929,42 @@ const Cart = memo(function Cart({
                                 )}
                               </div>
                               {(ev.trangThaiXuLyDu === 'PENDING_ACTION' || Number(ev.soTienConLai || 0) > 0) && (
-                                <div className="flex flex-wrap gap-1 pt-1 border-t border-stone-200">
-                                  <button
-                                    type="button"
-                                    disabled={resolvingOverpayId === ev.id}
-                                    onClick={() => handleResolveOverpayment(ev, 'CASH_RETURNED')}
-                                    className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-50"
-                                  >
-                                    💵 Thối tiền mặt (THOI_CK_DU)
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={resolvingOverpayId === ev.id}
-                                    onClick={() => handleResolveOverpayment(ev, 'TIP')}
-                                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
-                                  >
-                                    🎉 Ghi nhận Tip
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={resolvingOverpayId === ev.id}
-                                    onClick={() => handleResolveOverpayment(ev, 'WALLET_CREDITED')}
-                                    className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-50"
-                                  >
-                                    👛 Bảo lưu ví khách
-                                  </button>
+                                <div className="space-y-1 pt-1 border-t border-stone-200">
+                                  {!isManager && (
+                                    <input
+                                      type="password"
+                                      value={overpayManagerPin}
+                                      onChange={(e) => setOverpayManagerPin(e.target.value)}
+                                      placeholder="PIN Quản lý (bắt buộc cho Thối tiền / Nạp ví)..."
+                                      className="w-full px-2 py-1 border border-rose-300 rounded bg-white text-[10px] font-mono"
+                                    />
+                                  )}
+                                  <div className="flex flex-wrap gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={resolvingOverpayId === ev.id}
+                                      onClick={() => handleResolveOverpayment(ev, 'CASH_RETURNED')}
+                                      className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      💵 Thối tiền mặt (THOI_CK_DU)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={resolvingOverpayId === ev.id}
+                                      onClick={() => handleResolveOverpayment(ev, 'TIP')}
+                                      className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      🎉 Ghi nhận Tip
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={resolvingOverpayId === ev.id}
+                                      onClick={() => handleResolveOverpayment(ev, 'WALLET_CREDITED')}
+                                      className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      👛 Bảo lưu ví khách
+                                    </button>
+                                  </div>
                                 </div>
                               )}
                             </div>
@@ -1204,11 +1301,20 @@ const Cart = memo(function Cart({
 
       {/* Footer gửi Order & Counter 1-Tap Quick Checkout */}
       <div className="border-t pt-3 space-y-2">
-        <div className="flex justify-between items-center">
-          <span className="text-xs font-bold text-gray-600">
-            Tạm tính giỏ ({cart.reduce((s, i) => s + i.soLuong, 0)} ly):
-          </span>
-          <span className="text-xl font-black text-amber-700">{formatVND(cartTotal)}</span>
+        <div className="space-y-1">
+          <div className="flex justify-between items-center">
+            <span className="text-xs font-bold text-gray-600">
+              Tạm tính giỏ ({cart.reduce((s, i) => s + i.soLuong, 0)} ly):
+            </span>
+            <span className="text-sm font-bold text-gray-800">{formatVND(cartTotal)}</span>
+          </div>
+          {renderFeeTaxRows(cartTotals, 'cart')}
+          <div className="flex justify-between items-center pt-0.5">
+            <span className="text-xs font-extrabold text-gray-900">Tổng thanh toán giỏ:</span>
+            <span className="text-xl font-black text-amber-700" data-testid="cart-final-total">
+              {formatVND(cartFinalTotal)}
+            </span>
+          </div>
         </div>
 
         {!activeInvoice && cart.length > 0 && onApplyPromo && canPay && (

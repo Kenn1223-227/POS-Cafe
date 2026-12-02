@@ -574,6 +574,19 @@ app.post('/api/topping/:maTopping/congthuc', kiemTraToken, choPhepVaiTro(1), yeu
 });
 
 
+function validateProductSizes(sizes) {
+    if (!Array.isArray(sizes) || sizes.length === 0) {
+        return 'Vui lòng cung cấp danh sách sizes hợp lệ!';
+    }
+    for (const sz of sizes) {
+        const giaBan = Number(sz?.giaBan);
+        if (!sz?.kichThuoc || !Number.isFinite(giaBan) || giaBan < 0) {
+            return 'Giá bán của mỗi kích thước (giaBan) phải là số >= 0!';
+        }
+    }
+    return null;
+}
+
 app.post('/api/sanpham', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
     const {
         maMon,
@@ -590,8 +603,9 @@ app.post('/api/sanpham', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
     } = req.body || {};
     const tenantId = layTenantId(req);
     const prefix = req.user.maTienTo && tenantId !== 'DEFAULT' ? `${req.user.maTienTo}_` : '';
-    if (!maMon || !tenMon || !nhomMon || !Array.isArray(sizes) || sizes.length === 0) {
-        return res.status(400).json({ message: 'Vui lòng cung cấp đủ thông tin sản phẩm và sizes!' });
+    const sizeErr = validateProductSizes(sizes);
+    if (!maMon || !tenMon || !nhomMon || sizeErr) {
+        return res.status(400).json({ message: sizeErr || 'Vui lòng cung cấp đủ thông tin sản phẩm và sizes!' });
     }
     const rawMa = String(maMon).trim().toUpperCase();
     const maFinal = rawMa.startsWith(prefix) ? rawMa : `${prefix}${rawMa}`;
@@ -648,6 +662,8 @@ app.put('/api/sanpham/:maMon', kiemTraToken, choPhepVaiTro(1), async (req, res) 
 
     const { maMon } = req.params;
     const { tenMon, nhomMon, giaGoc, sizes, tramCheBien } = req.body;
+    const sizeErr = validateProductSizes(sizes);
+    if (sizeErr) return res.status(400).json({ message: sizeErr });
     const tramFinal = suyLuanTramCheBien({ tramCheBien, nhomMon, tenMon });
 
     try {

@@ -9,6 +9,7 @@ if (!process.env.PRINT_BRIDGE_CONFIG_PATH) {
 }
 const { createOrderHelpers } = require('../../src/core/orderHelpers');
 const { registerSystemDomain } = require('../../src/domains/system');
+const { issueSignedPrintToken } = require('../../src/core/printTokenSecurity');
 const { createRegisterRateLimiter } = require('../../modules/saasRoutes');
 const { createRateLimitStore } = require('../../modules/redisCluster');
 const { dispatchRawBuffer } = require('../../local-print-bridge/printerTransport');
@@ -23,6 +24,17 @@ function createMockOrderClient() {
             queries.push({ sql: q, params });
             if (q.includes('SAVEPOINT') || q.includes('RELEASE SAVEPOINT') || q.includes('ROLLBACK TO SAVEPOINT')) {
                 return { rows: [] };
+            }
+            if (/fn_get_tenant_entitlement/i.test(q) || /FROM\s+(?:public\.)?Tenants\b/i.test(q)) {
+                return {
+                    rows: [
+                        {
+                            goicuoc: 'PRO',
+                            trangthai: 'ACTIVE',
+                            featureflags: { maxOrdersPerMonth: -1 },
+                        },
+                    ],
+                };
             }
             if (/FROM\s+SanPham\b/i.test(q) || /FROM\s+public\.sanpham\b/i.test(q)) {
                 return {
@@ -308,12 +320,20 @@ test('Batch 9 Unit — P0-2, P0-3, P0-7 Security & Hotfix Verification', async (
             });
             assert.equal(noTokenRes.status, 403);
 
+            const validPrintToken = issueSignedPrintToken({
+                tenantId: 'T_PRT',
+                branchId: 'CN01',
+                maHoaDon: 'HD_PRT_1',
+                soLanIn: 1,
+                kind: 'RECEIPT',
+            });
+
             const okRes = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     kind: 'RECEIPT',
-                    printToken: 'PRT-HD_PRT_1-1-1700000000000',
+                    printToken: validPrintToken,
                     payload: { maHoaDon: 'HD_PRT_1' },
                 }),
             });
@@ -324,7 +344,7 @@ test('Batch 9 Unit — P0-2, P0-3, P0-7 Security & Hotfix Verification', async (
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     kind: 'RECEIPT',
-                    printToken: 'PRT-HD_PRT_1-1-1700000000000',
+                    printToken: validPrintToken,
                     payload: { maHoaDon: 'HD_PRT_1' },
                 }),
             });

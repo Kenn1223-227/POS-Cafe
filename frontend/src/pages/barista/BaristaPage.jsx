@@ -2,11 +2,11 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useSocketEvents } from '../../socket/useSocketEvents'
-import { getSocket } from '../../socket/socketClient'
+import { getLastKdsSeq, updateLastKdsSeq } from '../../socket/socketClient'
 import { orderService } from '../../services/orderService'
 import { khoService } from '../../services/khoService'
 import { sanPhamService } from '../../services/sanPhamService'
-import { useAuthStore } from '../../store/authStore'
+import { useAuthStore, getActiveBranchId } from '../../store/authStore'
 import { ROLES } from '../../constants/roles'
 import {
   playNewOrderSound,
@@ -129,10 +129,11 @@ export default function BaristaPage() {
   const dongBo = useCallback(async () => {
     const stt = ++yeuCauRef.current
     try {
-      const branchId = user?.branchId || 'DEFAULT'
+      const branchId = getActiveBranchId(user)
+      const sinceSeq = Math.max(lastSeqRef.current, getLastKdsSeq())
       const [syncData, cb, vuaTra] = await Promise.all([
         orderService.syncKds(
-          { branchId, station: stationFilter, lastSeq: lastSeqRef.current },
+          { branchId, station: stationFilter, lastSeq: sinceSeq },
           { silent: true }
         ),
         khoService.canhBao().catch(() => null),
@@ -148,7 +149,9 @@ export default function BaristaPage() {
         setNowMs(Date.now() + offset)
       }
       if (syncData?.latestSeq) {
-        lastSeqRef.current = Math.max(lastSeqRef.current, Number(syncData.latestSeq))
+        const nextSeq = Math.max(sinceSeq, Number(syncData.latestSeq))
+        lastSeqRef.current = nextSeq
+        updateLastKdsSeq(nextSeq)
       }
 
       // Replay các sự kiện bị lỡ trong lúc rớt Wi-Fi (hủy món, đổi bàn, remake)
@@ -232,7 +235,8 @@ export default function BaristaPage() {
 
   // [Phân hệ 7] Local-LAN KDS Sync Fallback: lắng nghe đơn Offline từ máy Thu ngân qua Wi-Fi LAN khi đứt Internet
   useEffect(() => {
-    const tenantId = String(user?.tenantId || 'DEFAULT')
+    const tenantId = String(user?.tenantId || '').trim()
+    if (!tenantId) return undefined
     const flattenOrders = (orders) =>
       (Array.isArray(orders) ? orders : [])
         .filter((o) => !o.syncedToCloud)
@@ -278,20 +282,7 @@ export default function BaristaPage() {
 
   useEffect(() => {
     localStorage.setItem(KHOA_TRAM_KDS, stationFilter)
-    try {
-      const sock = getSocket()
-      if (sock?.connected) {
-        sock.emit('room:subscribe', {
-          tenantId: user?.tenantId || 'DEFAULT',
-          branchId: user?.branchId || 'DEFAULT',
-          station: stationFilter,
-          role: viewMode === 'EXPO' ? 'EXPO' : 'KDS',
-        })
-      }
-    } catch {
-      // ignore
-    }
-  }, [stationFilter, viewMode, user?.tenantId, user?.branchId])
+  }, [stationFilter])
 
   const [expiringBatches, setExpiringBatches] = useState([])
   const [discardingLotId, setDiscardingLotId] = useState(null)
@@ -340,30 +331,33 @@ export default function BaristaPage() {
     },
     connect: () => {
       setDisconnectedOver5s(false)
-      try {
-        getSocket()?.emit('room:subscribe', {
-          tenantId: user?.tenantId || 'DEFAULT',
-          branchId: user?.branchId || 'DEFAULT',
-          station: stationFilter,
-          role: viewMode === 'EXPO' ? 'EXPO' : 'KDS',
-        })
-      } catch {
-        // ignore
-      }
       void dongBo()
     },
-    RECONNECTED: () => {
+    RECONNECTED: ({ lastSeq } = {}) => {
+      if (lastSeq) {
+        lastSeqRef.current = Math.max(lastSeqRef.current, Number(lastSeq))
+      }
       setDisconnectedOver5s(false)
       void dongBo()
     },
     'order:new': (info) => {
-      if (info?.seq) lastSeqRef.current = Math.max(lastSeqRef.current, Number(info.seq))
+      if (info?.seq) {
+        const nextSeq = Math.max(lastSeqRef.current, Number(info.seq))
+        lastSeqRef.current = nextSeq
+        updateLastKdsSeq(nextSeq)
+      }
       void dongBo()
     },
     CO_DON_MOI: dongBo,
     MON_DANG_LAM: dongBo,
     MON_DA_XONG: dongBo,
     MON_HOAN_TAC: dongBo,
+    MODIFIER_TAM_HET: ({ tenOption, tamHet } = {}) => {
+      if (tenOption) {
+        toast(tamHet ? `🚫 Tạm hết tùy chọn: ${tenOption}` : `✅ Đã mở lại tùy chọn: ${tenOption}`)
+      }
+      void dongBo()
+    },
     'kds:item_recalled': dongBo,
     'kds:remake': (info) => {
       if (info?.seq) lastSeqRef.current = Math.max(lastSeqRef.current, Number(info.seq))
@@ -482,6 +476,12 @@ export default function BaristaPage() {
       toast.error('🚫 Có món vừa bị HỦY từ quầy thu ngân!')
       dongBo()
     },
+  }, {
+    subscribe: {
+      branchId: getActiveBranchId(user),
+      station: stationFilter,
+      role: viewMode === 'EXPO' ? 'EXPO' : 'KDS',
+    },
   })
 
   const handleStartDish = async (item) => {
@@ -489,7 +489,7 @@ export default function BaristaPage() {
     setDangXuLy((prev) => new Set(prev).add(item.maCTHD))
     try {
       if (item.laDonLanOffline) {
-        await updateLanItemStatus(item.maHoaDon, item.maCTHD, 'DangLam')
+        await updateLanItemStatus(item.maHoaDon, item.maCTHD, 'DangLam', user?.tenantId)
         setLanItems((prev) =>
           prev.map((q) => (q.maCTHD === item.maCTHD ? { ...q, trangThaiPhaChe: 'DangLam' } : q))
         )
@@ -511,12 +511,12 @@ export default function BaristaPage() {
     }
   }
 
-  const handleFinishDish = async (item) => {
+  const handleFinishDish = async (item, { skipSync = false } = {}) => {
     if (dangXuLy.has(item.maCTHD)) return
     setDangXuLy((prev) => new Set(prev).add(item.maCTHD))
     try {
       if (item.laDonLanOffline) {
-        await updateLanItemStatus(item.maHoaDon, item.maCTHD, 'DaXong')
+        await updateLanItemStatus(item.maHoaDon, item.maCTHD, 'DaXong', user?.tenantId)
         toast.success(`📡 Đã trả món (LAN Offline): ${item.tenMon}`)
         setLanItems((prev) => prev.filter((q) => q.maCTHD !== item.maCTHD))
         return
@@ -532,7 +532,7 @@ export default function BaristaPage() {
         n.delete(item.maCTHD)
         return n
       })
-      if (!item.laDonLanOffline) dongBo()
+      if (!item.laDonLanOffline && !skipSync) dongBo()
     }
   }
 
@@ -576,12 +576,14 @@ export default function BaristaPage() {
     try {
       const res = await khoService.setNguyenLieuTamHet(nl.maNL, tamHet)
       toast.success(res.message, { duration: 4500 })
-      const [menus, tps] = await Promise.all([
+      const [menus, tps, nls] = await Promise.all([
         sanPhamService.getMenu().catch(() => null),
         orderService.getToppings().catch(() => null),
+        khoService.getAllNguyenLieu().catch(() => null),
       ])
       if (Array.isArray(menus)) setMenuList(menus)
       if (Array.isArray(tps)) setToppingList(tps)
+      if (Array.isArray(nls)) setIngredientList(nls)
     } catch {
       // Interceptor xử lý
     } finally {
@@ -725,41 +727,76 @@ export default function BaristaPage() {
     }, {})
   )
 
+  const batchFinishLockRef = useRef(false)
   const handleFinishWholeBatch = async (batch) => {
-    for (const item of batch.chiTiet) {
-      await handleFinishDish(item)
+    if (batchFinishLockRef.current) return
+    batchFinishLockRef.current = true
+    try {
+      await Promise.all(
+        (batch.chiTiet || []).map((item) => handleFinishDish(item, { skipSync: true }))
+      )
+    } finally {
+      batchFinishLockRef.current = false
+      void dongBo()
     }
   }
 
   // [Phân hệ 2 - Trụ cột 2] Hỗ trợ Bàn phím Bump Bar USB quầy Bar (1-9: Xử lý thẻ #N, 0: Recall món mới nhất, Space/.: Trả FIFO)
+  const bumpBarStateRef = useRef({
+    show86Modal,
+    hienThi,
+    recallList,
+    handleStartDish,
+    handleFinishDish,
+    handleRecallDish,
+  })
+  useEffect(() => {
+    bumpBarStateRef.current = {
+      show86Modal,
+      hienThi,
+      recallList,
+      handleStartDish,
+      handleFinishDish,
+      handleRecallDish,
+    }
+  })
+
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (show86Modal) return
+      const {
+        show86Modal: is86Open,
+        hienThi: activeList,
+        recallList: recList,
+        handleStartDish: startDish,
+        handleFinishDish: finishDish,
+        handleRecallDish: recallDish,
+      } = bumpBarStateRef.current
+      if (is86Open) return
       const tag = e.target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1
-        const item = hienThi[idx]
+        const item = activeList[idx]
         if (!item) return
         e.preventDefault()
-        if (item.trangThaiPhaChe === 'ChoPhaChe') void handleStartDish(item)
-        else void handleFinishDish(item)
+        if (item.trangThaiPhaChe === 'ChoPhaChe') void startDish(item)
+        else void finishDish(item)
       } else if (e.key === '0') {
-        if (recallList[0]) {
+        if (recList[0]) {
           e.preventDefault()
-          void handleRecallDish(recallList[0])
+          void recallDish(recList[0])
         }
       } else if (e.key === '.' || e.key === ' ') {
-        const oldest = hienThi[0]
+        const oldest = activeList[0]
         if (oldest) {
           e.preventDefault()
-          void handleFinishDish(oldest)
+          void finishDish(oldest)
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  })
+  }, [])
 
   return (
     <div className="min-h-screen bg-stone-900 text-stone-100 flex flex-col">

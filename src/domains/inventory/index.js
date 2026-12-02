@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const {
     SIZE_HOP_LE,
+    ALLOW_NEGATIVE_STOCK,
     LOAI_GD_TIEU_HAO,
     LOAI_GD_HOAN_KHO,
     LOAI_GD_HAO_HUT_HUY_MON,
@@ -54,6 +55,7 @@ function registerInventoryDomain(app, deps) {
         io,
         chayGiaoDich,
         qTenant,
+        resolveAuthorizedBranchId = null,
         kiemTraToken,
         yeuCauTinhNang,
         ghiAuditLog,
@@ -259,14 +261,16 @@ app.post('/api/kho/nhap', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
                 );
             }
 
-            // [Phân hệ 2 - Smart Auto Un-86] Tự mở khóa các món/topping/modifier/combo đã bị khóa tự động khi nhập đủ hàng!
+            // [Phân hệ 2 - Smart Auto Un-86] Tự mở khóa các món/topping/modifier/combo đã bị khóa tự động khi nhập đủ hàng tại chi nhánh!
             const autoUnlocked = await autoUn86OnRestock(client, {
                 tenantId,
+                branchId,
                 maNLList: sorted.map((it) => it.maNL),
             });
 
             await ghiAuditLog(client, {
                 tenantId,
+                branchId,
                 maNV,
                 vaiTro: req.user.vaiTro,
                 hanhDong: 'INVENTORY_STOCK_IN',
@@ -464,9 +468,14 @@ app.delete('/api/kho/quydoi/:id', kiemTraToken, choPhepVaiTro(1), async (req, re
 
 app.get('/api/kho/canhbao', kiemTraToken, choPhepVaiTro(1, 2, 4), async (req, res) => {
     const tenantId = layTenantId(req);
-    const branchId = normalizeInventoryBranch(tenantId, req.query.branchId || req.user.branchId || null);
-    const isMain = branchId === `${tenantId}_MAIN`;
     try {
+        const authorizedBranch = resolveAuthorizedBranchId
+            ? resolveAuthorizedBranchId(req)
+            : req.query.branchId || req.user.branchId || null;
+        const branchId = normalizeInventoryBranch(tenantId, authorizedBranch);
+        const isMain = branchId === `${tenantId}_MAIN`;
+        const canViewStock = Number(req.user?.vaiTro) === 1 || Boolean(coQuyenHan?.(req.user, 'inventory.stock.read'));
+
         const result = await qTenant(
             req,
             `SELECT nl.MaNL, nl.TenNL, nl.DonViTinh,
@@ -482,7 +491,23 @@ app.get('/api/kho/canhbao', kiemTraToken, choPhepVaiTro(1, 2, 4), async (req, re
               ORDER BY SoLuongTon ASC`,
             [tenantId, branchId, isMain]
         );
-        res.json(result.rows);
+        if (canViewStock) {
+            return res.json(result.rows);
+        }
+        // [FS-070] Barista / Thu ngân không được xem số tồn hệ thống hay hạn mức để lách kiểm kho mù
+        res.json(
+            result.rows.map((r) => ({
+                manl: r.manl,
+                tennl: r.tennl,
+                donvitinh: r.donvitinh,
+                maNL: r.manl,
+                tenNL: r.tennl,
+                donViTinh: r.donvitinh,
+                soLuongTon: null,
+                hanMucCanhBao: null,
+                canhBaoTonThap: true,
+            }))
+        );
     } catch (error) {
         guiLoi(res, error, 'Lỗi API Cảnh báo kho:');
     }
@@ -496,6 +521,26 @@ app.post('/api/congthuc', kiemTraToken, choPhepVaiTro(1), yeuCauTinhNang('invent
     if (!maMon || !kichThuoc || !Array.isArray(dinhMuc) || dinhMuc.length === 0) {
         return res.status(400).json({ message: 'Dữ liệu đầu vào không hợp lệ!' });
     }
+    const seenNl = new Set();
+    const cleanedDinhMuc = [];
+    for (const item of dinhMuc) {
+        const cleanNl = String(item?.maNL || '').trim();
+        const kl = Number(item?.khoiLuongTieuHao);
+        if (!cleanNl || !Number.isFinite(kl) || kl <= 0) {
+            return res.status(400).json({
+                message: 'Mỗi nguyên liệu trong công thức bắt buộc có maNL hợp lệ và khoiLuongTieuHao > 0!',
+                code: 'INVALID_RECIPE_QTY',
+            });
+        }
+        if (seenNl.has(cleanNl)) {
+            return res.status(400).json({
+                message: `Nguyên liệu ${cleanNl} bị trùng lặp trong công thức!`,
+                code: 'DUPLICATE_RECIPE_INGREDIENT',
+            });
+        }
+        seenNl.add(cleanNl);
+        cleanedDinhMuc.push({ maNL: cleanNl, khoiLuongTieuHao: lam3(kl) });
+    }
 
     try {
         await chayGiaoDich(async (client) => {
@@ -507,7 +552,7 @@ app.post('/api/congthuc', kiemTraToken, choPhepVaiTro(1), yeuCauTinhNang('invent
                 throw new LoiNghiepVu(404, 'Không tìm thấy món thuộc quán hiện tại!');
             }
 
-            const nlIds = [...new Set(dinhMuc.map((d) => d.maNL))];
+            const nlIds = cleanedDinhMuc.map((d) => d.maNL);
             const ownNl = await client.query(
                 "SELECT MaNL FROM NguyenLieu WHERE MaNL = ANY($1::varchar[]) AND COALESCE(TenantId, 'DEFAULT') = $2",
                 [nlIds, tenantId]
@@ -523,7 +568,7 @@ app.post('/api/congthuc', kiemTraToken, choPhepVaiTro(1), yeuCauTinhNang('invent
             const giaTriCu = prevRes.rows.map((r) => ({ maNL: r.manl, khoiLuongTieuHao: Number(r.khoiluongtieuhao) }));
 
             await client.query('DELETE FROM CongThuc WHERE MaMon = $1 AND KichThuoc = $2', [maMon, kichThuoc]);
-            for (const item of dinhMuc) {
+            for (const item of cleanedDinhMuc) {
                 await client.query(
                     'INSERT INTO CongThuc (MaMon, KichThuoc, MaNL, KhoiLuongTieuHao) VALUES ($1, $2, $3, $4)',
                     [maMon, kichThuoc, item.maNL, item.khoiLuongTieuHao]
@@ -538,7 +583,7 @@ app.post('/api/congthuc', kiemTraToken, choPhepVaiTro(1), yeuCauTinhNang('invent
                 doiTuong: 'CONGTHUC',
                 maDoiTuong: `${maMon}|${kichThuoc}`,
                 giaTriCu,
-                giaTriMoi: dinhMuc,
+                giaTriMoi: cleanedDinhMuc,
                 ip: req.ip,
                 batBuoc: true,
             });
@@ -656,9 +701,17 @@ app.post('/api/kho/kiemke', kiemTraToken, choPhepVaiTro(1, 2), async (req, res) 
                 const giaVonSnap = st.giaVonDonVi;
 
                 if (loaiGD === 2) {
+                    const tonSau = lam3(tonTruoc - sl);
+                    const allowNeg = req.body?.allowNegativeStock !== undefined ? Boolean(req.body.allowNegativeStock) && Number(req.user?.vaiTro) === 1 : ALLOW_NEGATIVE_STOCK;
+                    if (!allowNeg && tonSau < 0) {
+                        throw new LoiNghiepVu(
+                            409,
+                            `Tồn kho "${st.tenNL}" tại chi nhánh (${tonTruoc} ${st.donViTinh}) không đủ để xuất hủy ${sl} ${st.donViTinh}!`,
+                            { code: 'INSUFFICIENT_STOCK', maNL: item.maNL, tonHienTai: tonTruoc, yeuCau: sl }
+                        );
+                    }
                     const fefoRes = await consumeFefoBatches(client, { tenantId, branchId, maNL: item.maNL, qty: sl });
                     const unitCost = fefoRes.weightedCost !== null ? fefoRes.weightedCost : giaVonSnap;
-                    const tonSau = lam3(tonTruoc - sl);
                     const note = [item.tinhTrang || WASTAGE_TAXONOMY[cleanReasonCode] || 'Hủy do hư hỏng', item.descUnit]
                         .filter(Boolean)
                         .join(' • ');
@@ -924,16 +977,28 @@ app.put('/api/kho/nguyenlieu/:maNL/thuoctinh', kiemTraToken, choPhepVaiTro(1), a
 app.get('/api/kho/ban-thanh-pham', kiemTraToken, choPhepVaiTro(1, 2), async (req, res) => {
     const tenantId = layTenantId(req);
     try {
+        const authorizedBranch = resolveAuthorizedBranchId
+            ? resolveAuthorizedBranchId(req)
+            : req.query.branchId || req.user.branchId || null;
+        const branchId = normalizeInventoryBranch(tenantId, authorizedBranch);
+        const isMain = branchId === `${tenantId}_MAIN`;
+        const canViewStock = Number(req.user?.vaiTro) === 1 || Boolean(coQuyenHan?.(req.user, 'inventory.stock.read'));
+
         const data = await pool.withTenant(tenantId, async (client) => {
             const nlRes = await client.query(
-                `SELECT MaNL, TenNL, DonViTinh, SoLuongTon, HanMucCanhBao, COALESCE(GiaVonDonVi, 0) AS GiaVonDonVi,
-                        COALESCE((to_jsonb(NguyenLieu)->>'labanthanhpham')::boolean, FALSE) AS LaBanThanhPham,
-                        COALESCE((to_jsonb(NguyenLieu)->>'sanluongmemacdinh')::numeric, 1000) AS SanLuongMeMacDinh,
-                        (to_jsonb(NguyenLieu)->>'hansudunggio')::int AS HanSuDungGio
-                   FROM NguyenLieu
-                  WHERE DaXoa = FALSE AND COALESCE(TenantId, 'DEFAULT') = $1
-                  ORDER BY TenNL`,
-                [tenantId]
+                `SELECT nl.MaNL, nl.TenNL, nl.DonViTinh,
+                        COALESCE(tk.SoLuongTon, CASE WHEN $3::boolean THEN nl.SoLuongTon ELSE 0 END, 0) AS SoLuongTon,
+                        COALESCE(tk.HanMucCanhBao, nl.HanMucCanhBao, 0) AS HanMucCanhBao,
+                        COALESCE(tk.GiaVonDonVi, nl.GiaVonDonVi, 0) AS GiaVonDonVi,
+                        COALESCE((to_jsonb(nl)->>'labanthanhpham')::boolean, FALSE) AS LaBanThanhPham,
+                        COALESCE((to_jsonb(nl)->>'sanluongmemacdinh')::numeric, 1000) AS SanLuongMeMacDinh,
+                        (to_jsonb(nl)->>'hansudunggio')::int AS HanSuDungGio
+                   FROM NguyenLieu nl
+                   LEFT JOIN public.tonkhochinhanh tk
+                     ON tk.tenantid = $1::text AND tk.branchid = $2::text AND tk.manl = nl.manl
+                  WHERE nl.DaXoa = FALSE AND COALESCE(nl.TenantId, 'DEFAULT') = $1
+                  ORDER BY nl.TenNL`,
+                [tenantId, branchId, isMain]
             );
             let ctRows = [];
             await client.query('SAVEPOINT sp_btp_ct_sel');
@@ -941,12 +1006,14 @@ app.get('/api/kho/ban-thanh-pham', kiemTraToken, choPhepVaiTro(1, 2), async (req
                 const ctRes = await client.query(
                     `SELECT btp.MaNLThanhPham, btp.MaNLThanhPhan, nl.TenNL AS TenNLThanhPhan,
                             nl.DonViTinh AS DonViThanhPhan, btp.KhoiLuongTieuHao,
-                            COALESCE(nl.GiaVonDonVi, 0) AS GiaVonThanhPhan
+                            COALESCE(tk.GiaVonDonVi, nl.GiaVonDonVi, 0) AS GiaVonThanhPhan
                        FROM BanThanhPham_CongThuc btp
                        JOIN NguyenLieu nl ON nl.MaNL = btp.MaNLThanhPhan
+                       LEFT JOIN public.tonkhochinhanh tk
+                         ON tk.tenantid = $1::text AND tk.branchid = $2::text AND tk.manl = nl.manl
                       WHERE btp.TenantId = $1
                       ORDER BY nl.TenNL`,
-                    [tenantId]
+                    [tenantId, branchId]
                 );
                 await client.query('RELEASE SAVEPOINT sp_btp_ct_sel');
                 ctRows = ctRes.rows;
@@ -964,7 +1031,7 @@ app.get('/api/kho/ban-thanh-pham', kiemTraToken, choPhepVaiTro(1, 2), async (req
                 tenNLThanhPhan: r.tennlthanhphan,
                 donViTinh: r.donvithanhphan,
                 khoiLuongTieuHao: Number(r.khoiluongtieuhao),
-                giaVonDonVi: Number(r.giavonthanhphan || 0),
+                giaVonDonVi: canViewStock ? Number(r.giavonthanhphan || 0) : null,
             });
         }
 
@@ -974,7 +1041,7 @@ app.get('/api/kho/ban-thanh-pham', kiemTraToken, choPhepVaiTro(1, 2), async (req
                 const dinhMuc = ctMap.get(n.manl) || [];
                 const sanLuongMe = Number(n.sanluongmemacdinh || 1000);
                 const giaVonMeDuKien = Math.round(
-                    dinhMuc.reduce((s, c) => s + c.khoiLuongTieuHao * c.giaVonDonVi, 0)
+                    dinhMuc.reduce((s, c) => s + c.khoiLuongTieuHao * Number(c.giaVonDonVi || 0), 0)
                 );
                 const giaVonDonViDuKien =
                     sanLuongMe > 0 ? Math.round((giaVonMeDuKien / sanLuongMe) * 10000) / 10000 : 0;
@@ -982,12 +1049,12 @@ app.get('/api/kho/ban-thanh-pham', kiemTraToken, choPhepVaiTro(1, 2), async (req
                     maNL: n.manl,
                     tenNL: n.tennl,
                     donViTinh: n.donvitinh,
-                    soLuongTon: Number(n.soluongton),
-                    giaVonDonViHienTai: Number(n.giavondonvi || 0),
+                    soLuongTon: canViewStock ? Number(n.soluongton) : null,
+                    giaVonDonViHienTai: canViewStock ? Number(n.giavondonvi || 0) : null,
                     sanLuongMeMacDinh: sanLuongMe,
                     hanSuDungGio: n.hansudunggio ? Number(n.hansudunggio) : null,
-                    giaVonMeDuKien,
-                    giaVonDonViDuKien,
+                    giaVonMeDuKien: canViewStock ? giaVonMeDuKien : null,
+                    giaVonDonViDuKien: canViewStock ? giaVonDonViDuKien : null,
                     dinhMuc,
                 };
             });
@@ -1133,10 +1200,36 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
             }
 
             const sanLuongLyThuyet = lam3(Number(tp.sanLuongMeMacDinh || 1000) * numBatches);
+            if (sanLuongThucTe !== undefined && sanLuongThucTe !== null && String(sanLuongThucTe).trim() !== '') {
+                const rawActual = Number(sanLuongThucTe);
+                if (!Number.isFinite(rawActual) || !(rawActual > 0)) {
+                    throw new LoiNghiepVu(400, 'Sản lượng thực tế (sanLuongThucTe) phải lớn hơn 0!', {
+                        code: 'INVALID_BATCH_ACTUAL_QTY',
+                    });
+                }
+            }
             const sanLuongMe =
                 Number(sanLuongThucTe) > 0 ? lam3(Number(sanLuongThucTe)) : sanLuongLyThuyet;
             const yieldPct =
                 sanLuongLyThuyet > 0 ? Math.round((sanLuongMe / sanLuongLyThuyet) * 1000) / 10 : 100;
+            if (sanLuongLyThuyet > 0 && (sanLuongMe / sanLuongLyThuyet < 0.1 || sanLuongMe / sanLuongLyThuyet > 3)) {
+                const canOverrideYield =
+                    Number(req.user?.vaiTro) === 1 &&
+                    Boolean(req.body?.xacNhanHaoHutBatThuong) &&
+                    sanLuongMe / sanLuongLyThuyet >= 0.05;
+                if (!canOverrideYield) {
+                    throw new LoiNghiepVu(
+                        400,
+                        `Sản lượng thực tế (${sanLuongMe} ${tp.donViTinh}, Yield ${yieldPct}%) bất thường so với lý thuyết (${sanLuongLyThuyet} ${tp.donViTinh}) — bị chặn để tránh kích nổ WAC!`,
+                        {
+                            code: 'YIELD_ABNORMAL_BLOCKED',
+                            sanLuongLyThuyet,
+                            sanLuongMe,
+                            yieldPct,
+                        }
+                    );
+                }
+            }
             const prepLossPct = Math.round((100 - yieldPct) * 10) / 10;
             const highPrepLoss = prepLossPct > 15;
 
@@ -1159,6 +1252,7 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
             );
             const maGDXuat = phieuXuat.rows[0].magiaodich;
 
+            const allowNegPrep = req.body?.allowNegativeStock !== undefined ? Boolean(req.body.allowNegativeStock) && Number(req.user?.vaiTro) === 1 : ALLOW_NEGATIVE_STOCK;
             const dsTieuHao = [];
             for (const row of ctRes.rows) {
                 const comp = stockMap.get(row.manlthanhphan);
@@ -1166,12 +1260,18 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
                     throw new LoiNghiepVu(404, `Không tìm thấy nguyên liệu thành phần ${row.manlthanhphan}!`);
                 }
                 const klCan = lam3(Number(row.khoiluongtieuhao) * numBatches);
+                const compBefore = comp.soLuongTon;
+                const compAfter = lam3(compBefore - klCan);
+                if (!allowNegPrep && compAfter < 0) {
+                    throw new LoiNghiepVu(
+                        409,
+                        `Nguyên liệu "${comp.tenNL}" tại chi nhánh chỉ còn ${compBefore} ${comp.donViTinh}, không đủ nấu ${numBatches} mẻ (cần ${klCan})!`,
+                        { code: 'INSUFFICIENT_STOCK', maNL: comp.maNL, tonHienTai: compBefore, yeuCau: klCan }
+                    );
+                }
                 const fefoRes = await consumeFefoBatches(client, { tenantId, branchId, maNL: comp.maNL, qty: klCan });
                 const giaVonComp = fefoRes.weightedCost !== null ? fefoRes.weightedCost : comp.giaVonDonVi;
                 tongGiaVonMe += klCan * giaVonComp;
-
-                const compBefore = comp.soLuongTon;
-                const compAfter = lam3(compBefore - klCan);
                 await insertLedgerLine(client, {
                     maGiaoDich: maGDXuat,
                     maNL: comp.maNL,
@@ -1204,21 +1304,6 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
             const giaVonMoi = wacMe.giaVonMoi;
             const tpBefore = tp.soLuongTon;
             const tpAfter = lam3(tpBefore + sanLuongMe);
-            if (Math.abs(wacMe.cogsAdjustment) >= 0.01) {
-                await recordCogsAdjustment(client, {
-                    tenantId,
-                    branchId,
-                    businessDate: todayDateVN(),
-                    maNL: maNLThanhPham,
-                    sourceType: 'NEGATIVE_STOCK_CATCHUP',
-                    refMaGiaoDich: null,
-                    qtyAffected: Math.min(Math.abs(tpBefore), sanLuongMe),
-                    oldUnitCost: tp.giaVonDonVi,
-                    newUnitCost: donGiaVonMe,
-                    adjustmentAmount: wacMe.cogsAdjustment,
-                    createdBy: req.user.maNV,
-                });
-            }
 
             const hanSuDungDen =
                 tp.hanSuDungGio && Number(tp.hanSuDungGio) > 0
@@ -1253,6 +1338,22 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
             );
             const maGDNhap = phieuNhap.rows[0].magiaodich;
 
+            if (Math.abs(wacMe.cogsAdjustment) >= 0.01) {
+                await recordCogsAdjustment(client, {
+                    tenantId,
+                    branchId,
+                    businessDate: docDate,
+                    maNL: maNLThanhPham,
+                    sourceType: 'NEGATIVE_STOCK_CATCHUP',
+                    refMaGiaoDich: maGDNhap,
+                    qtyAffected: Math.min(Math.abs(tpBefore), sanLuongMe),
+                    oldUnitCost: tp.giaVonDonVi,
+                    newUnitCost: donGiaVonMe,
+                    adjustmentAmount: wacMe.cogsAdjustment,
+                    createdBy: req.user.maNV,
+                });
+            }
+
             await insertLedgerLine(client, {
                 maGiaoDich: maGDNhap,
                 maNL: maNLThanhPham,
@@ -1285,14 +1386,16 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
                 thoiGianHetHan: hanSuDungDen,
             });
 
-            // [Phân hệ 2 - Smart Auto Un-86] Khi nấu mẻ Bán thành phẩm mới -> tự mở khóa các món/topping/combo bị khóa!
+            // [Phân hệ 2 - Smart Auto Un-86] Khi nấu mẻ Bán thành phẩm mới -> tự mở khóa các món/topping/combo bị khóa tại chi nhánh!
             const autoUnlocked = await autoUn86OnRestock(client, {
                 tenantId,
+                branchId,
                 maNLList: [maNLThanhPham],
             });
 
             await ghiAuditLog(client, {
                 tenantId,
+                branchId,
                 maNV: req.user.maNV,
                 vaiTro: req.user.vaiTro,
                 hanhDong: highPrepLoss ? 'HIGH_PREP_LOSS' : 'SUBRECIPE_BATCH_PRODUCED',
@@ -1320,17 +1423,6 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
                 ip: req.ip,
                 batBuoc: true,
             });
-
-            if (highPrepLoss && typeof dispatchFraudAlertFromAudit === 'function') {
-                void dispatchFraudAlertFromAudit(pool, {
-                    tenantId,
-                    hanhDong: 'HIGH_PREP_LOSS',
-                    maNV: req.user.maNV,
-                    maDoiTuong: maNLThanhPham,
-                    giaTriMoi: { tenNL: tp.tenNL, sanLuongLyThuyet, sanLuongMe, prepLossPct },
-                    lyDo: `⚠️ Hao hụt sơ chế bất thường (${prepLossPct}%): ${tp.tenNL} chỉ thu ${sanLuongMe}/${sanLuongLyThuyet} ${tp.donViTinh}!`,
-                }).catch(() => {});
-            }
 
             return {
                 branchId,
@@ -1369,6 +1461,23 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
             };
         }, tenantId);
 
+        // [FS-071] Chỉ bắn cảnh báo gian lận SAU KHI transaction COMMIT xong!
+        if (ketQua.highPrepLoss && typeof dispatchFraudAlertFromAudit === 'function') {
+            void dispatchFraudAlertFromAudit(pool, {
+                tenantId,
+                hanhDong: 'HIGH_PREP_LOSS',
+                maNV: req.user.maNV,
+                maDoiTuong: maNLThanhPham,
+                giaTriMoi: {
+                    tenNL: ketQua.tenNL,
+                    sanLuongLyThuyet: ketQua.sanLuongLyThuyet,
+                    sanLuongMe: ketQua.sanLuongMe,
+                    prepLossPct: ketQua.prepLossPct,
+                },
+                lyDo: `⚠️ Hao hụt sơ chế bất thường (${ketQua.prepLossPct}%): ${ketQua.tenNL} chỉ thu ${ketQua.sanLuongMe}/${ketQua.sanLuongLyThuyet} ${ketQua.donViTinh}!`,
+            }).catch(() => {});
+        }
+
         if (
             ketQua.autoUnlocked &&
             (ketQua.autoUnlocked.unlockedProducts.length > 0 ||
@@ -1404,9 +1513,9 @@ app.post('/api/kho/san-xuat-me', kiemTraToken, choPhepVaiTro(1, 2), async (req, 
     }
 });
 
-// [Wave 3B — P1-04] Quét mẻ Bán thành phẩm/Nguyên liệu sắp hết hạn (<= 15 phút) & bắn cảnh báo lên KDS đúng chi nhánh
-async function checkExpiringBatchesAndEmitKds({ tenantId, branchId = 'DEFAULT', withinMinutes = 15 } = {}) {
-    const cleanBranch = normalizeBranchId(branchId || 'DEFAULT');
+// [Wave 3B — P1-04 + Batch 3.3 FS-072] Quét mẻ Bán thành phẩm/Nguyên liệu sắp hết hạn (<= 15 phút) & bắn cảnh báo lên KDS đúng chi nhánh
+async function checkExpiringBatchesAndEmitKds({ tenantId, branchId = null, withinMinutes = 15 } = {}) {
+    const cleanBranch = normalizeInventoryBranch(tenantId, branchId || null);
     const mins = Math.max(1, Math.min(240, Number(withinMinutes || 15)));
     const batches = await pool.withTenant(tenantId, async (client) => {
         const res = await client.query(
@@ -1459,9 +1568,12 @@ async function checkExpiringBatchesAndEmitKds({ tenantId, branchId = 'DEFAULT', 
 
 app.get('/api/kds/expiring-batches', kiemTraToken, choPhepVaiTro(1, 2, 4), async (req, res) => {
     const tenantId = layTenantId(req);
-    const branchId = normalizeBranchId(req.query.branchId || req.headers['x-branch-id'] || req.user?.maChiNhanh || 'DEFAULT');
     const withinMinutes = Number(req.query.withinMinutes || 15);
     try {
+        const authorizedBranch = resolveAuthorizedBranchId
+            ? resolveAuthorizedBranchId(req)
+            : req.query.branchId || req.headers['x-branch-id'] || req.user?.branchId || req.user?.maChiNhanh || null;
+        const branchId = normalizeInventoryBranch(tenantId, authorizedBranch);
         const batches = await checkExpiringBatchesAndEmitKds({ tenantId, branchId, withinMinutes });
         res.json({ branchId, withinMinutes, batches });
     } catch (error) {

@@ -1,8 +1,17 @@
 import { Navigate } from 'react-router-dom'
-import { useAuthStore } from '../store/authStore'
-import { ROLE_HOME } from '../constants/roles'
+import { getActiveBranchId, useAuthStore, verifyOfflineSession } from '../store/authStore'
+import { ROLE_HOME, ROLES } from '../constants/roles'
+import { hasFeatureFlag } from '../utils/featureFlags'
+import TrialBanner from '../components/TrialBanner'
 
-export default function ProtectedRoute({ allowedRoles = [], children }) {
+export default function ProtectedRoute({
+  allowedRoles = [],
+  requiredPermission = null,
+  requiredFeature = null,
+  allowedPlans = [],
+  requireBranch = true,
+  children,
+}) {
   const token = useAuthStore((s) => s.token)
   const user = useAuthStore((s) => s.user)
   const authBootstrapped = useAuthStore((s) => s.authBootstrapped)
@@ -16,18 +25,60 @@ export default function ProtectedRoute({ allowedRoles = [], children }) {
     )
   }
 
-  // Cho phép giữ màn hình POS khi thiết bị reload hoàn toàn Offline nhưng đã có phiên user cache
-  const allowOfflineCachedUser = !token && user && typeof navigator !== 'undefined' && !navigator.onLine
+  // Chặn tuyệt đối offline bypass bằng localStorage.pos_user giả mạo (FS-040):
+  // Chỉ cho phép phiên offline cho màn hình vận hành khi có offlineProof hợp lệ đã ký sau đăng nhập thật.
+  const isAdminOnlyRoute =
+    allowedRoles.length === 1 && Number(allowedRoles[0]) === ROLES.QUAN_LY
+  const isOffline = typeof navigator !== 'undefined' && !navigator.onLine
+  const allowVerifiedOffline =
+    !token && user && isOffline && !isAdminOnlyRoute && verifyOfflineSession(user)
 
-  if ((!token && !allowOfflineCachedUser) || !user) {
+  if ((!token && !allowVerifiedOffline) || !user) {
+    return <Navigate to="/login" replace />
+  }
+
+  // Chặn nếu tài khoản/tenant bị khóa (SUSPENDED)
+  const tenantStatus = String(user.trangThai || user.subscription?.status || '').toUpperCase()
+  if (tenantStatus === 'SUSPENDED' || tenantStatus === 'LOCKED') {
+    return <Navigate to="/login" replace />
+  }
+
+  // Fail-closed khi thiếu ngữ cảnh chi nhánh hợp lệ
+  if (requireBranch && !getActiveBranchId(user)) {
     return <Navigate to="/login" replace />
   }
 
   const userRole = Number(user.vaiTro)
+  const homePath = ROLE_HOME[userRole] || '/login'
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(userRole)) {
-    return <Navigate to={ROLE_HOME[userRole] || '/login'} replace />
+    return <Navigate to={homePath} replace />
   }
 
-  return children
+  if (requiredPermission) {
+    const overrides = user.permissionsOverride && typeof user.permissionsOverride === 'object' ? user.permissionsOverride : {}
+    const explicitlyAllowed = overrides[requiredPermission] === true
+    const explicitlyDenied = overrides[requiredPermission] === false
+    if (explicitlyDenied || (userRole !== ROLES.QUAN_LY && !explicitlyAllowed)) {
+      return <Navigate to={homePath} replace />
+    }
+  }
+
+  if (requiredFeature && !hasFeatureFlag(user, requiredFeature)) {
+    return <Navigate to={homePath} replace />
+  }
+
+  if (allowedPlans.length > 0) {
+    const currentPlan = String(user.goiCuoc || '').toUpperCase()
+    if (!allowedPlans.map((p) => String(p).toUpperCase()).includes(currentPlan)) {
+      return <Navigate to={homePath} replace />
+    }
+  }
+
+  return (
+    <>
+      <TrialBanner />
+      {children}
+    </>
+  )
 }

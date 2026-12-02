@@ -27,6 +27,11 @@ function normalizeTerminalId(terminalId = null) {
     return clean ? clean.slice(0, 64) : 'POS_01';
 }
 
+function isMatchedBankSource(nguonXacNhan = '') {
+    const src = String(nguonXacNhan || '').toUpperCase();
+    return src.includes('WEBHOOK') || src.includes('SEPAY') || src.includes('PAYOS') || src === 'MANUAL_BANK_MATCH';
+}
+
 function computeDenominationTotal(chiTietMenhGia) {
     if (!chiTietMenhGia || typeof chiTietMenhGia !== 'object' || Array.isArray(chiTietMenhGia)) {
         return { cleanMap: null, total: null };
@@ -132,8 +137,14 @@ async function computePreCloseChecklist(
     const openTablesEstimatedTotal = openOrders.reduce((s, o) => s + o.uocTinh, 0);
 
     const parkedRes = await client.query(
-        `SELECT COUNT(*) AS cnt FROM HoaDon WHERE COALESCE(TenantId, 'DEFAULT') = $1 AND TrangThaiTT = -1`,
-        [tId]
+        `SELECT COUNT(*) AS cnt FROM HoaDon
+          WHERE COALESCE(TenantId, 'DEFAULT') = $1
+            AND TrangThaiTT = -1
+            AND (
+                $2::text IS NULL
+                OR COALESCE(NULLIF(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT'), $1::text || '_MAIN') = $2::text
+            )`,
+        [tId, branchId || null]
     );
     const parkedOrdersCount = Number(parkedRes.rows[0]?.cnt || 0);
 
@@ -144,11 +155,16 @@ async function computePreCloseChecklist(
             `SELECT Id, NhaCungCap, MaGiaoDichNgoai, SoTien, SoTienConLai, TrangThaiXuLy, TrangThaiXuLyDu, NoiDungCK, ThoiGianNhan
                FROM public.vietqr_webhook_events
               WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                AND (
+                    $2::text IS NULL
+                    OR BranchId IS NULL
+                    OR COALESCE(NULLIF(BranchId, ''), $1::text || '_MAIN') = $2::text
+                )
                 AND (TrangThaiXuLy = 'UNMATCHED' OR TrangThaiXuLyDu = 'PENDING_ACTION')
                 AND ThoiGianNhan >= now() - interval '24 hours'
               ORDER BY ThoiGianNhan DESC
               LIMIT 30`,
-            [tId]
+            [tId, branchId || null]
         );
         pendingVietQrEvents = vqrRes.rows.map((r) => ({
             id: Number(r.id),
@@ -170,13 +186,25 @@ async function computePreCloseChecklist(
     await client.query('SAVEPOINT sp_preclose_time');
     try {
         const tsRes = await client.query(
-            `SELECT COUNT(*) AS cnt FROM public.phientinhgio WHERE tenantid = $1 AND trangthai = 'RUNNING'`,
+            `SELECT COUNT(*) AS cnt FROM public.phientinhgio WHERE tenantid = $1 AND trangthai IN ('RUNNING', 'PAUSED')`,
             [tId]
         );
-        runningTimeSessionsCount = Number(tsRes.rows[0]?.cnt || 0);
+        runningTimeSessionsCount += Number(tsRes.rows[0]?.cnt || 0);
         await client.query('RELEASE SAVEPOINT sp_preclose_time');
     } catch {
         await client.query('ROLLBACK TO SAVEPOINT sp_preclose_time').catch(() => {});
+    }
+
+    await client.query('SAVEPOINT sp_preclose_bida');
+    try {
+        const bidaRes = await client.query(
+            `SELECT COUNT(*) AS cnt FROM public.bida_sessions WHERE tenant_id = $1 AND status IN ('RUNNING', 'PAUSED')`,
+            [tId]
+        );
+        runningTimeSessionsCount += Number(bidaRes.rows[0]?.cnt || 0);
+        await client.query('RELEASE SAVEPOINT sp_preclose_bida');
+    } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_preclose_bida').catch(() => {});
     }
 
     const outboxCnt = Math.max(0, Math.floor(Number(outboxPendingCount || 0)));
@@ -258,9 +286,8 @@ async function buildImmutableZReportSnapshot(
         const amt = Number(r.tong || 0);
         const cnt = Number(r.cnt || 0);
         const pt = r.phuongthuctt || 'TIEN_MAT';
-        const src = String(r.nguonxacnhan || 'POS_MANUAL').toUpperCase();
         if (pt === 'CHUYEN_KHOAN') {
-            if (src.includes('WEBHOOK') || src.includes('SEPAY') || src.includes('PAYOS')) {
+            if (isMatchedBankSource(r.nguonxacnhan)) {
                 paymentsByMethod.CHUYEN_KHOAN_AUTO_WEBHOOK += amt;
             } else {
                 paymentsByMethod.CHUYEN_KHOAN_MANUAL += amt;
@@ -277,7 +304,7 @@ async function buildImmutableZReportSnapshot(
         }
     }
 
-    // 2. Chi tiết doanh số hóa đơn (giảm giá, VAT, phí phục vụ)
+    // 2. Chi tiết doanh số hóa đơn (giảm giá, VAT, phí phục vụ) — chỉ tính đơn đã chốt (TrangThaiTT IN (1, 2))
     let salesExtra = { promoDiscounts: 0, loyaltyDiscounts: 0, serviceCharge: 0, vatCollected: 0, itemDiscounts: 0 };
     await client.query('SAVEPOINT sp_z_sales_extra');
     try {
@@ -294,7 +321,7 @@ async function buildImmutableZReportSnapshot(
             `SELECT COALESCE(SUM(COALESCE(c.GiaGiam, 0) + COALESCE((to_jsonb(c)->>'chietkhaumon')::numeric, 0)), 0) AS item_disc
                FROM ChiTietHoaDon c
                JOIN HoaDon hd ON hd.MaHoaDon = c.MaHoaDon
-              WHERE hd.MaCaThuNgan = $1 AND c.TrangThaiPhaChe <> 'DaHuy'`,
+              WHERE hd.MaCaThuNgan = $1 AND hd.TrangThaiTT IN (1, 2) AND c.TrangThaiPhaChe <> 'DaHuy'`,
             [maCaThuNgan]
         );
         salesExtra = {
@@ -309,7 +336,7 @@ async function buildImmutableZReportSnapshot(
         await client.query('ROLLBACK TO SAVEPOINT sp_z_sales_extra').catch(() => {});
     }
 
-    // 3. Chỉ số rủi ro gian lận trong khung giờ ca
+    // 3. Chỉ số rủi ro gian lận trong khung giờ ca — cô lập chặt theo BranchId của ca
     let riskMetrics = {
         voidBeforePrepCount: 0,
         voidWasteCount: 0,
@@ -322,15 +349,21 @@ async function buildImmutableZReportSnapshot(
     await client.query('SAVEPOINT sp_z_risk');
     try {
         const openedAt = caRow.thoigianmoca || new Date(Date.now() - 8 * 3600000);
+        const normBranch = branchId ? String(branchId).trim() : null;
         const rRes = await client.query(
             `SELECT HanhDong, COUNT(*) AS cnt,
                     COALESCE(SUM(COALESCE((GiaTriCu->>'giaVonHaoHut')::numeric, 0)), 0) AS waste_val
                FROM Audit_Logs
               WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                AND (
+                    $3::text IS NULL
+                    OR BranchId = $3::text
+                    OR (BranchId IS NULL AND COALESCE(GiaTriMoi->>'branchId', GiaTriCu->>'branchId') = $3::text)
+                )
                 AND ThoiGianTao >= $2
                 AND HanhDong IN ('ITEM_VOID_RETURN_STOCK', 'ITEM_VOID_WASTE', 'RECEIPT_REPRINT', 'DRAWER_NO_SALE_KICK')
               GROUP BY HanhDong`,
-            [tId, openedAt]
+            [tId, openedAt, normBranch]
         );
         for (const r of rRes.rows) {
             if (r.hanhdong === 'ITEM_VOID_RETURN_STOCK') riskMetrics.voidBeforePrepCount = Number(r.cnt || 0);
@@ -408,28 +441,46 @@ async function buildImmutableZReportSnapshot(
  */
 async function computeEndOfDayReconciliation(
     client,
-    { tenantId = 'DEFAULT', tuNgay = null, denNgay = null, maCaThuNgan = null, tongChotLoEDC = null }
+    { tenantId = 'DEFAULT', branchId = null, tuNgay = null, denNgay = null, maCaThuNgan = null, tongChotLoEDC = null }
 ) {
     const tId = String(tenantId || 'DEFAULT');
     const vnTz = 'Asia/Ho_Chi_Minh';
     const filterByShift = Boolean(maCaThuNgan);
+    let effectiveBranchId = branchId ? String(branchId).trim() : null;
+    let shiftWindow = null;
+
+    if (filterByShift) {
+        const shiftWindowRes = await client.query(
+            `SELECT ThoiGianMoCa, COALESCE(ThoiGianDongCa, now()) AS ThoiGianKetThuc,
+                    COALESCE(NULLIF(BranchId, ''), $3) AS BranchId
+               FROM CaThuNgan
+              WHERE MaCaThuNgan = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
+            [maCaThuNgan, tId, `${tId}_MAIN`]
+        );
+        shiftWindow = shiftWindowRes.rows[0] || null;
+        if (!effectiveBranchId && shiftWindow?.branchid) {
+            effectiveBranchId = shiftWindow.branchid;
+        }
+    }
 
     const payRes = await client.query(
         filterByShift
-            ? `SELECT PhuongThucTT, NguonXacNhan, COUNT(*) AS cnt, COALESCE(SUM(SoTien), 0) AS tong
-                 FROM Order_Payments
-                WHERE COALESCE(TenantId, 'DEFAULT') = $1
-                  AND MaCaThuNgan = $2::text
-                  AND TrangThai = 'PAID'
-                GROUP BY PhuongThucTT, NguonXacNhan`
-            : `SELECT PhuongThucTT, NguonXacNhan, COUNT(*) AS cnt, COALESCE(SUM(SoTien), 0) AS tong
-                 FROM Order_Payments
-                WHERE COALESCE(TenantId, 'DEFAULT') = $1
-                  AND TrangThai = 'PAID'
-                  AND ThoiGianTao >= ($2::timestamp AT TIME ZONE '${vnTz}')
-                  AND ThoiGianTao < (($3::date + 1)::timestamp AT TIME ZONE '${vnTz}')
-                GROUP BY PhuongThucTT, NguonXacNhan`,
-        filterByShift ? [tId, String(maCaThuNgan)] : [tId, tuNgay, denNgay]
+            ? `SELECT op.PhuongThucTT, op.NguonXacNhan, COUNT(*) AS cnt, COALESCE(SUM(op.SoTien), 0) AS tong
+                 FROM Order_Payments op
+                WHERE COALESCE(op.TenantId, 'DEFAULT') = $1
+                  AND op.MaCaThuNgan = $2::text
+                  AND op.TrangThai = 'PAID'
+                GROUP BY op.PhuongThucTT, op.NguonXacNhan`
+            : `SELECT op.PhuongThucTT, op.NguonXacNhan, COUNT(*) AS cnt, COALESCE(SUM(op.SoTien), 0) AS tong
+                 FROM Order_Payments op
+                 LEFT JOIN HoaDon hd ON hd.MaHoaDon::text = op.MaHoaDon::text
+                WHERE COALESCE(op.TenantId, 'DEFAULT') = $1
+                  AND op.TrangThai = 'PAID'
+                  AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), op.BranchId, 'DEFAULT') = $4::text)
+                  AND op.ThoiGianTao >= ($2::timestamp AT TIME ZONE '${vnTz}')
+                  AND op.ThoiGianTao < (($3::date + 1)::timestamp AT TIME ZONE '${vnTz}')
+                GROUP BY op.PhuongThucTT, op.NguonXacNhan`,
+        filterByShift ? [tId, String(maCaThuNgan)] : [tId, tuNgay, denNgay, effectiveBranchId]
     );
 
     let posBankAuto = 0;
@@ -441,9 +492,8 @@ async function computeEndOfDayReconciliation(
     for (const r of payRes.rows) {
         const amt = Number(r.tong || 0);
         const cnt = Number(r.cnt || 0);
-        const src = String(r.nguonxacnhan || '').toUpperCase();
         if (r.phuongthuctt === 'CHUYEN_KHOAN') {
-            if (src.includes('WEBHOOK') || src.includes('SEPAY') || src.includes('PAYOS') || src === 'MANUAL_BANK_MATCH') {
+            if (isMatchedBankSource(r.nguonxacnhan)) {
                 posBankAuto += amt;
             } else {
                 posBankManual += amt;
@@ -455,27 +505,21 @@ async function computeEndOfDayReconciliation(
         }
     }
 
-    // [Wave 1 — P0-07] Khi đối soát theo ca, lọc vietqr_webhook_events theo đúng khung [ThoiGianMoCa, COALESCE(ThoiGianDongCa, now())]
+    // [Wave 1 — P0-07 + Batch 3.2 FS-068] Lọc vietqr_webhook_events theo BranchId & khung ca/ngày
     let whRes;
     if (filterByShift) {
-        const shiftWindowRes = await client.query(
-            `SELECT ThoiGianMoCa, COALESCE(ThoiGianDongCa, now()) AS ThoiGianKetThuc
-               FROM CaThuNgan
-              WHERE MaCaThuNgan = $1 AND COALESCE(TenantId, 'DEFAULT') = $2`,
-            [maCaThuNgan, tId]
-        );
-        const win = shiftWindowRes.rows[0];
-        if (win) {
+        if (shiftWindow) {
             whRes = await client.query(
                 `SELECT TrangThaiXuLy, TrangThaiXuLyDu, COUNT(*) AS cnt,
                         COALESCE(SUM(SoTien), 0) AS tong_nhan,
                         COALESCE(SUM(SoTienConLai), 0) AS tong_du
                    FROM public.vietqr_webhook_events
                   WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                    AND ($4::text IS NULL OR BranchId IS NULL OR BranchId = $4::text)
                     AND ThoiGianNhan >= $2::timestamptz
                     AND ThoiGianNhan <= $3::timestamptz
                   GROUP BY TrangThaiXuLy, TrangThaiXuLyDu`,
-                [tId, win.thoigianmoca, win.thoigianketthuc]
+                [tId, shiftWindow.thoigianmoca, shiftWindow.thoigianketthuc, effectiveBranchId]
             );
         } else {
             whRes = { rows: [] };
@@ -487,10 +531,11 @@ async function computeEndOfDayReconciliation(
                     COALESCE(SUM(SoTienConLai), 0) AS tong_du
                FROM public.vietqr_webhook_events
               WHERE COALESCE(TenantId, 'DEFAULT') = $1
+                AND ($4::text IS NULL OR BranchId IS NULL OR BranchId = $4::text)
                 AND ($2::text IS NULL OR ThoiGianNhan >= ($2::text::timestamp AT TIME ZONE '${vnTz}'))
                 AND ($3::text IS NULL OR ThoiGianNhan < (($3::text::date + 1)::timestamp AT TIME ZONE '${vnTz}'))
               GROUP BY TrangThaiXuLy, TrangThaiXuLyDu`,
-            [tId, tuNgay, denNgay]
+            [tId, tuNgay, denNgay, effectiveBranchId]
         );
     }
 

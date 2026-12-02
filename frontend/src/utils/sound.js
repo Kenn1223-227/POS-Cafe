@@ -180,11 +180,20 @@ export async function unlockAudioAndWakeLock() {
   const wakeLockActive = await requestWakeLockInternal()
   if (!wakeLockListenerBound && typeof document !== 'undefined') {
     wakeLockListenerBound = true
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        void requestWakeLockInternal()
-      }
-    })
+    document.addEventListener('visibilitychange', handleWakeLockVisibilityChange)
   }
   return { audioUnlocked, wakeLockActive }
+}
+
+function handleWakeLockVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    void requestWakeLockInternal()
+  }
+}
+
+export function cleanupWakeLockListener() {
+  if (wakeLockListenerBound && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleWakeLockVisibilityChange)
+    wakeLockListenerBound = false
+  }
 }

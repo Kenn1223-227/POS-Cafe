@@ -963,18 +963,24 @@ async function cascadeIngredient86(
 }
 
 async function autoUn86OnRestock(client, { tenantId = 'DEFAULT', branchId = 'DEFAULT', maNLList = [] }) {
+    const cleanTenant = String(tenantId || '').trim();
+    if (!cleanTenant) {
+        throw new Error('MISSING_TENANT_CONTEXT: autoUn86OnRestock requires tenantId');
+    }
+    const cleanBranch = normalizeBranchId(branchId || 'DEFAULT');
     const cleanList = [...new Set((maNLList || []).filter(Boolean))];
     if (cleanList.length === 0) {
-        return { unlockedProducts: [], unlockedToppings: [], unlockedModifiers: [], unlockedCombos: [] };
+        return { branchId: cleanBranch, unlockedProducts: [], unlockedToppings: [], unlockedModifiers: [], unlockedCombos: [] };
     }
 
-    // Chỉ mở khóa cho những nguyên liệu hiện có SoLuongTon > 0
+    // [FS-066 / A2-016 + A3-007] Chỉ mở khóa cho những nguyên liệu có tồn dương tại đúng chi nhánh trong public.tonkhochinhanh
     const nlRes = await client.query(
-        `SELECT manl FROM public.nguyenlieu
-          WHERE COALESCE(tenantid, 'DEFAULT') = $1
-            AND manl = ANY($2::varchar[])
+        `SELECT manl FROM public.tonkhochinhanh
+          WHERE tenantid = $1
+            AND branchid = $2
+            AND manl = ANY($3::varchar[])
             AND COALESCE(soluongton, 0) > 0`,
-        [String(tenantId || 'DEFAULT'), cleanList]
+        [cleanTenant, cleanBranch, cleanList]
     );
     const availableNLs = nlRes.rows.map((r) => r.manl);
 
@@ -984,7 +990,7 @@ async function autoUn86OnRestock(client, { tenantId = 'DEFAULT', branchId = 'DEF
     const unlockedCombosMap = new Map();
 
     for (const maNL of availableNLs) {
-        const res = await cascadeIngredient86(client, { tenantId, branchId, maNL, action: 'UNLOCK' });
+        const res = await cascadeIngredient86(client, { tenantId: cleanTenant, branchId: cleanBranch, maNL, action: 'UNLOCK' });
         for (const p of res.affectedProducts) {
             if (!p.tamHet) unlockedProductsMap.set(p.maMon, p);
         }
@@ -1000,6 +1006,7 @@ async function autoUn86OnRestock(client, { tenantId = 'DEFAULT', branchId = 'DEF
     }
 
     return {
+        branchId: cleanBranch,
         unlockedProducts: [...unlockedProductsMap.values()],
         unlockedToppings: [...unlockedToppingsMap.values()],
         unlockedModifiers: [...unlockedModifiersMap.values()],

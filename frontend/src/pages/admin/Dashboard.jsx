@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { baoCaoService } from '../../services/baoCaoService'
 import { useAuthStore } from '../../store/authStore'
@@ -33,8 +33,10 @@ export default function Dashboard() {
     topMonBanChay: [],
   })
   const [bcg, setBcg] = useState({ summary: null, items: [] })
+  const fetchSeqRef = useRef(0)
 
   const fetchReport = useCallback(async () => {
+    const reqId = ++fetchSeqRef.current
     setLoading(true)
     try {
       const [res, bcgRes] = await Promise.all([
@@ -43,12 +45,13 @@ export default function Dashboard() {
           ? baoCaoService.menuEngineering({ tuNgay, denNgay }).catch(() => ({ summary: null, items: [] }))
           : Promise.resolve({ summary: null, items: [] }),
       ])
+      if (reqId !== fetchSeqRef.current) return
       setReport(res)
       setBcg(bcgRes || { summary: null, items: [] })
     } catch {
       // Interceptor đã báo lỗi
     } finally {
-      setLoading(false)
+      if (reqId === fetchSeqRef.current) setLoading(false)
     }
   }, [tuNgay, denNgay, allowBomBcg])
 

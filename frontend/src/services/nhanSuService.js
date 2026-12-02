@@ -12,9 +12,11 @@ export const nhanSuService = {
     } catch (e) { if (e.response?.status === 404) return []; throw e }
   },
 
-  checkIn: (maPhanCa) => axiosClient.post('/nhansu/chamcong', { maPhanCa }),
-  
-  checkOut: (maPhanCa) => axiosClient.put('/nhansu/chamcong', { maPhanCa }),
+  checkIn: (maPhanCa, meta = {}) =>
+    axiosClient.post('/nhansu/chamcong', { maPhanCa, ...meta }),
+
+  checkOut: (maPhanCa, meta = {}) =>
+    axiosClient.put('/nhansu/chamcong', { maPhanCa, ...meta }),
 
   // --- Dành cho Quản lý (Admin) ---
   getNhanVien: () => axiosClient.get('/nhansu/nhanvien'),

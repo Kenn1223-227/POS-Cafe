@@ -15,10 +15,11 @@ export const ecosystemService = {
     )
     return res.data
   },
-  submitPublicQrOrder: async (tenantSlug, tableToken, body) => {
+  submitPublicQrOrder: async (tenantSlug, tableToken, body, idempotencyKey = null) => {
     const res = await publicHttp.post(
       `/public/qr-order/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(tableToken)}`,
-      body
+      body,
+      idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined
     )
     return res.data
   },
@@ -53,8 +54,10 @@ export const ecosystemService = {
   pushRegionalPrices: (body) => axiosClient.post('/branches/regional-prices/push', body),
   getTransfers: () => axiosClient.get('/branches/transfers'),
   createTransfer: (body) => axiosClient.post('/branches/transfers', body),
-  completeTransfer: (maPhieu) =>
-    axiosClient.post(`/branches/transfers/${encodeURIComponent(maPhieu)}/complete`),
+  dispatchTransfer: (maPhieu) =>
+    axiosClient.post(`/branches/transfers/${encodeURIComponent(maPhieu)}/dispatch`),
+  completeTransfer: (maPhieu, body = {}) =>
+    axiosClient.post(`/branches/transfers/${encodeURIComponent(maPhieu)}/complete`, body),
 
   // === Aggregator Hub (GrabFood / ShopeeFood / BeFood) ===
   getAggregatorOrders: () => axiosClient.get('/aggregators/orders'),

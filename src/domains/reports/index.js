@@ -38,6 +38,7 @@ function registerReportsDomain(app, deps) {
         chayGiaoDich,
         chayTruyVanBaoCao,
         qTenant,
+        resolveAuthorizedBranchId,
         kiemTraToken,
         kiemTraHanSuDung,
         yeuCauTinhNang,
@@ -267,9 +268,10 @@ app.post('/api/ca/mo', kiemTraToken, choPhepVaiTro(1, 4), kiemTraHanSuDung, hand
 app.get('/api/ca/hientai', kiemTraToken, choPhepVaiTro(1, 3, 4), async (req, res) => {
     const tenantId = layTenantId(req);
     try {
+        const branchId = resolveAuthorizedBranchId(req);
         const doiSoat = await pool.withTenant(tenantId, async (client) => {
             const ca = await layCaDangMo(client, undefined, tenantId, {
-                branchId: req.query.branchId || null,
+                branchId,
                 terminalId: req.query.terminalId || null,
             });
             if (!ca) return null;
@@ -549,7 +551,8 @@ async function handleDoiSoatCa(req, res) {
                 );
                 if (ca.rows.length === 0) throw new LoiNghiepVu(404, 'Không tìm thấy ca thu ngân!');
             } else {
-                const ca = await layCaDangMo(client, undefined, tenantId);
+                const branchId = resolveAuthorizedBranchId(req);
+                const ca = await layCaDangMo(client, undefined, tenantId, { branchId });
                 if (!ca) throw loiChuaMoCa();
                 maCa = ca.macathungan;
             }
@@ -898,17 +901,35 @@ app.get('/api/baocao/menu-engineering', kiemTraToken, choPhepVaiTro(1), yeuCauTi
                     COALESCE(MAX(cthd.TenMonSnapshot), MAX(sp.TenMon), cthd.MaMon) AS TenMon,
                     COALESCE(MAX(sp.NhomMon), 'Khác') AS NhomMon,
                     SUM(cthd.SoLuong) AS SoLyBan,
-                    SUM(cthd.SoLuong * cthd.DonGia - COALESCE(cthd.GiaGiam, 0) + COALESCE(tp.TienTopping, 0)) AS DoanhThu,
-                    SUM(cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0)) AS GiaVon
+                    SUM(
+                        CASE
+                            WHEN COALESCE((to_jsonb(cthd)->>'lamontang')::boolean, FALSE) = TRUE THEN 0
+                            ELSE GREATEST(
+                                0,
+                                cthd.SoLuong * (cthd.DonGia + COALESCE((to_jsonb(cthd)->>'giamodifiers')::numeric, 0))
+                                - COALESCE(cthd.GiaGiam, 0)
+                                - COALESCE((to_jsonb(cthd)->>'chietkhaumon')::numeric, 0)
+                            ) + COALESCE(tp.TienTopping, 0)
+                            - CASE
+                                WHEN UPPER(COALESCE(to_jsonb(hd)->>'cachtinhthue', 'INCLUDED')) = 'INCLUDED'
+                                    THEN COALESCE((to_jsonb(cthd)->>'vat_amount_snapshot')::numeric, 0)
+                                ELSE 0
+                              END
+                        END
+                    ) AS DoanhThu,
+                    SUM(cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0) + COALESCE(tp.GiaVonTopping, 0)) AS GiaVon
                FROM ChiTietHoaDon cthd
                JOIN HoaDon hd ON hd.MaHoaDon = cthd.MaHoaDon
                LEFT JOIN SanPham sp ON sp.MaMon = cthd.MaMon
                LEFT JOIN (
-                   SELECT MaCTHD, SUM(SoLuong * DonGia) AS TienTopping
+                   SELECT MaCTHD,
+                          SUM(SoLuong * DonGia) AS TienTopping,
+                          SUM(SoLuong * COALESCE((to_jsonb(ChiTietHoaDon_Topping)->>'giavontoppingsnapshot')::numeric, 0)) AS GiaVonTopping
                      FROM ChiTietHoaDon_Topping
                     GROUP BY MaCTHD
                ) tp ON tp.MaCTHD = cthd.MaCTHD
               WHERE hd.TrangThaiTT = 1
+                AND UPPER(COALESCE(to_jsonb(hd)->>'lifecycle_status', '')) <> 'VOIDED'
                 AND cthd.TrangThaiPhaChe <> 'DaHuy'
                 AND COALESCE(hd.TenantId, 'DEFAULT') = $3
                 AND hd.ThoiGianThanhToan >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
@@ -986,6 +1007,7 @@ app.get('/api/baocao/menu-engineering', kiemTraToken, choPhepVaiTro(1), yeuCauTi
 
 app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res) => {
     let { tuNgay, denNgay } = req.query;
+    const branchIdFilter = req.query?.branchId ? String(req.query.branchId).trim() : null;
     const tenantId = layTenantId(req);
     if (!tuNgay || !denNgay) return res.status(400).json({ message: 'Vui lòng cung cấp tham số tuNgay và denNgay (YYYY-MM-DD)!' });
 
@@ -1015,64 +1037,69 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
             chayTruyVanBaoCao(tenantId, async (client) => {
                 await client.query('SAVEPOINT sp_dash_net_rev');
                 try {
-                    // [Wave 2 — P0-05] Khớp 100% Z-Report: loại LaMonTang = TRUE khỏi doanh thu, cộng GiaModifiers, trừ ChietKhauMon + GiaGiam + KM/Điểm
+                    // [Wave 2 — P0-05 + Batch 3.2 FS-067] Khớp 100% P&L & Z-Report:
+                    // Net Sales trừ VAT, cộng đủ COGS Topping, chỉ tính đơn hiệu lực TrangThaiTT = 1 (đã trừ hoàn 1 phần trên TongTienThanhToan, loại bỏ đơn REFUNDED TrangThaiTT = 2)
                     const r = await client.query(`
                         WITH DoanhThuMon AS (
                             SELECT 
                                 hd.MaHoaDon,
                                 TO_CHAR(hd.ThoiGianThanhToan::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD') AS Ngay,
-                                SUM(
-                                    CASE
-                                        WHEN COALESCE(cthd.LaMonTang, FALSE) = TRUE THEN 0
-                                        ELSE GREATEST(
-                                            0,
-                                            cthd.SoLuong * (cthd.DonGia + COALESCE(cthd.GiaModifiers, 0))
-                                            - COALESCE(cthd.GiaGiam, 0)
-                                            - COALESCE(cthd.ChietKhauMon, 0)
-                                        )
-                                    END
-                                ) AS TienMon,
-                                COALESCE(
-                                    SUM(CASE WHEN COALESCE(cthd.LaMonTang, FALSE) = TRUE THEN 0 ELSE COALESCE(tp.TienTopping, 0) END),
-                                    0
-                                ) AS TienTopping,
+                                GREATEST(
+                                    0,
+                                    COALESCE(
+                                        NULLIF(hd.TongTienThanhToan, 0),
+                                        SUM(
+                                            CASE
+                                                WHEN COALESCE(cthd.LaMonTang, FALSE) = TRUE THEN 0
+                                                ELSE GREATEST(
+                                                    0,
+                                                    cthd.SoLuong * (cthd.DonGia + COALESCE(cthd.GiaModifiers, 0))
+                                                    - COALESCE(cthd.GiaGiam, 0)
+                                                    - COALESCE(cthd.ChietKhauMon, 0)
+                                                )
+                                            END
+                                        ) + COALESCE(
+                                            SUM(CASE WHEN COALESCE(cthd.LaMonTang, FALSE) = TRUE THEN 0 ELSE COALESCE(tp.TienTopping, 0) END),
+                                            0
+                                        ) - (COALESCE(MAX(hd.TienGiamKM), 0) + COALESCE(MAX(hd.TienGiamDiem), 0))
+                                    ) - COALESCE(MAX(hd.TienThueVAT), 0)
+                                ) AS DoanhThuThuan,
                                 COALESCE(MAX(hd.TienGiamKM), 0) + COALESCE(MAX(hd.TienGiamDiem), 0) AS TienGiamHD,
-                                COALESCE(SUM(CASE WHEN cthd.TrangThaiPhaChe <> 'DaHuy' THEN cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0) ELSE 0 END), 0) AS GiaVon
+                                COALESCE(
+                                    SUM(
+                                        cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0)
+                                        + COALESCE(tp.GiaVonTopping, 0)
+                                    ),
+                                    0
+                                ) AS GiaVon
                             FROM HoaDon hd
                             JOIN ChiTietHoaDon cthd
                               ON hd.MaHoaDon = cthd.MaHoaDon
-                             AND (cthd.TrangThaiPhaChe <> 'DaHuy' OR COALESCE(cthd.LyDoHuy, '') LIKE '[Hoàn tiền%')
+                             AND cthd.TrangThaiPhaChe <> 'DaHuy'
                             LEFT JOIN (
-                                SELECT MaCTHD, SUM(SoLuong * DonGia) AS TienTopping
+                                SELECT MaCTHD,
+                                       SUM(SoLuong * DonGia) AS TienTopping,
+                                       SUM(SoLuong * COALESCE((to_jsonb(ChiTietHoaDon_Topping)->>'giavontoppingsnapshot')::numeric, 0)) AS GiaVonTopping
                                 FROM ChiTietHoaDon_Topping
                                 GROUP BY MaCTHD
                             ) tp ON cthd.MaCTHD = tp.MaCTHD
-                            WHERE (
-                                  hd.TrangThaiTT = 1
-                                  OR (
-                                      hd.TrangThaiTT = 2
-                                      AND EXISTS (
-                                          SELECT 1
-                                            FROM public.order_refunds r
-                                           WHERE r.mahoadon = hd.MaHoaDon::text
-                                             AND COALESCE(r.tenantid, 'DEFAULT') = COALESCE(hd.TenantId, 'DEFAULT')
-                                      )
-                                  )
-                              )
+                            WHERE hd.TrangThaiTT = 1
+                              AND UPPER(COALESCE(to_jsonb(hd)->>'lifecycle_status', '')) <> 'VOIDED'
                               AND COALESCE(hd.TenantId, 'DEFAULT') = $3
+                              AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $4::text)
                               AND hd.ThoiGianThanhToan >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
                               AND hd.ThoiGianThanhToan < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
-                            GROUP BY hd.MaHoaDon, TO_CHAR(hd.ThoiGianThanhToan::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD')
+                            GROUP BY hd.MaHoaDon, hd.TongTienThanhToan, TO_CHAR(hd.ThoiGianThanhToan::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD')
                         )
                         SELECT Ngay,
                                COUNT(MaHoaDon) AS SoDon,
-                               SUM(GREATEST(0, TienMon + TienTopping - TienGiamHD)) AS DoanhThu,
+                               SUM(DoanhThuThuan) AS DoanhThu,
                                SUM(TienGiamHD) AS TongGiamGia,
                                SUM(GiaVon) AS GiaVon
                         FROM DoanhThuMon
                         GROUP BY Ngay
                         ORDER BY Ngay ASC
-                    `, [tuNgay, denNgay, tenantId]);
+                    `, [tuNgay, denNgay, tenantId, branchIdFilter]);
                     await client.query('RELEASE SAVEPOINT sp_dash_net_rev');
                     return r;
                 } catch {
@@ -1082,44 +1109,41 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                             SELECT 
                                 hd.MaHoaDon,
                                 TO_CHAR(hd.ThoiGianThanhToan::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD') AS Ngay,
-                                SUM(cthd.SoLuong * cthd.DonGia - COALESCE(cthd.GiaGiam, 0)) AS TienMon,
-                                COALESCE(SUM(tp.TienTopping), 0) AS TienTopping,
-                                COALESCE(SUM(CASE WHEN cthd.TrangThaiPhaChe <> 'DaHuy' THEN cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0) ELSE 0 END), 0) AS GiaVon
+                                GREATEST(
+                                    0,
+                                    COALESCE(
+                                        NULLIF(hd.TongTienThanhToan, 0),
+                                        SUM(cthd.SoLuong * cthd.DonGia - COALESCE(cthd.GiaGiam, 0)) + COALESCE(SUM(tp.TienTopping), 0)
+                                    ) - COALESCE(MAX(hd.TienThueVAT), 0)
+                                ) AS DoanhThuThuan,
+                                COALESCE(SUM(cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0) + COALESCE(tp.GiaVonTopping, 0)), 0) AS GiaVon
                             FROM HoaDon hd
                             JOIN ChiTietHoaDon cthd
                               ON hd.MaHoaDon = cthd.MaHoaDon
-                             AND (cthd.TrangThaiPhaChe <> 'DaHuy' OR COALESCE(to_jsonb(cthd)->>'lydohuy', '') LIKE '[Hoàn tiền%')
+                             AND cthd.TrangThaiPhaChe <> 'DaHuy'
                             LEFT JOIN (
-                                SELECT MaCTHD, SUM(SoLuong * DonGia) AS TienTopping
+                                SELECT MaCTHD,
+                                       SUM(SoLuong * DonGia) AS TienTopping,
+                                       SUM(SoLuong * COALESCE((to_jsonb(ChiTietHoaDon_Topping)->>'giavontoppingsnapshot')::numeric, 0)) AS GiaVonTopping
                                 FROM ChiTietHoaDon_Topping
                                 GROUP BY MaCTHD
                             ) tp ON cthd.MaCTHD = tp.MaCTHD
-                            WHERE (
-                                  hd.TrangThaiTT = 1
-                                  OR (
-                                      hd.TrangThaiTT = 2
-                                      AND EXISTS (
-                                          SELECT 1
-                                            FROM public.order_refunds r
-                                           WHERE r.mahoadon = hd.MaHoaDon::text
-                                             AND COALESCE(r.tenantid, 'DEFAULT') = COALESCE(hd.TenantId, 'DEFAULT')
-                                      )
-                                  )
-                              )
+                            WHERE hd.TrangThaiTT = 1
                               AND COALESCE(hd.TenantId, 'DEFAULT') = $3
+                              AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $4::text)
                               AND hd.ThoiGianThanhToan >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
                               AND hd.ThoiGianThanhToan < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
-                            GROUP BY hd.MaHoaDon, TO_CHAR(hd.ThoiGianThanhToan::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD')
+                            GROUP BY hd.MaHoaDon, hd.TongTienThanhToan, TO_CHAR(hd.ThoiGianThanhToan::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD')
                         )
                         SELECT Ngay,
                                COUNT(MaHoaDon) AS SoDon,
-                               SUM(TienMon + TienTopping) AS DoanhThu,
+                               SUM(DoanhThuThuan) AS DoanhThu,
                                0 AS TongGiamGia,
                                SUM(GiaVon) AS GiaVon
                         FROM DoanhThuMon
                         GROUP BY Ngay
                         ORDER BY Ngay ASC
-                    `, [tuNgay, denNgay, tenantId]);
+                    `, [tuNgay, denNgay, tenantId, branchIdFilter]);
                 }
             }),
 
@@ -1151,10 +1175,26 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                                  op.PhuongThucTT,
                                  CASE WHEN op.TrangThai = 'REFUNDED' THEN -op.SoTien ELSE op.SoTien END AS SoTien
                             FROM Order_Payments op
+                            LEFT JOIN HoaDon hd ON hd.MaHoaDon::text = op.MaHoaDon::text
                            WHERE op.TrangThai IN ('PAID', 'REFUNDED')
                              AND COALESCE(op.TenantId, 'DEFAULT') = $3
+                             AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), op.BranchId, 'DEFAULT') = $4::text)
                              AND op.ThoiGianTao >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
                              AND op.ThoiGianTao < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
+                          UNION ALL
+                          SELECT rf.mahoadon::text AS MaHoaDon,
+                                 COALESCE(NULLIF(BTRIM(rf.phuongthuchoan), ''), 'TIEN_MAT') AS PhuongThucTT,
+                                 -COALESCE(rf.sotienhoan, 0) AS SoTien
+                            FROM public.order_refunds rf
+                            JOIN HoaDon hd ON hd.MaHoaDon::text = rf.mahoadon::text
+                           WHERE COALESCE(rf.tenantid, 'DEFAULT') = $3
+                             AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $4::text)
+                             AND rf.thoigiantao >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
+                             AND rf.thoigiantao < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM Order_Payments op3
+                                  WHERE op3.MaHoaDon = rf.mahoadon::text AND op3.TrangThai = 'REFUNDED'
+                             )
                           UNION ALL
                           SELECT hd.MaHoaDon::text AS MaHoaDon,
                                  COALESCE(hd.PhuongThucTT, 'TIEN_MAT') AS PhuongThucTT,
@@ -1162,6 +1202,7 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                             FROM HoaDon hd
                            WHERE hd.TrangThaiTT = 1
                              AND COALESCE(hd.TenantId, 'DEFAULT') = $3
+                             AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $4::text)
                              AND hd.ThoiGianThanhToan >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
                              AND hd.ThoiGianThanhToan < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
                              AND NOT EXISTS (
@@ -1170,7 +1211,7 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                              )
                       ) combined
                      GROUP BY PhuongThucTT
-                `, [tuNgay, denNgay, tenantId]))
+                `, [tuNgay, denNgay, tenantId, branchIdFilter]))
                 : chayTruyVanBaoCao(tenantId, (client) => client.query(`
                     SELECT COALESCE(PhuongThucTT, 'TIEN_MAT') AS PhuongThucTT,
                            COUNT(*) AS SoDon,
@@ -1178,10 +1219,11 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                       FROM HoaDon
                      WHERE TrangThaiTT = 1
                        AND COALESCE(TenantId, 'DEFAULT') = $3
+                       AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(HoaDon)->>'branchid', ''), 'DEFAULT') = $4::text)
                        AND ThoiGianThanhToan >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
                        AND ThoiGianThanhToan < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
                      GROUP BY COALESCE(PhuongThucTT, 'TIEN_MAT')
-                `, [tuNgay, denNgay, tenantId])),
+                `, [tuNgay, denNgay, tenantId, branchIdFilter])),
 
             chayTruyVanBaoCao(tenantId, (client) => client.query(`
                 SELECT cthd.MaMon,
@@ -1196,39 +1238,50 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                                    - COALESCE(cthd.GiaGiam, 0)
                                    - COALESCE(cthd.ChietKhauMon, 0)
                                ) + COALESCE(tp.TienTopping, 0)
+                               - CASE
+                                   WHEN UPPER(COALESCE(to_jsonb(hd)->>'cachtinhthue', 'INCLUDED')) = 'INCLUDED'
+                                       THEN COALESCE((to_jsonb(cthd)->>'vat_amount_snapshot')::numeric, 0)
+                                   ELSE 0
+                                 END
                            END
                        ) AS DoanhThu,
-                       SUM(cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0)) AS GiaVon
+                       SUM(cthd.SoLuong * COALESCE(cthd.GiaVonSnapshot, 0) + COALESCE(tp.GiaVonTopping, 0)) AS GiaVon
                   FROM HoaDon hd
                   JOIN ChiTietHoaDon cthd ON hd.MaHoaDon = cthd.MaHoaDon AND cthd.TrangThaiPhaChe <> 'DaHuy'
                   JOIN SanPham sp ON sp.MaMon = cthd.MaMon
                   LEFT JOIN (
-                      SELECT MaCTHD, SUM(SoLuong * DonGia) AS TienTopping
+                      SELECT MaCTHD,
+                             SUM(SoLuong * DonGia) AS TienTopping,
+                             SUM(SoLuong * COALESCE((to_jsonb(ChiTietHoaDon_Topping)->>'giavontoppingsnapshot')::numeric, 0)) AS GiaVonTopping
                         FROM ChiTietHoaDon_Topping
                        GROUP BY MaCTHD
                   ) tp ON tp.MaCTHD = cthd.MaCTHD
                  WHERE hd.TrangThaiTT = 1
+                   AND UPPER(COALESCE(to_jsonb(hd)->>'lifecycle_status', '')) <> 'VOIDED'
                    AND COALESCE(hd.TenantId, 'DEFAULT') = $3
+                   AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $4::text)
                    AND hd.ThoiGianThanhToan >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
                    AND hd.ThoiGianThanhToan < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
                  GROUP BY cthd.MaMon
                  ORDER BY TongLy DESC, DoanhThu DESC
                  LIMIT 8
-            `, [tuNgay, denNgay, tenantId])),
+            `, [tuNgay, denNgay, tenantId, branchIdFilter])),
 
-            // [Wave 2 — P0-05] Tổng hoàn tiền (order_refunds) theo ngày để trừ khỏi Doanh thu thuần
+            // [Wave 2 — P0-05] Tổng hoàn tiền (order_refunds) theo ngày (chỉ dùng để hiển thị KPI TongHoanTien)
             chayTruyVanBaoCao(tenantId, async (client) => {
                 await client.query('SAVEPOINT sp_dash_refunds');
                 try {
                     const r = await client.query(`
-                        SELECT TO_CHAR(thoigiantao::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD') AS Ngay,
-                               COALESCE(SUM(sotienhoan), 0) AS TongHoan
-                          FROM public.order_refunds
-                         WHERE COALESCE(tenantid, 'DEFAULT') = $3
-                           AND thoigiantao >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
-                           AND thoigiantao < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
-                         GROUP BY TO_CHAR(thoigiantao::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD')
-                    `, [tuNgay, denNgay, tenantId]);
+                        SELECT TO_CHAR(rf.thoigiantao::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD') AS Ngay,
+                               COALESCE(SUM(rf.sotienhoan), 0) AS TongHoan
+                          FROM public.order_refunds rf
+                          LEFT JOIN HoaDon hd ON hd.MaHoaDon::text = rf.mahoadon::text
+                         WHERE COALESCE(rf.tenantid, 'DEFAULT') = $3
+                           AND ($4::text IS NULL OR COALESCE(NULLIF(to_jsonb(hd)->>'branchid', ''), 'DEFAULT') = $4::text)
+                           AND rf.thoigiantao >= ($1::timestamp AT TIME ZONE '${VN_TZ}')
+                           AND rf.thoigiantao < (($2::date + 1)::timestamp AT TIME ZONE '${VN_TZ}')
+                         GROUP BY TO_CHAR(rf.thoigiantao::timestamptz AT TIME ZONE '${VN_TZ}', 'YYYY-MM-DD')
+                    `, [tuNgay, denNgay, tenantId, branchIdFilter]);
                     await client.query('RELEASE SAVEPOINT sp_dash_refunds');
                     return r;
                 } catch {
@@ -1246,10 +1299,11 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
                                COALESCE(SUM(adjustment_amount), 0) AS TongDieuChinhGiaVon
                           FROM public.cogs_adjustment_journal
                          WHERE tenant_id = $3
+                           AND ($4::text IS NULL OR COALESCE(NULLIF(BTRIM(branch_id), ''), 'DEFAULT') = $4::text)
                            AND business_date >= $1::date
                            AND business_date <= $2::date
                          GROUP BY TO_CHAR(business_date, 'YYYY-MM-DD')
-                    `, [tuNgay, denNgay, tenantId]);
+                    `, [tuNgay, denNgay, tenantId, branchIdFilter]);
                     await client.query('RELEASE SAVEPOINT sp_dash_cogs_adj');
                     return r;
                 } catch {
@@ -1277,9 +1331,8 @@ app.get('/api/baocao/dashboard', kiemTraToken, choPhepVaiTro(1), async (req, res
         const bieuDoDoanhThu = [...allDates].sort().map((ngay) => {
             const row = revRowByDate.get(ngay);
             const soDon = row ? parseInt(row.sodon, 10) : 0;
-            const doanhThuGop = row ? parseFloat(row.doanhthu || 0) : 0;
+            const doanhThu = row ? Math.max(0, Math.round(parseFloat(row.doanhthu || 0) * 100) / 100) : 0;
             const hoanTien = refundByDate.get(ngay) || 0;
-            const doanhThu = Math.max(0, Math.round((doanhThuGop - hoanTien) * 100) / 100);
             const cogsAdj = cogsAdjByDate.get(ngay) || 0;
             const giaVon = Math.round(((row ? parseFloat(row.giavon || 0) : 0) + cogsAdj) * 100) / 100;
             const giamGia = row ? parseFloat(row.tonggiamgia || 0) : 0;

@@ -1,18 +1,7 @@
 const { Pool } = require('pg');
 require('dotenv').config();
 const { recordDbQueryMetric, getDbMetricsSnapshot, logger } = require('./modules/observability');
-
-function buildSslConfig(connStr) {
-  if (process.env.DB_SSL_CA) {
-    return {
-      ca: process.env.DB_SSL_CA.replace(/\\n/g, '\n'),
-      rejectUnauthorized: true,
-    };
-  }
-  const url = String(connStr || '');
-  const isLocal = url.includes('localhost') || url.includes('127.0.0.1');
-  return isLocal ? false : { rejectUnauthorized: false }; // Fallback cho Supabase/Neon khi chưa cấu hình DB_SSL_CA
-}
+const { buildSslConfig } = require('./src/core/dbSslConfig');
 
 function detectPgBouncer(connStr) {
   const url = String(connStr || '');
@@ -112,6 +101,9 @@ pool.on('connect', () => {
     pgBouncer: isPgBouncerPooler,
   });
 });
+pool.on('error', (err) => {
+  logger.error('Lỗi kết nối idle trên Primary Pool:', { event: 'DB_POOL_ERROR', error: err.message });
+});
 
 // [Wave 4B — P2-01] Read-Replica Pool cho các truy vấn Báo cáo / Analytics nặng
 const reportDbUrl = String(process.env.REPORT_DATABASE_URL || '').trim();
@@ -138,11 +130,14 @@ if (isReadReplicaConfigured) {
       pgBouncer: isReportPgBouncer,
     });
   });
+  reportPool.on('error', (err) => {
+    logger.error('Lỗi kết nối idle trên Read-Replica Pool:', { event: 'DB_REPORT_POOL_ERROR', error: err.message });
+  });
 }
 
 // [Batch 8.6 — Phương án A] Platform Admin Pool tách biệt cho 6 RPC public.fn_platform_*
-// Migration 039 thu hồi EXECUTE của app_runtime; tuyệt đối không dùng pool này cho route nghiệp vụ tenant.
-const platformDbUrl = String(process.env.PLATFORM_DATABASE_URL || process.env.MIGRATION_DATABASE_URL || '').trim();
+// Migration 039 thu hồi EXECUTE của app_runtime; tuyệt đối không fallback sang MIGRATION_DATABASE_URL (FS-043).
+const platformDbUrl = String(process.env.PLATFORM_DATABASE_URL || '').trim();
 const isPlatformPoolConfigured = Boolean(platformDbUrl);
 
 let platformPool = null;
@@ -161,17 +156,23 @@ if (isPlatformPoolConfigured) {
   platformPool = new Pool(platformPoolConfig);
   instrumentPoolQuery(platformPool, 'platform_admin');
   platformPool.on('connect', () => {
-    logger.info('Đã kết nối Platform Admin Pool tách biệt (PLATFORM_DATABASE_URL / MIGRATION_DATABASE_URL)', {
+    logger.info('Đã kết nối Platform Admin Pool tách biệt (PLATFORM_DATABASE_URL)', {
       event: 'DB_PLATFORM_POOL_CONNECTED',
       pgBouncer: isPlatformPgBouncer,
     });
+  });
+  platformPool.on('error', (err) => {
+    logger.error('Lỗi kết nối idle trên Platform Admin Pool:', { event: 'DB_PLATFORM_POOL_ERROR', error: err.message });
   });
 }
 
 // Chuẩn hóa lớp truy vấn Tenant-Aware tương thích Fail-Closed RLS (SET LOCAL trong transaction ngắn)
 pool.withTenant = async function withTenant(tenantId, fn) {
+  const cleanTenant = String(tenantId || '').trim();
+  if (!cleanTenant) {
+    throw new Error('MISSING_TENANT_CONTEXT: withTenant yêu cầu tenantId hợp lệ (cấm fallback DEFAULT)');
+  }
   const client = await pool.connect();
-  const cleanTenant = String(tenantId || 'DEFAULT');
   const rawClientQuery = instrumentClientQuery(client, cleanTenant, 'primary');
   try {
     await rawClientQuery('BEGIN');
@@ -199,9 +200,12 @@ pool.queryTenant = function queryTenant(tenantId, text, params = []) {
  * - Tự động COMMIT / ROLLBACK và release client sạch sẽ.
  */
 async function chayTruyVanBaoCao(tenantId, callback, targetPool = reportPool) {
+  const cleanTenant = String(tenantId || '').trim();
+  if (!cleanTenant) {
+    throw new Error('MISSING_TENANT_CONTEXT: chayTruyVanBaoCao yêu cầu tenantId hợp lệ (cấm fallback DEFAULT)');
+  }
   const activePool = targetPool || reportPool;
   const client = await activePool.connect();
-  const cleanTenant = String(tenantId || 'DEFAULT');
   const rawClientQuery = instrumentClientQuery(
     client,
     cleanTenant,
@@ -242,6 +246,7 @@ pool.isPlatformPoolConfigured = isPlatformPoolConfigured;
 pool.chayTruyVanBaoCao = chayTruyVanBaoCao;
 pool.closeAllPools = closeAllPools;
 pool.shouldRunAutoDdl = shouldRunAutoDdl;
+pool.instrumentClientQuery = instrumentClientQuery;
 pool.getDbMetrics = getDbMetricsSnapshot;
 
 module.exports = pool;

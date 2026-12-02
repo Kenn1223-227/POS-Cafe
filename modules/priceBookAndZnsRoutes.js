@@ -7,7 +7,11 @@ const {
     listPriceBooks,
     resolveProductPriceFromDb,
     enqueueZnsMessage,
-    processZnsOutboxBatch,
+    claimZnsOutboxBatch,
+    dispatchZnsHttpOutsideTx,
+    finalizeZnsOutboxBatch,
+    loadTenantZnsConfig,
+    upsertTenantZnsConfig,
     startBidaSession,
     pauseBidaSession,
     resumeBidaSession,
@@ -33,6 +37,8 @@ function registerPriceBookAndZnsRoutes(app, deps) {
         yeuCauTinhNang,
         layTenantId,
         layChiNhanhHienTai,
+        resolveAuthorizedBranchId = null,
+        recalculateInvoiceTotals = null,
     } = deps;
     const gate = (flag) => (typeof yeuCauTinhNang === 'function' ? yeuCauTinhNang(flag) : (_req, _res, next) => next());
     const gatePriceBooks = gate('aggregator_hub');
@@ -93,6 +99,9 @@ function registerPriceBookAndZnsRoutes(app, deps) {
             return res.status(400).json({ message: 'Thiếu mã sản phẩm (maSp)!' });
         }
         try {
+            const branchId = resolveAuthorizedBranchId
+                ? resolveAuthorizedBranchId(req)
+                : req.query.branchId || (layChiNhanhHienTai ? layChiNhanhHienTai(req) : null);
             const resolved = await chayGiaoDich(
                 (client) =>
                     resolveProductPriceFromDb(client, {
@@ -100,7 +109,8 @@ function registerPriceBookAndZnsRoutes(app, deps) {
                         maSp,
                         basePrice: Number(req.query.basePrice || 0),
                         channel: req.query.channel || 'DINE_IN',
-                        branchId: req.query.branchId || (layChiNhanhHienTai ? layChiNhanhHienTai(req) : null),
+                        branchId,
+                        kichThuoc: req.query.kichThuoc || req.query.size || 'ALL',
                         atTime: req.query.atTime || null,
                     }),
                 tenantId
@@ -112,13 +122,58 @@ function registerPriceBookAndZnsRoutes(app, deps) {
     });
 
     // -------------------------------------------------------------------------
-    // 2. ZALO ZNS OUTBOX WORKER THẬT (NĐ 13/2023)
+    // 2. ZALO ZNS OUTBOX WORKER THẬT (NĐ 13/2023 + HTTP NGOÀI DB TX + CÔ LẬP TENANT)
     // -------------------------------------------------------------------------
+    app.get('/api/zns/config', kiemTraToken, choPhepVaiTro(1), gateZns, async (req, res) => {
+        const tenantId = layTenantId(req);
+        try {
+            const cfg = await chayGiaoDich((client) => loadTenantZnsConfig(client, tenantId), tenantId);
+            return res.json({
+                config: {
+                    tenantId: cfg.tenantId,
+                    providerMode: cfg.providerMode,
+                    oaId: cfg.oaId || '',
+                    appId: cfg.appId || '',
+                    hasAccessToken: Boolean(cfg.accessToken),
+                    hasRefreshToken: Boolean(cfg.refreshToken),
+                    configuredInDb: Boolean(cfg.configuredInDb),
+                    updatedAt: cfg.updatedAt,
+                },
+            });
+        } catch (err) {
+            return sendPbError(res, err, 'Lỗi đọc cấu hình Zalo ZNS');
+        }
+    });
+
+    app.put('/api/zns/config', kiemTraToken, choPhepVaiTro(1), gateZns, async (req, res) => {
+        const tenantId = layTenantId(req);
+        const { providerMode = 'mock', oaId = null, appId = null, accessToken = null, refreshToken = null, secretKey = null } = req.body || {};
+        try {
+            const saved = await chayGiaoDich(
+                (client) =>
+                    upsertTenantZnsConfig(client, {
+                        tenantId,
+                        providerMode,
+                        oaId,
+                        appId,
+                        accessToken,
+                        refreshToken,
+                        secretKey,
+                    }),
+                tenantId
+            );
+            return res.json({ message: 'Lưu cấu hình Zalo ZNS riêng cho quán thành công!', config: saved });
+        } catch (err) {
+            return sendPbError(res, err, 'Lỗi lưu cấu hình Zalo ZNS');
+        }
+    });
+
     app.get('/api/zns/outbox', kiemTraToken, choPhepVaiTro(1), gateZns, async (req, res) => {
         const tenantId = layTenantId(req);
         const status = req.query.status ? String(req.query.status).toUpperCase() : null;
         try {
-            const items = await chayGiaoDich(async (client) => {
+            const out = await chayGiaoDich(async (client) => {
+                const cfg = await loadTenantZnsConfig(client, tenantId);
                 const r = await client.query(
                     `SELECT id, tenant_id, ma_kh, phone, template_id, template_data, purpose,
                             status, retry_count, next_retry_at, provider_msg_id, last_error, sent_at, created_at
@@ -129,12 +184,9 @@ function registerPriceBookAndZnsRoutes(app, deps) {
                       LIMIT 100`,
                     [String(tenantId), status]
                 );
-                return r.rows;
+                return { providerMode: cfg.providerMode, items: r.rows };
             }, tenantId);
-            return res.json({
-                providerMode: String(process.env.ZNS_PROVIDER_MODE || 'mock').toLowerCase(),
-                items,
-            });
+            return res.json(out);
         } catch (err) {
             return sendPbError(res, err, 'Lỗi tải hàng đợi Zalo ZNS');
         }
@@ -155,13 +207,35 @@ function registerPriceBookAndZnsRoutes(app, deps) {
 
     app.post('/api/zns/outbox/process', kiemTraToken, choPhepVaiTro(1), gateZns, async (req, res) => {
         const tenantId = layTenantId(req);
+        if (req.body?.providerMode !== undefined && req.body?.providerMode !== null && String(req.body.providerMode).trim() !== '') {
+            return res.status(403).json({
+                code: 'PROVIDER_OVERRIDE_FORBIDDEN',
+                message: 'Không được phép truyền providerMode từ client khi chạy Zalo ZNS Worker!',
+            });
+        }
+
         try {
-            const summary = await chayGiaoDich(
+            // Pha 1 (DB Tx ngắn): Claim queue & tải config riêng của Tenant, nhả DB lock trước khi gọi HTTP
+            const claimed = await chayGiaoDich(
                 (client) =>
-                    processZnsOutboxBatch(client, {
+                    claimZnsOutboxBatch(client, {
                         tenantId,
                         limit: req.body?.limit || 20,
-                        providerMode: req.body?.providerMode || process.env.ZNS_PROVIDER_MODE || 'mock',
+                    }),
+                tenantId
+            );
+
+            // Pha 2 (Hoàn toàn NGOÀI DB Transaction): Gọi HTTP Zalo OpenAPI
+            const dispatched = await dispatchZnsHttpOutsideTx(claimed.dispatchable, claimed.znsConfig);
+
+            // Pha 3 (DB Tx ngắn): Chốt kết quả SENT / FAILED + retry backoff
+            const summary = await chayGiaoDich(
+                (client) =>
+                    finalizeZnsOutboxBatch(client, {
+                        tenantId,
+                        skippedResults: claimed.skippedResults,
+                        outcomes: dispatched.outcomes,
+                        mode: dispatched.mode,
                     }),
                 tenantId
             );
@@ -198,15 +272,18 @@ function registerPriceBookAndZnsRoutes(app, deps) {
 
     app.post('/api/bida/sessions/start', kiemTraToken, choPhepVaiTro(1, 3, 4), gateBida, async (req, res) => {
         const tenantId = layTenantId(req);
-        const branchId = layChiNhanhHienTai ? layChiNhanhHienTai(req) : null;
         try {
+            const branchId = resolveAuthorizedBranchId
+                ? resolveAuthorizedBranchId(req)
+                : layChiNhanhHienTai ? layChiNhanhHienTai(req) : null;
             const session = await chayGiaoDich(
                 (client) =>
                     startBidaSession(client, {
                         ...req.body,
                         tenantId,
-                        branchId: req.body?.branchId || branchId,
+                        branchId,
                         createdBy: req.user?.maNV || null,
+                        actorVaiTro: req.user?.vaiTro,
                     }),
                 tenantId
             );
@@ -251,6 +328,8 @@ function registerPriceBookAndZnsRoutes(app, deps) {
                         tenantId,
                         sessionId: req.params.id,
                         endedAt: req.body?.endedAt || null,
+                        actorVaiTro: req.user?.vaiTro,
+                        recalculateInvoiceTotals,
                     }),
                 tenantId
             );
