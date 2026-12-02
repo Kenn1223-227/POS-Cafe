@@ -47,8 +47,8 @@ describe('Wave 3A Integration [Tầng 2 — app_runtime NOBYPASSRLS]: TC-W3A-01,
         migrationPool = createMigrationPool();
         await assertAppRuntimeNoBypassRls(runtimePool);
 
-        // Xác nhận migration 032 và 033 đã được áp dụng trong schema_migrations
-        const migRes = await runtimePool.query(
+        // Xác nhận migration 032 và 033 đã được áp dụng trong schema_migrations (dùng migrationPool, không dùng app_runtime)
+        const migRes = await migrationPool.query(
             `SELECT version FROM public.schema_migrations WHERE version IN ('032', '033') ORDER BY version`
         );
         const versions = migRes.rows.map((r) => r.version);

@@ -125,8 +125,8 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
 
             await client.query(
                 `INSERT INTO public.sanpham (mamon, tenmon, nhommon, giagoc, dangkinhdoanh, tenantid, tramchebien)
-                 VALUES ($1, 'Cà phê Sữa Đá B41', 'Cà phê', 15000, TRUE, $3, 'BAR'),
-                        ($2, 'Trà Đào B41', 'Trà', 18000, TRUE, $3, 'BAR')`,
+                 VALUES ($1, 'Cà phê Sữa Đá B41', 'Cà phê', 15000, TRUE, $3, 'BAR_CHINH'),
+                        ($2, 'Trà Đào B41', 'Trà', 18000, TRUE, $3, 'BAR_CHINH')`,
                 [`SP1_${SUFFIX}`, `SP2_${SUFFIX}`, TENANT_ID]
             );
             await client.query(

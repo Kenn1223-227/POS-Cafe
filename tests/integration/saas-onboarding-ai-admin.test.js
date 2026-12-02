@@ -33,8 +33,9 @@ process.env.PLATFORM_ADMIN_USERNAME = process.env.PLATFORM_ADMIN_USERNAME || 'su
 process.env.PLATFORM_ADMIN_PASSWORD = process.env.PLATFORM_ADMIN_PASSWORD || 'StrongPlatformPass!B43';
 
 const { createMigrationPool, assertAppRuntimeNoBypassRls, withTenantTx } = require('../helpers/dbHarness');
+const { hashPassword } = require('../../password');
 const serverMod = require('../../server');
-const { parseMoneyNumber } = require('../../modules/aiMenuImporter');
+const { parseGia } = require('../../modules/aiMenuImporter');
 
 let migPool;
 let baseUrl = '';
@@ -64,6 +65,13 @@ describe('Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Platform
         migPool = createMigrationPool();
         await assertAppRuntimeNoBypassRls(serverMod.pool);
         await serverMod.runStartupBootstrap();
+        const adminHash = await hashPassword(process.env.PLATFORM_ADMIN_PASSWORD);
+        await migPool.query(
+            `INSERT INTO public.Platform_Admins (Username, FullName, PasswordHash, Role, IsActive)
+             VALUES ($1, 'Platform Admin B43', $2, 'SUPER_ADMIN', TRUE)
+             ON CONFLICT (Username) DO UPDATE SET PasswordHash = EXCLUDED.PasswordHash, IsActive = TRUE`,
+            [String(process.env.PLATFORM_ADMIN_USERNAME).toLowerCase(), adminHash]
+        );
         await new Promise((resolve, reject) => {
             serverMod.server.once('error', reject);
             serverMod.server.listen(0, '127.0.0.1', resolve);
@@ -103,6 +111,7 @@ describe('Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Platform
         const blockedChain = await api('POST', '/api/saas/register', {
             body: {
                 tenQuan: 'Chain Attempt',
+                tenChuQuan: 'Chủ Quán B43',
                 slug: `${slug}-c`,
                 tenDangNhap: `adm_${slug}`,
                 matKhau: 'StrongPass!123',
@@ -114,21 +123,22 @@ describe('Batch 4.3 Integration — SaaS Onboarding, AI Menu Importer & Platform
         const okReg = await api('POST', '/api/saas/register', {
             body: {
                 tenQuan: `Cafe ${slug}`,
+                tenChuQuan: 'Chủ Quán B43',
                 slug,
                 tenDangNhap: `adm_${slug}`,
                 matKhau: 'StrongPass!123',
                 goiCuoc: 'FREE',
             },
         });
-        assert.equal(okReg.status, 201);
+        assert.equal(okReg.status, 201, JSON.stringify(okReg.json));
         assert.ok(okReg.json.tenantId);
         createdTenants.push(okReg.json.tenantId);
     });
 
-    it('AI Menu Importer: parseMoneyNumber xử lý chuẩn 45.000 -> 45000 và giữ 0đ', () => {
-        assert.equal(parseMoneyNumber('45.000đ'), 45000);
-        assert.equal(parseMoneyNumber('0đ'), 0);
-        assert.equal(parseMoneyNumber('35,000 VND'), 35000);
+    it('AI Menu Importer: parseGia xử lý chuẩn 45.000 -> 45000 và giữ 0đ', () => {
+        assert.equal(parseGia('45.000đ'), 45000);
+        assert.equal(parseGia('0đ'), 0);
+        assert.equal(parseGia('35,000 VND'), 35000);
     });
 
     it('Platform Admin Console: đăng nhập chuẩn + từ chối mật khẩu mặc định + phân trang /platform/tenants', async () => {

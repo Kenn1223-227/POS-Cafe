@@ -57,8 +57,8 @@ describe(
             migrationPool = createMigrationPool();
             await assertAppRuntimeNoBypassRls(runtimePool);
 
-            // 1. Xác nhận migration 034 đã được áp dụng trong schema_migrations
-            const migRes = await runtimePool.query(
+            // 1. Xác nhận migration 034 đã được áp dụng trong schema_migrations (dùng migrationPool, không dùng app_runtime)
+            const migRes = await migrationPool.query(
                 `SELECT version FROM public.schema_migrations WHERE version = '034'`
             );
             assert.equal(migRes.rows.length, 1, 'Migration 034 chưa có trong public.schema_migrations');

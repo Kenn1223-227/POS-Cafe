@@ -324,7 +324,7 @@ describe(
                     netReceived: 1380000,
                 }),
             });
-            assert.equal(setRes.status, 201);
+            assert.equal(setRes.status, 201, `aggregator-settlements failed: ${await setRes.clone().text()}`);
             const { settlement } = await setRes.json();
             assert.equal(Number(settlement.commission_fee), 500000);
             assert.equal(Number(settlement.net_expected), 1400000);
@@ -342,7 +342,7 @@ describe(
                     dueDate: '2026-07-01',
                 }),
             });
-            assert.equal(invRes.status, 201);
+            assert.equal(invRes.status, 201, `supplier-ap create failed: ${await invRes.clone().text()}`);
             const { invoice } = await invRes.json();
             assert.equal(invoice.status, 'OPEN');
 
@@ -351,7 +351,7 @@ describe(
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
                 body: JSON.stringify({ amount: 400000, note: 'Đợt 1' }),
             });
-            assert.equal(pay1.status, 201);
+            assert.equal(pay1.status, 201, `supplier-ap pay1 failed: ${await pay1.clone().text()}`);
             assert.equal((await pay1.json()).invoice.status, 'PARTIAL');
 
             const pay2 = await fetch(`${baseUrl}/api/finance/supplier-ap/${invoice.id}/payments`, {
@@ -359,7 +359,7 @@ describe(
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
                 body: JSON.stringify({ amount: 600000, note: 'Tất toán' }),
             });
-            assert.equal(pay2.status, 201);
+            assert.equal(pay2.status, 201, `supplier-ap pay2 failed: ${await pay2.clone().text()}`);
             const pay2Body = await pay2.json();
             assert.equal(pay2Body.invoice.status, 'PAID');
             assert.equal(Number(pay2Body.invoice.paid_amount), 1000000);
@@ -387,7 +387,7 @@ describe(
             const resolved = await resolveRes.json();
             assert.equal(resolved.effectivePrice, 52000);
 
-            // Seed 2 khách hàng: 1 khách chưa opt-in (false), 1 khách đã opt-in (true)
+            // Seed 2 khách hàng: 1 khách chưa opt-in (false), 1 khách đã opt-in (true + customer_consent_logs theo FS-115)
             const khNo = `KH_NO_${suffix.slice(-5)}`;
             const khYes = `KH_YES_${suffix.slice(-5)}`;
             await withTenantTx(runtimePool, tenantA, async (client) => {
@@ -397,14 +397,22 @@ describe(
                             ($2, 'Khách Đã OptIn',    '0901000002', TRUE,  $3)`,
                     [khNo, khYes, tenantA]
                 );
+                await client.query(
+                    `INSERT INTO public.customer_consent_logs (tenant_id, ma_kh, phone, channel, purpose, granted)
+                     VALUES ($1, $2, '0901000002', 'POS_COUNTER', 'ZNS_RECEIPT', TRUE)`,
+                    [tenantA, khYes]
+                );
             });
 
+            // [FS-115] Khách chưa có consent trong customer_consent_logs phải bị chặn 403 ZNS_CONSENT_REQUIRED ngay lúc enqueue
             const enq1 = await fetch(`${baseUrl}/api/zns/outbox`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
                 body: JSON.stringify({ maKh: khNo, phone: '0901000001', templateId: 'TPL_01', purpose: 'ZNS_RECEIPT' }),
             });
-            assert.equal(enq1.status, 201);
+            assert.equal(enq1.status, 403);
+            const enq1Body = await enq1.json();
+            assert.equal(enq1Body.code, 'ZNS_CONSENT_REQUIRED');
 
             const enq2 = await fetch(`${baseUrl}/api/zns/outbox`, {
                 method: 'POST',
@@ -420,11 +428,10 @@ describe(
             });
             assert.equal(procRes.status, 200);
             const procBody = await procRes.json();
-            assert.equal(procBody.skippedNoConsent, 1);
+            assert.equal(procBody.skippedNoConsent, 0);
             assert.equal(procBody.sent, 1);
 
             const byKh = new Map(procBody.results.map((r) => [r.ma_kh, r.status]));
-            assert.equal(byKh.get(khNo), 'SKIPPED_NO_CONSENT');
             assert.equal(byKh.get(khYes), 'SENT');
         });
 
