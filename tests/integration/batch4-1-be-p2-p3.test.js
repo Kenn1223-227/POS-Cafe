@@ -48,7 +48,8 @@ const serverMod = require('../../server');
 const redisCluster = require('../../modules/redisCluster');
 const { enqueueZnsMessage } = require('../../modules/priceBookAndZnsService');
 const { kiemTraCanhBaoTanSuatGianLan } = require('../../modules/fraudAlertService');
-const { ghiAuditLog } = require('../../src/core/auditAndSecurity');
+const { createCoreRuntime } = require('../../src/core/auditAndSecurity');
+const { ghiAuditLog } = createCoreRuntime({ pool: serverMod.pool });
 
 const SUFFIX = `${Date.now().toString(36).toUpperCase()}`;
 const TENANT_ID = `T_B41_${SUFFIX}`;
@@ -236,11 +237,16 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
         assert.equal(pre1.json.soLanIn, 0);
 
         // 2. Thanh toán hóa đơn
-        const payRes = await api('POST', `/api/order/${maHoaDon}/thanhtoan`, {
+        const payRes = await api('POST', '/api/order/thanhtoan', {
             token: cashierToken,
-            body: { phuongThucTT: 'TIEN_MAT', tienKhachDua: 50000 },
+            body: {
+                maHoaDon,
+                phuongThucTT: 'TIEN_MAT',
+                tienKhachDua: 50000,
+                expectedVersion: Number(createRes.json.hoaDon?.version || 1),
+            },
         });
-        assert.equal(payRes.status, 200);
+        assert.equal(payRes.status, 200, JSON.stringify(payRes.json));
 
         // 3. In hóa đơn thanh toán lần 1 -> KHÔNG bị chặn 403 REPRINT_FORBIDDEN dù trước đó đã in tạm tính!
         const rec1 = await api('POST', `/api/order/${maHoaDon}/print-token`, { token: cashierToken, body: {} });
@@ -284,7 +290,9 @@ describe('Batch 4.1 — Real Execution Integration Suite (18 fixes)', () => {
         assert.equal(foundOpen.tongTamTinh, 80000);
 
         // FS-136: Hủy món HELD không ghi ITEM_VOID vào kds_event_log
-        const heldItem = oRes.json.hoaDon.chiTiet.find((c) => c.fireStatus === 'HELD');
+        const orderItems = oRes.json.hoaDon?.danhSachMon || oRes.json.danhSachMon;
+        assert.ok(Array.isArray(orderItems), `Thiếu danhSachMon trong response tạo đơn: ${JSON.stringify(oRes.json)}`);
+        const heldItem = orderItems.find((c) => c.fireStatus === 'HELD');
         assert.ok(heldItem);
         const voidHeld = await api('POST', '/api/order/huy-mon', {
             token: adminToken,
