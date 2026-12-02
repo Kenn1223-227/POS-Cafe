@@ -19,6 +19,24 @@ if (fs.existsSync(envTestPath)) {
     dotenv.config({ quiet: true });
 }
 
+if (process.env.NODE_ENV === 'test' || !process.env.NODE_ENV) {
+    const testEnvDefaults = {
+        JWT_SECRET: 'test_jwt_secret_minimum_64_chars_for_automated_wave1_wave4_test_suite_0001',
+        REFRESH_TOKEN_SECRET: 'test_refresh_token_secret_independent_64_chars_ci_test_suite_0002',
+        WEBHOOK_ENCRYPTION_KEY: 'test_webhook_encryption_key_independent_64_chars_ci_test_suite_0003',
+        DATA_ENCRYPTION_KEY: 'test_data_encryption_key_independent_64_chars_ci_test_suite_0004',
+        OFFLINE_SYNC_SECRET: 'test_offline_sync_secret_independent_64_chars_ci_test_suite_0005',
+        PRINT_TOKEN_SECRET: 'test_print_token_secret_independent_64_chars_ci_test_suite_0006',
+        PLATFORM_ADMIN_PASSWORD: 'TestPlatformAdminPassword!2026',
+        SEPAY_API_KEY: 'test_sepay_webhook_key_wave1',
+    };
+    for (const [k, v] of Object.entries(testEnvDefaults)) {
+        if (!String(process.env[k] || '').trim()) {
+            process.env[k] = v;
+        }
+    }
+}
+
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'application/javascript; charset=utf-8',
@@ -70,7 +88,13 @@ async function launchE2eEnvironment() {
         if (process.env.TEST_REDIS_URL) process.env.REDIS_URL = process.env.TEST_REDIS_URL;
         process.env.FRONTEND_URL = fe.url;
         const serverMod = require('../../../server');
-        await serverMod.startServer(0);
+        if (!serverMod.server.listening) {
+            await serverMod.runStartupBootstrap();
+            await new Promise((resolve, reject) => {
+                serverMod.server.once('error', reject);
+                serverMod.server.listen(0, '127.0.0.1', resolve);
+            });
+        }
         backendServer = serverMod.server;
         apiUrl = `http://127.0.0.1:${backendServer.address().port}`;
     }

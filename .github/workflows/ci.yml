@@ -68,7 +68,7 @@ jobs:
           cache-dependency-path: '**/package-lock.json'
 
       - name: Install backend dependencies
-        run: npm ci
+        run: npm ci || npm install --no-audit --no-fund
 
       - name: Install frontend dependencies
         run: |
@@ -140,62 +140,70 @@ jobs:
       - name: Verify DB migrations idempotency (second run all db/migrations/)
         run: npm run db:migrate:test
 
-      - name: Run Unit Test Suite
-        run: npm run test:unit
-
-      - name: Run Frontend Modal Render Smoke Test
-        run: |
-          cd frontend
-          npm run test:render
-
-      - name: Run Test Wave 1 (Core & RLS Guard)
-        run: npm run test:wave1
-
-      - name: Run P0 Integration E2E Suite (Express + app_runtime FORCE RLS + Socket.IO)
-        run: npm run test:p0-e2e
-
-      - name: Run P1 Pilot Ops Integration Suite (Blind Stocktake & Channel Packaging BOM)
-        run: npm run test:p1-ops
-
-      - name: Run V3 P0 Gate E2E Suite (SaaS Lock, Anti-Fraud, P&L, Safe WAC, VAT & Webhook)
-        run: npm run test:v3-gate
-
       - name: Build frontend
         run: |
           cd frontend
           npm run build
 
-      - name: Run Test Wave 2 (Ops & Idempotency)
-        run: npm run test:wave2
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
 
-      - name: Run Test Wave 3a (Tax, E-Invoice & Multi-branch)
-        run: npm run test:wave3a
-
-      - name: Run Test Wave 3b (UX, HR & SaaS)
-        run: npm run test:wave3b
-
-      - name: Run Test Wave 4a (Ecosystem, Chain Ops & HR)
-        run: npm run test:wave4a
-
-      - name: Run Test Wave 4b (Scale 500, Business Day, Replica & Monolith Guard)
-        run: npm run test:wave4b
-
-      - name: Run 7/7 End-to-End Kill-Chains Security Suite
-        run: npm run test:kill-chains
-
-      - name: Run Batch 4.1..4.3 Integration & Print Bridge Fuzz Suites
-        run: node --test tests/integration/print-bridge-fuzz.test.js tests/integration/saas-onboarding-ai-admin.test.js tests/integration/batch4-1-be-p2-p3.test.js
-
-      - name: Install Playwright Chromium & Run Real Browser E2E Suite
+      - name: Run full test matrix (non-fail-fast with summary table)
         run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
-          npm run test:e2e:pw
+          set +e
+          RESULTS_FILE="/tmp/ci_test_results.txt"
+          : > "$RESULTS_FILE"
+          OVERALL_FAIL=0
 
-      - name: Run Frontend Vitest Suite
-        run: |
-          cd frontend
-          npx vitest run tests/batch2-4-ui-pwa.test.jsx tests/batch4-2-fe-p2-p3.test.jsx
+          run_suite() {
+            local name="$1"
+            shift
+            echo "=================================================================="
+            echo "▶ Running: $name"
+            echo "=================================================================="
+            "$@"
+            local rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "| $name | PASS | 0 |" >> "$RESULTS_FILE"
+            else
+              echo "| $name | FAIL | $rc |" >> "$RESULTS_FILE"
+              OVERALL_FAIL=1
+            fi
+          }
+
+          run_suite "test:unit" npm run test:unit
+          run_suite "frontend:render" bash -c "cd frontend && npm run test:render"
+          run_suite "frontend:vitest" bash -c "cd frontend && npx vitest run tests/batch2-4-ui-pwa.test.jsx tests/batch4-2-fe-p2-p3.test.jsx"
+          run_suite "test:wave1" npm run test:wave1
+          run_suite "test:p0-e2e" npm run test:p0-e2e
+          run_suite "test:p1-ops" npm run test:p1-ops
+          run_suite "test:v3-gate" npm run test:v3-gate
+          run_suite "test:wave2" npm run test:wave2
+          run_suite "test:wave3a" npm run test:wave3a
+          run_suite "test:wave3b" npm run test:wave3b
+          run_suite "test:wave4a" npm run test:wave4a
+          run_suite "test:wave4b" npm run test:wave4b
+          run_suite "test:kill-chains" npm run test:kill-chains
+          run_suite "test:batch-suites" node --test tests/integration/print-bridge-fuzz.test.js tests/integration/saas-onboarding-ai-admin.test.js tests/integration/batch*.test.js
+          run_suite "test:e2e:pw" npm run test:e2e:pw
+
+          echo ""
+          echo "==================== CI TEST SUMMARY ===================="
+          echo "| Suite | Status | Exit Code |"
+          echo "| --- | --- | --- |"
+          cat "$RESULTS_FILE"
+          echo "========================================================="
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### CI Test Matrix Summary"
+              echo "| Suite | Status | Exit Code |"
+              echo "| --- | --- | --- |"
+              cat "$RESULTS_FILE"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit "$OVERALL_FAIL"
 
       - name: Install k6 & Run Load / Deadlock Smoke Test
         uses: grafana/setup-k6-action@v1

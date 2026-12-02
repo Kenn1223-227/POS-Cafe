@@ -77,8 +77,8 @@ async function api(method, urlPath, { token = null, body = undefined, headers = 
 describe('7/7 End-to-End Kill-Chains Automated Verification', () => {
     before(async () => {
         migPool = createMigrationPool();
-        await assertAppRuntimeNoBypassRls(migPool);
         appPool = new Pool({ connectionString: RUNTIME_DB_URL });
+        await assertAppRuntimeNoBypassRls(appPool);
 
         const pwHash = await hashPassword(PASS);
         await withTenantTx(migPool, T_KC, async (c) => {
@@ -100,7 +100,11 @@ describe('7/7 End-to-End Kill-Chains Automated Verification', () => {
             );
         });
 
-        await serverMod.startServer(0);
+        await serverMod.runStartupBootstrap();
+        await new Promise((resolve, reject) => {
+            serverMod.server.once('error', reject);
+            serverMod.server.listen(0, '127.0.0.1', resolve);
+        });
         baseUrl = `http://127.0.0.1:${serverMod.server.address().port}`;
 
         const aRes = await api('POST', '/api/auth/login', {
