@@ -33,7 +33,11 @@ describe('Wave 1 Integration — QA-06 & QA-07 (VietQR fn_resolve_invoice_for_we
         await withTenantTx(runtimePool, tenantA, async (client) => {
             await client.query(
                 `INSERT INTO HoaDon (MaHoaDon, TenantId, TrangThaiTT, lifecycle_status, TongTienThanhToan)
-                 VALUES ($1, $2, 0, 'VOIDED', 75000)`,
+                 VALUES ($1, $2, 0, 'OPEN', 75000)`,
+                [hdVoidId, tenantA]
+            );
+            await client.query(
+                `UPDATE HoaDon SET lifecycle_status = 'VOIDED' WHERE MaHoaDon = $1 AND TenantId = $2`,
                 [hdVoidId, tenantA]
             );
         });

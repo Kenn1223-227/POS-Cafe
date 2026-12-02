@@ -59,8 +59,12 @@ describe('Wave 1 Integration — QA-03, QA-04, QA-05 (Dual FSM, Optimistic Locki
         await withTenantTx(runtimePool, tenantA, async (client) => {
             await client.query(
                 `INSERT INTO HoaDon (MaHoaDon, TenantId, TrangThaiTT, lifecycle_status)
-                 VALUES ($1, $2, 0, 'VOIDED'), ($3, $2, 1, 'PAID')`,
+                 VALUES ($1, $2, 0, 'OPEN'), ($3, $2, 1, 'PAID')`,
                 [hdVoidId, tenantA, hdPaidId]
+            );
+            await client.query(
+                `UPDATE HoaDon SET lifecycle_status = 'VOIDED' WHERE MaHoaDon = $1 AND TenantId = $2`,
+                [hdVoidId, tenantA]
             );
         });
 
