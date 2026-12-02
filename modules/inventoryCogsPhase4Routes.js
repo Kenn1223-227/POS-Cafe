@@ -1067,10 +1067,9 @@ function registerInventoryCogsPhase4Routes(app, deps) {
                     const st = stockMap.get(row.manl);
                     if (!st) continue;
                     const tonTruocHienTai = lam3(st.soLuongTon);
-                    const targetActual =
-                        row.tonsau !== null && row.tonsau !== undefined
-                            ? lam3(row.tonsau)
-                            : lam3(Number(row.tontruoc ?? tonTruocHienTai) + Number(row.soluong || 0));
+                    // Phiếu PENDING_APPROVAL lưu tonSau = systemNow để chưa đổi tồn trước khi duyệt;
+                    // tồn thực tế mục tiêu khi duyệt là tontruoc + soluong (= adjustedActual lúc kiểm kê).
+                    const targetActual = lam3(Number(row.tontruoc ?? tonTruocHienTai) + Number(row.soluong || 0));
                     const nextQty = Math.max(0, targetActual);
                     if (!ALLOW_NEGATIVE_STOCK && nextQty < 0) {
                         throw new LoiNghiepVu(409, `Tồn kho "${st.tenNL}" sau kiểm kê không được âm!`, { code: 'INSUFFICIENT_STOCK' });
