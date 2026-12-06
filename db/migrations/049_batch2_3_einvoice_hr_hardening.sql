@@ -90,6 +90,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_einvoices_original_per_order
 -- ---------------------------------------------------------------------------
 -- 3. FS-030: Vá fn_public_request_einvoice chặn VOIDED/CANCELLED/MERGED/REFUNDED & giữ ISSUING
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_public_request_einvoice(TEXT, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_public_request_einvoice(
     p_lookup_code        TEXT,
     p_buyer_tax_code     TEXT,
@@ -291,6 +292,7 @@ ALTER TABLE public.chamcong
 -- 5. FS-029: RPC SECURITY DEFINER đọc provider fallback từ public.tenants cho app_runtime
 --    (giữ nguyên REVOKE SELECT trên public.tenants đối với app_runtime)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_get_tenant_einvoice_provider(VARCHAR);
 CREATE OR REPLACE FUNCTION public.fn_get_tenant_einvoice_provider(p_tenantid VARCHAR)
 RETURNS VARCHAR
 LANGUAGE plpgsql

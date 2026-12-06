@@ -38,7 +38,6 @@ import VoidItemModal from './components/VoidItemModal'
 import SplitBillModal from './components/SplitBillModal'
 import VietQrBankModal from './components/VietQrBankModal'
 import EcosystemPosDrawer from './components/EcosystemPosDrawer'
-import TrialBanner from '../../components/TrialBanner'
 import { checkBridgeHealth } from '../../utils/printBridge'
 import { formatVND } from '../../utils/format'
 import { newIdempotencyKey } from '../../utils/idempotency'
@@ -114,6 +113,7 @@ export default function PosPage() {
   const [pickingProduct, setPickingProduct] = useState(null)
   const [editingCartTarget, setEditingCartTarget] = useState(null) // { idx, item, product }
   const [concurrencyBanner, setConcurrencyBanner] = useState(null)
+  const [pinChallenge, setPinChallenge] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [paying, setPaying] = useState(false)
   const [firingCourse, setFiringCourse] = useState(false)
@@ -239,15 +239,23 @@ export default function PosPage() {
     }
   }, [])
 
-  const currentTenantId = String(user?.tenantId || 'DEFAULT')
+  const currentTenantId = String(user?.tenantId || '').trim()
 
   const refreshOutboxList = useCallback(async () => {
+    if (!currentTenantId) {
+      setOutboxJobs([])
+      return []
+    }
     const jobs = await getAllOutboxJobs(currentTenantId)
     setOutboxJobs(jobs)
     return jobs
   }, [currentTenantId])
 
   const refreshFailedPrintCount = useCallback(async () => {
+    if (!currentTenantId) {
+      setFailedPrintCount(0)
+      return 0
+    }
     const jobs = await getAllPersistentPrintJobs(currentTenantId)
     const failed = jobs.filter((j) => j.status === 'FAILED').length
     setFailedPrintCount(failed)
@@ -256,6 +264,7 @@ export default function PosPage() {
 
   const loadPosData = useCallback(async () => {
     const hydrateFromCache = async () => {
+      if (!currentTenantId) return
       const { data, updatedAt } = await loadCatalogSnapshot(
         ['tables', 'menu', 'toppings', 'shift', 'openInvoices', 'promotions'],
         currentTenantId
@@ -312,11 +321,7 @@ export default function PosPage() {
         }))
       }
       const openArr = Array.isArray(openList) ? openList : []
-      const onlineHeldArr = Array.isArray(luuTamList)
-        ? luuTamList
-        : Array.isArray(luuTamList?.danhSach)
-        ? luuTamList.danhSach
-        : []
+      const onlineHeldArr = Array.isArray(luuTamList) ? luuTamList : Array.isArray(luuTamList?.danhSach) ? luuTamList.danhSach : []
       setTables(banList)
       setMenu(menuList)
       setToppings(toppingList)
@@ -325,18 +330,20 @@ export default function PosPage() {
       setOnlineHeldOrders(onlineHeldArr)
       setCacheUpdatedAt(new Date().toISOString())
       // Lưu bản sao mới nhất xuống IndexedDB (Menu, Bàn, Ca, Khuyến mãi & Khách hàng — cô lập theo TenantId) để bán xuyên suốt khi đứt mạng
-      void saveCatalogSnapshot(
-        {
-          tables: banList,
-          menu: menuList,
-          toppings: toppingList,
-          shift,
-          openInvoices: openArr,
-          ...(promoSnap ? { promotions: promoSnap } : {}),
-          ...(Array.isArray(cachedCustomers) ? { customers: cachedCustomers } : {}),
-        },
-        currentTenantId
-      )
+      if (currentTenantId) {
+        void saveCatalogSnapshot(
+          {
+            tables: banList,
+            menu: menuList,
+            toppings: toppingList,
+            shift,
+            openInvoices: openArr,
+            ...(promoSnap ? { promotions: promoSnap } : {}),
+            ...(Array.isArray(cachedCustomers) ? { customers: cachedCustomers } : {}),
+          },
+          currentTenantId
+        )
+      }
     } catch (err) {
       if (isNetworkError(err)) {
         setIsOnline(false)
@@ -357,16 +364,14 @@ export default function PosPage() {
         orderService.getLuuTam().catch(() => []),
       ])
       const openArr = Array.isArray(openList) ? openList : []
-      const onlineHeldArr = Array.isArray(luuTamRes)
-        ? luuTamRes
-        : Array.isArray(luuTamRes?.danhSach)
-        ? luuTamRes.danhSach
-        : []
+      const onlineHeldArr = Array.isArray(luuTamRes) ? luuTamRes : Array.isArray(luuTamRes?.danhSach) ? luuTamRes.danhSach : []
       setTables(banList)
       setCurrentShift(shift)
       setOpenInvoices(openArr)
       setOnlineHeldOrders(onlineHeldArr)
-      void saveCatalogSnapshot({ tables: banList, shift, openInvoices: openArr }, currentTenantId)
+      if (currentTenantId) {
+        void saveCatalogSnapshot({ tables: banList, shift, openInvoices: openArr }, currentTenantId)
+      }
     } catch (err) {
       if (isNetworkError(err)) setIsOnline(false)
     }
@@ -374,6 +379,7 @@ export default function PosPage() {
 
   const triggerOutboxSync = useCallback(
     async (includeFailed = false) => {
+      if (!currentTenantId) return
       if (typeof navigator !== 'undefined' && !navigator.onLine) return
       setSyncingOutbox(true)
       try {
@@ -445,7 +451,7 @@ export default function PosPage() {
 
     // Quét định kỳ 30s nếu còn đơn Pending khi có mạng
     const syncTimer = setInterval(() => {
-      if (navigator.onLine) {
+      if (currentTenantId && navigator.onLine) {
         void getAllOutboxJobs(currentTenantId).then((jobs) => {
           setOutboxJobs(jobs)
           if (jobs.some((j) => j.status === 'PENDING')) {
@@ -758,8 +764,73 @@ export default function PosPage() {
 
   // [Wave 2 — P0-06] Cô lập giỏ hàng & đơn lưu tạm theo tenantId khi đổi tài khoản quán trên cùng thiết bị
   useEffect(() => {
-    usePosStore.getState().syncTenantStorage(currentTenantId)
+    if (currentTenantId) {
+      usePosStore.getState().syncTenantStorage(currentTenantId)
+    }
   }, [currentTenantId])
+
+  const isConcurrentModifiedErr = (err) => {
+    const status = err?.response?.status
+    const code = String(err?.response?.data?.maLoi || err?.response?.data?.code || '').toUpperCase()
+    return status === 409 && code === 'ORDER_CONCURRENT_MODIFIED'
+  }
+
+  const isManagerPinRequiredErr = (err) => {
+    if (err?.response?.status !== 403) return false
+    const maLoi = String(err?.response?.data?.maLoi || '').toUpperCase()
+    const code = String(err?.response?.data?.code || '').toUpperCase()
+    return (
+      maLoi === 'CAN_PIN_QUAN_LY' ||
+      code === 'CAN_PIN_QUAN_LY' ||
+      code === 'PREBILL_DISCOUNT_FORBIDDEN' ||
+      code === 'COMP_DISCOUNT_FORBIDDEN' ||
+      code === 'PREBILL_SWAP_FORBIDDEN'
+    )
+  }
+
+  const resolveExpectedVersion = useCallback(
+    async (invoice) => {
+      if (!invoice?.maHoaDon) return null
+      if (invoice.version !== undefined && invoice.version !== null && Number(invoice.version) > 0) {
+        return Number(invoice.version)
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return null
+      try {
+        const fresh = await orderService.getById(invoice.maHoaDon)
+        if (fresh) {
+          setActiveInvoice(fresh)
+          if (fresh.version !== undefined && fresh.version !== null && Number(fresh.version) > 0) {
+            return Number(fresh.version)
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return null
+    },
+    [setActiveInvoice]
+  )
+
+  const handleConcurrentModified = useCallback(
+    async (err, fallbackLabel = '') => {
+      const latest = err?.response?.data?.hoaDonMoiNhat
+      if (latest) {
+        if (latest.maBan && selectedTable?.maBan !== latest.maBan) {
+          const targetBan = tables.find((t) => t.maBan === latest.maBan)
+          if (targetBan) setSelectedTable({ ...targetBan, trangThai: Number(targetBan.trangThai) || 2 })
+        }
+        if (Number(latest.trangThaiTT) === 0) setActiveInvoice(latest)
+        else setActiveInvoice(null)
+      }
+      const bannerMsg =
+        err?.response?.data?.message ||
+        `${fallbackLabel || 'Hóa đơn'} vừa được thiết bị khác cập nhật — vui lòng kiểm tra lại!`
+      setConcurrencyBanner(bannerMsg)
+      toast.error(bannerMsg, { duration: 6000 })
+      await loadLiveOperations()
+    },
+    [loadLiveOperations, selectedTable?.maBan, setActiveInvoice, setSelectedTable, tables]
+  )
 
   const handleOpenDongCa = async () => {
     setPreCloseWarning(null)
@@ -909,8 +980,17 @@ export default function PosPage() {
     submitLockRef.current = true
     setSubmitting(true)
     const basePayload = buildOrderPayload()
+    let resolvedVersion = basePayload.expectedVersion ?? null
+    if (
+      activeInvoice?.maHoaDon &&
+      (resolvedVersion === null || resolvedVersion === undefined) &&
+      (typeof navigator === 'undefined' || navigator.onLine)
+    ) {
+      resolvedVersion = await resolveExpectedVersion(activeInvoice)
+    }
     const payload = {
       ...basePayload,
+      ...(resolvedVersion !== null && resolvedVersion !== undefined ? { expectedVersion: resolvedVersion } : {}),
       ...(submitOpts?.choThanhToanTruoc ? { choThanhToanTruoc: true } : {}),
       ...(submitOpts?.phuongThucDuKien ? { phuongThucDuKien: submitOpts.phuongThucDuKien } : {}),
     }
@@ -947,12 +1027,7 @@ export default function PosPage() {
       printReceiptK80(job.localInvoice, { laDonOffline: true, thuNgan: user?.tenNV || '', tenQuan: user?.tenQuan || '' })
     }
 
-    try {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enqueueLocally()
-        return true
-      }
-      const res = await orderService.create(payload, idemKey, { silent: true })
+    const finalizeCreatedOrder = async (res) => {
       orderKeyRef.current = null
       const sttStr = Number(res.hoaDon?.soThuTuNgay) > 0 ? ` • Số #${String(res.hoaDon.soThuTuNgay).padStart(2, '0')}` : ''
       toast.success(`${res.message || `Đã tạo order #${res.maHoaDon}`}${sttStr}`)
@@ -966,12 +1041,46 @@ export default function PosPage() {
       setSoTheRung('')
       setActiveInvoice(res.hoaDon)
       await loadPosData()
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enqueueLocally()
+        return true
+      }
+      const res = await orderService.create(payload, idemKey, { silent: true })
+      await finalizeCreatedOrder(res)
       return true
     } catch (err) {
       if (isNetworkError(err)) {
         setIsOnline(false)
         await enqueueLocally()
         return true
+      }
+      if (isConcurrentModifiedErr(err)) {
+        await handleConcurrentModified(
+          err,
+          selectedTable?.tenBan || (activeInvoice?.maHoaDon ? `HĐ #${activeInvoice.maHoaDon}` : '')
+        )
+        return false
+      }
+      if (isManagerPinRequiredErr(err)) {
+        setPinChallenge({
+          title: '🔒 Yêu cầu PIN Quản lý',
+          message: err.response?.data?.message || 'Tặng món / chiết khấu yêu cầu mã PIN Quản lý (4–6 số):',
+          onSubmitPin: async (pin) => {
+            const res = await orderService.create(
+              { ...payload, managerPin: pin },
+              newIdempotencyKey(),
+              { silent: true }
+            )
+            await finalizeCreatedOrder(res)
+          },
+        })
+        return false
+      }
+      if (err?.response?.status === 428 && activeInvoice?.maHoaDon) {
+        await resolveExpectedVersion({ ...activeInvoice, version: null })
       }
       toast.error(err.response?.data?.message || 'Không thể tạo order!')
       return false
@@ -983,6 +1092,8 @@ export default function PosPage() {
     cart,
     currentShift,
     buildOrderPayload,
+    activeInvoice,
+    resolveExpectedVersion,
     selectedTable,
     customer,
     currentTenantId,
@@ -993,6 +1104,7 @@ export default function PosPage() {
     user?.tenQuan,
     setActiveInvoice,
     loadPosData,
+    handleConcurrentModified,
   ])
 
   // [P0] Thanh toán nhanh 1 chạm cho Counter / Mang đi (hỗ trợ Offline Outbox Queue!)
@@ -1154,13 +1266,19 @@ export default function PosPage() {
       try {
         // [P0 FIX] Nếu đang có hóa đơn mở -> khóa/lưu trực tiếp xuống HoaDon trên DB để VietQR Webhook khớp 100%!
         if (activeInvoice?.maHoaDon) {
-          const res = await orderService.apUuDai(activeInvoice.maHoaDon, {
-            maKhuyenMai,
-            diemSuDung,
-            maKH: maKH || customer?.maKH || null,
-            tuDongHappyHour: true,
-            goBo: false,
-          })
+          const expectedVersion = await resolveExpectedVersion(activeInvoice)
+          const res = await orderService.apUuDai(
+            activeInvoice.maHoaDon,
+            {
+              maKhuyenMai,
+              diemSuDung,
+              maKH: maKH || customer?.maKH || null,
+              tuDongHappyHour: true,
+              goBo: false,
+              expectedVersion,
+            },
+            { silent: true }
+          )
           if (res.hoaDon) setActiveInvoice(res.hoaDon)
           setPromoPreview(null)
           toast.success(res.message || 'Đã áp ưu đãi lên hóa đơn!')
@@ -1182,12 +1300,36 @@ export default function PosPage() {
         if (isNetworkError(err)) {
           setIsOnline(false)
           applyOfflinePreview()
+        } else if (isConcurrentModifiedErr(err)) {
+          await handleConcurrentModified(err, `HĐ #${activeInvoice?.maHoaDon}`)
+        } else if (isManagerPinRequiredErr(err) && activeInvoice?.maHoaDon) {
+          const targetInvoiceId = activeInvoice.maHoaDon
+          setPinChallenge({
+            title: '🔒 Yêu cầu PIN Quản lý (Pre-bill)',
+            message: err.response?.data?.message || 'Hóa đơn đã in tạm tính — cần mã PIN Quản lý để áp ưu đãi:',
+            onSubmitPin: async (pin) => {
+              const latestVersion = await resolveExpectedVersion(activeInvoice)
+              const res = await orderService.apUuDai(targetInvoiceId, {
+                maKhuyenMai,
+                diemSuDung,
+                maKH: maKH || customer?.maKH || null,
+                tuDongHappyHour: true,
+                goBo: false,
+                expectedVersion: latestVersion,
+                managerPin: pin,
+              })
+              if (res.hoaDon) setActiveInvoice(res.hoaDon)
+              setPromoPreview(null)
+              toast.success(res.message || 'Đã áp ưu đãi lên hóa đơn!')
+            },
+          })
         } else {
+          if (err?.response?.data?.message) toast.error(err.response.data.message)
           setPromoPreview(null)
         }
       }
     },
-    [activeInvoice, customer, setActiveInvoice, cachedPromotions]
+    [activeInvoice, customer, setActiveInvoice, cachedPromotions, resolveExpectedVersion, handleConcurrentModified]
   )
 
   const handleClearPromo = useCallback(async () => {
@@ -1197,17 +1339,48 @@ export default function PosPage() {
       Number(activeInvoice.daThanhToan || 0) === 0
     ) {
       try {
-        const res = await orderService.apUuDai(activeInvoice.maHoaDon, { goBo: true })
+        const expectedVersion = await resolveExpectedVersion(activeInvoice)
+        const res = await orderService.apUuDai(
+          activeInvoice.maHoaDon,
+          { goBo: true, expectedVersion },
+          { silent: true }
+        )
         if (res.hoaDon) setActiveInvoice(res.hoaDon)
         toast.success(res.message || 'Đã gỡ ưu đãi khỏi hóa đơn!')
-      } catch {
-        // Interceptor xử lý
+      } catch (err) {
+        if (isConcurrentModifiedErr(err)) {
+          await handleConcurrentModified(err, `HĐ #${activeInvoice.maHoaDon}`)
+          return
+        }
+        if (isManagerPinRequiredErr(err)) {
+          const targetInvoiceId = activeInvoice.maHoaDon
+          setPinChallenge({
+            title: '🔒 Yêu cầu PIN Quản lý (Pre-bill)',
+            message: err.response?.data?.message || 'Hóa đơn đã in tạm tính — cần mã PIN Quản lý để gỡ ưu đãi:',
+            onSubmitPin: async (pin) => {
+              const latestVersion = await resolveExpectedVersion(activeInvoice)
+              const res = await orderService.apUuDai(targetInvoiceId, {
+                goBo: true,
+                expectedVersion: latestVersion,
+                managerPin: pin,
+              })
+              if (res.hoaDon) setActiveInvoice(res.hoaDon)
+              setPromoCodeInput('')
+              setDiemSuDungInput('')
+              setPromoPreview(null)
+              toast.success(res.message || 'Đã gỡ ưu đãi khỏi hóa đơn!')
+            },
+          })
+          return
+        }
+        if (err?.response?.data?.message) toast.error(err.response.data.message)
+        return
       }
     }
     setPromoCodeInput('')
     setDiemSuDungInput('')
     setPromoPreview(null)
-  }, [activeInvoice, setActiveInvoice])
+  }, [activeInvoice, setActiveInvoice, resolveExpectedVersion, handleConcurrentModified])
 
   const handlePayInvoice = async ({
     maHoaDon,
@@ -1313,7 +1486,9 @@ export default function PosPage() {
         }
         setActiveInvoice(null)
         setCustomer(null)
-        handleClearPromo()
+        setPromoCodeInput('')
+        setDiemSuDungInput('')
+        setPromoPreview(null)
         await loadPosData()
         if (selectedTable) setSelectedTable({ ...selectedTable, trangThai: 3 })
       } else {
@@ -1325,15 +1500,11 @@ export default function PosPage() {
       if (isNetworkError(err)) {
         setIsOnline(false)
         await enqueuePayLocally()
-      } else if (err?.response?.status === 409 && err?.response?.data?.maLoi === 'ORDER_CONCURRENT_MODIFIED') {
-        const latest = err.response.data?.hoaDonMoiNhat
-        if (latest) setActiveInvoice(latest)
-        const bannerMsg =
-          err.response.data?.message ||
-          `${selectedTable?.tenBan || `HĐ #${maHoaDon}`} vừa được thiết bị khác cập nhật thêm món — vui lòng kiểm tra lại tổng tiền mới trước khi thu!`
-        setConcurrencyBanner(bannerMsg)
-        toast.error(bannerMsg, { duration: 6000 })
-        await loadLiveOperations()
+      } else if (isConcurrentModifiedErr(err)) {
+        await handleConcurrentModified(
+          err,
+          selectedTable?.tenBan || `HĐ #${maHoaDon}`
+        )
       } else {
         toast.error(err?.response?.data?.message || 'Không thể thanh toán hóa đơn!')
       }
@@ -1400,20 +1571,46 @@ export default function PosPage() {
     }
     setVoidSubmitting(true)
     try {
+      const expectedVersion = await resolveExpectedVersion(activeInvoice)
       const res = await orderService.huyMon({
         maCTHD: voidTarget.maCTHD,
         lyDo: voidReason.trim(),
         hoanKho: !daPha,
         managerPin: canPin ? voidPin.trim() : null,
         maNVDuyet: canPin && voidApproverId ? voidApproverId : null,
-        expectedVersion: activeInvoice?.version || 1,
+        expectedVersion,
       })
       toast.success(res.message)
       setActiveInvoice(res.hoaDon)
       setVoidTarget(null)
       await loadLiveOperations()
-    } catch {
-      // Interceptor xử lý
+    } catch (err) {
+      if (isConcurrentModifiedErr(err)) {
+        setVoidTarget(null)
+        await handleConcurrentModified(err, `HĐ #${activeInvoice?.maHoaDon}`)
+      } else if (isManagerPinRequiredErr(err)) {
+        const capturedTarget = voidTarget
+        const capturedReason = voidReason.trim()
+        setPinChallenge({
+          title: '🔒 Yêu cầu PIN Quản lý để Hủy món',
+          message: err.response?.data?.message || 'Hủy món yêu cầu mã PIN Quản lý (4–6 số):',
+          onSubmitPin: async (pin) => {
+            const latestVersion = await resolveExpectedVersion(activeInvoice)
+            const res = await orderService.huyMon({
+              maCTHD: capturedTarget.maCTHD,
+              lyDo: capturedReason,
+              hoanKho: capturedTarget.trangThaiPhaChe === 'ChoPhaChe',
+              managerPin: pin,
+              maNVDuyet: voidApproverId || null,
+              expectedVersion: latestVersion,
+            })
+            toast.success(res.message)
+            setActiveInvoice(res.hoaDon)
+            setVoidTarget(null)
+            await loadLiveOperations()
+          },
+        })
+      }
     } finally {
       setVoidSubmitting(false)
     }
@@ -1424,6 +1621,28 @@ export default function PosPage() {
     setSplitQtyMap({})
     setSplitDestTable('')
     setShowSplitModal(true)
+  }
+
+  const runSplitOrderRequest = async (payload, onSuccess) => {
+    setSplitSubmitting(true)
+    try {
+      const expectedVersion = await resolveExpectedVersion(activeInvoice)
+      const res = await orderService.tachDon({ ...payload, expectedVersion })
+      toast.success(res.message)
+      if (onSuccess) onSuccess(res)
+      else {
+        if (res.hoaDon) setActiveInvoice(res.hoaDon)
+        setShowSplitModal(false)
+      }
+      await loadLiveOperations()
+    } catch (err) {
+      if (isConcurrentModifiedErr(err)) {
+        setShowSplitModal(false)
+        await handleConcurrentModified(err, `HĐ #${activeInvoice?.maHoaDon}`)
+      }
+    } finally {
+      setSplitSubmitting(false)
+    }
   }
 
   const handleConfirmSplitBill = async (e) => {
@@ -1438,73 +1657,31 @@ export default function PosPage() {
     const destObj = splitDestTable ? tables.find((t) => t.maBan === splitDestTable) : null
     const mode = destObj && Number(destObj.trangThai) === 2 ? 'TRANSFER_TO_TABLE' : 'NEW_INVOICE'
 
-    setSplitSubmitting(true)
-    try {
-      const res = await orderService.tachDon({
+    await runSplitOrderRequest(
+      {
         maHoaDon: activeInvoice.maHoaDon,
         splitItems,
         toMaBan: splitDestTable || null,
         mode,
-        expectedVersion: activeInvoice?.version || 1,
-      })
-      toast.success(res.message)
-      setShowSplitModal(false)
-      if (res.hoaDonMoi) {
-        if (splitDestTable) {
-          setSelectedTable(destObj ? { ...destObj, trangThai: 2 } : null)
-        } else {
-          setSelectedTable(null)
+      },
+      (res) => {
+        setShowSplitModal(false)
+        if (res.hoaDonMoi) {
+          setSelectedTable(splitDestTable && destObj ? { ...destObj, trangThai: 2 } : null)
+          setActiveInvoice(res.hoaDonMoi)
         }
-        setActiveInvoice(res.hoaDonMoi)
       }
-      await loadLiveOperations()
-    } catch {
-      // Interceptor xử lý
-    } finally {
-      setSplitSubmitting(false)
-    }
+    )
   }
 
   const handleConfirmSplitEqual = async (soNguoi) => {
     if (!activeInvoice) return
-    setSplitSubmitting(true)
-    try {
-      const res = await orderService.tachDon({
-        maHoaDon: activeInvoice.maHoaDon,
-        mode: 'SPLIT_EQUAL',
-        soNguoi,
-        expectedVersion: activeInvoice.version,
-      })
-      toast.success(res.message)
-      if (res.hoaDon) setActiveInvoice(res.hoaDon)
-      setShowSplitModal(false)
-      await loadLiveOperations()
-    } catch {
-      // Interceptor xử lý
-    } finally {
-      setSplitSubmitting(false)
-    }
+    await runSplitOrderRequest({ maHoaDon: activeInvoice.maHoaDon, mode: 'SPLIT_EQUAL', soNguoi })
   }
 
   const handleConfirmSplitAmount = async (shares) => {
     if (!activeInvoice) return
-    setSplitSubmitting(true)
-    try {
-      const res = await orderService.tachDon({
-        maHoaDon: activeInvoice.maHoaDon,
-        mode: 'SPLIT_AMOUNT',
-        shares,
-        expectedVersion: activeInvoice.version,
-      })
-      toast.success(res.message)
-      if (res.hoaDon) setActiveInvoice(res.hoaDon)
-      setShowSplitModal(false)
-      await loadLiveOperations()
-    } catch {
-      // Interceptor xử lý
-    } finally {
-      setSplitSubmitting(false)
-    }
+    await runSplitOrderRequest({ maHoaDon: activeInvoice.maHoaDon, mode: 'SPLIT_AMOUNT', shares })
   }
 
   const handleFireCourse = async (maHoaDon) => {
@@ -1569,6 +1746,7 @@ export default function PosPage() {
       showPinSwitchModal ||
       showEcosystemDrawer ||
       reprintPrompt ||
+      pinChallenge ||
       pickingCombo
   )
 
@@ -2152,6 +2330,7 @@ export default function PosPage() {
               onSelectTable={handleSelectTable}
               onRefresh={loadPosData}
               userRole={user?.vaiTro}
+              onConcurrentModified={handleConcurrentModified}
             />
           </PosErrorBoundary>
           <PosErrorBoundary section="Thực đơn (MenuGrid)">
@@ -2575,6 +2754,31 @@ export default function PosPage() {
             }
           } catch (retryErr) {
             toast.error(retryErr?.response?.data?.message || 'PIN Quản lý không hợp lệ — từ chối in lại!')
+          }
+        }}
+      />
+
+      <ConfirmPinModal
+        open={Boolean(pinChallenge)}
+        mode="pin"
+        showKeypad
+        title={pinChallenge?.title || '🔒 Yêu cầu PIN Quản lý'}
+        message={pinChallenge?.message || ''}
+        minLength={4}
+        confirmText="Xác nhận"
+        onCancel={() => setPinChallenge(null)}
+        onConfirm={async (pin) => {
+          const action = pinChallenge?.onSubmitPin
+          setPinChallenge(null)
+          if (!action) return
+          try {
+            await action(pin)
+          } catch (retryErr) {
+            if (isConcurrentModifiedErr(retryErr)) {
+              await handleConcurrentModified(retryErr, `HĐ #${activeInvoice?.maHoaDon}`)
+            } else {
+              toast.error(retryErr?.response?.data?.message || 'Xác thực PIN Quản lý thất bại!')
+            }
           }
         }}
       />

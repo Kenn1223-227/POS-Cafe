@@ -28,7 +28,7 @@ BEGIN
             ALTER COLUMN firestatus TYPE VARCHAR(24);
     ELSE
         ALTER TABLE public.chitiethoadon
-            ADD COLUMN firestatus VARCHAR(24) NOT NULL DEFAULT 'FIRED';
+            ADD COLUMN IF NOT EXISTS firestatus VARCHAR(24) NOT NULL DEFAULT 'FIRED';
     END IF;
 END $$;
 

@@ -105,6 +105,7 @@ CREATE POLICY tenant_isolation_policy ON public.tenant_expansion_requests
 -- 5. Các hàm SECURITY DEFINER phạm vi hẹp hỗ trợ Tách Định Danh & Login Activity dưới Fail-Closed RLS
 
 -- 5a. Tra cứu thông tin công khai của quán theo slug / mã tiền tố / tenantId cho đường dẫn /login?shop=...
+DROP FUNCTION IF EXISTS public.fn_lookup_tenant_public(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_tenant_public(p_shop TEXT)
 RETURNS TABLE (
     TenantId  VARCHAR,
@@ -134,6 +135,7 @@ $$;
 -- 5b. Định tuyến đăng nhập V2:
 --     - Có p_shop: tìm nhân viên đúng trong quán đó (theo username / email / SĐT)
 --     - Không có p_shop: ưu tiên Email / SĐT duy nhất toàn hệ thống, fallback username (trả tối đa 5 dòng để backend nhận biết trùng username giữa nhiều quán)
+DROP FUNCTION IF EXISTS public.fn_lookup_login_user_v2(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_login_user_v2(
     p_identifier TEXT,
     p_shop       TEXT DEFAULT NULL
@@ -273,6 +275,7 @@ END;
 $$;
 
 -- 5c. Kiểm tra trùng username TRONG PHẠM VI 1 QUÁN (Tenant-scoped)
+DROP FUNCTION IF EXISTS public.fn_tenant_username_exists(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_tenant_username_exists(p_tenant_id TEXT, p_username TEXT)
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -288,6 +291,7 @@ AS $$
 $$;
 
 -- 5d. Kiểm tra trùng Email hoặc Số điện thoại toàn hệ thống (dùng cho Đăng ký quán & Tạo nhân viên)
+DROP FUNCTION IF EXISTS public.fn_contact_exists(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_contact_exists(p_email TEXT DEFAULT NULL, p_phone TEXT DEFAULT NULL)
 RETURNS TABLE (email_exists BOOLEAN, phone_exists BOOLEAN)
 LANGUAGE sql
@@ -313,6 +317,7 @@ AS $$
 $$;
 
 -- 5e. Cập nhật LastLoginAt cho Nhân viên & Tenant phục vụ Tenant Health Score / Churn Radar
+DROP FUNCTION IF EXISTS public.fn_touch_login_activity(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_touch_login_activity(p_manv TEXT, p_tenant_id TEXT)
 RETURNS VOID
 LANGUAGE plpgsql

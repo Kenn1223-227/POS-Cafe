@@ -5,9 +5,19 @@ export const nhanSuService = {
   phanCaCuaToi: async (ngayLam) => {
     try {
       const d = await axiosClient.get('/nhansu/phancacuatoi', { params: { ngayLam }, silent: true })
-      return d.danhSachPhanCa.map((r) => ({
-        maPhanCa: r.maphanca, maCa: r.maca, tenCa: r.tenca,
-        gioBatDau: r.giobatdau, gioKetThuc: r.gioketthuc, ngayLam: r.ngaylam, trangThai: r.trangthai,
+      const list = Array.isArray(d?.danhSachPhanCa)
+        ? d.danhSachPhanCa
+        : Array.isArray(d)
+        ? d
+        : []
+      return list.filter((r) => r && typeof r === 'object').map((r) => ({
+        maPhanCa: r.maphanca ?? r.maPhanCa,
+        maCa: r.maca ?? r.maCa,
+        tenCa: r.tenca ?? r.tenCa,
+        gioBatDau: r.giobatdau ?? r.gioBatDau,
+        gioKetThuc: r.gioketthuc ?? r.gioKetThuc,
+        ngayLam: r.ngaylam ?? r.ngayLam,
+        trangThai: r.trangthai ?? r.trangThai,
       }))
     } catch (e) { if (e.response?.status === 404) return []; throw e }
   },
@@ -44,10 +54,17 @@ export const nhanSuService = {
 
   tinhLuong: async (params) => {
     const res = await axiosClient.get('/nhansu/tinhluong', { params })
-    const list = res.bangLuong || res.danhSachLuong || (Array.isArray(res) ? res : [])
+    const safeRes = res && typeof res === 'object' ? res : {}
+    const list = Array.isArray(safeRes.bangLuong)
+      ? safeRes.bangLuong
+      : Array.isArray(safeRes.danhSachLuong)
+      ? safeRes.danhSachLuong
+      : Array.isArray(res)
+      ? res
+      : []
     return {
-      ...res,
-      bangLuong: list.map((r) => ({
+      ...safeRes,
+      bangLuong: list.filter((r) => r && typeof r === 'object').map((r) => ({
         maNV: r.manv ?? r.maNV,
         tenNV: r.tennv ?? r.tenNV,
         soCaHoanThanh: Number(r.socahoanthanh ?? r.soCaHoanThanh ?? 0),

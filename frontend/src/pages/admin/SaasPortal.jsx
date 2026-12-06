@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { saasService } from '../../services/saasService'
-import { useAuthStore } from '../../store/authStore'
+import { useAuthStore, getOfflineSyncProof } from '../../store/authStore'
 import { formatVND, formatDateTime, formatNumber } from '../../utils/format'
 import ConfirmPinModal from '../../components/ConfirmPinModal'
 import axiosClient from '../../api/axiosClient'
@@ -70,10 +70,16 @@ const PLAN_CARDS = [
 const FEATURE_ITEMS = [
   { key: 'offline_pwa', label: 'Offline-First PWA', desc: 'Bán hàng liên tục khi mất mạng & tự đồng bộ', minPlan: 'STARTER' },
   { key: 'ai_menu_importer', label: 'AI Menu Importer', desc: 'Nhập thực đơn tự động từ ảnh chụp / Zalo / CSV', minPlan: 'STARTER' },
+  { key: 'receipt_watermark', invert: true, label: 'Hóa đơn K80 sạch (Không Watermark)', desc: 'Bỏ dòng chân trang quảng cáo QR CafePOS trên bill in', minPlan: 'STARTER' },
   { key: 'inventory_bom', label: 'Kho BOM, Sub-Recipes & BCG', desc: 'Trừ kho theo Size/Topping, kiểm kho 60s & Ma trận BCG', minPlan: 'PRO' },
   { key: 'vietqr_webhook', label: 'VietQR Auto Webhook', desc: 'Tự động chốt đơn & đọc tiền khi SePay/PayOS báo có', minPlan: 'PRO' },
   { key: 'audit_logs', label: 'Audit Logs & Telegram Anti-Fraud', desc: 'Nhật ký kiểm toán bất biến & cảnh báo gian lận tức thì', minPlan: 'PRO' },
-  { key: 'qr_order', label: 'QR Order tại bàn & CRM Loyalty', desc: 'Khách tự quét mã gọi món & tích điểm thành viên', minPlan: 'PRO' },
+  { key: 'qr_order', label: 'QR Order tại bàn', desc: 'Khách tự quét mã QR gọi món tại bàn & duyệt 1 chạm', minPlan: 'PRO' },
+  { key: 'crm_tiers', label: 'CRM Loyalty & Hạng thành viên', desc: 'Tích điểm đổi quà, ví khách hàng & Zalo ZNS', minPlan: 'PRO' },
+  { key: 'aggregator_hub', label: 'Aggregator Hub (Grab/Shopee/Be)', desc: 'Nhận & đồng bộ đơn từ các sàn giao đồ ăn về KDS', minPlan: 'PRO' },
+  { key: 'horizontal_fnb', label: 'Bida / Boardgame (Tính giờ)', desc: 'Tính tiền theo giờ chơi, mở/tạm dừng bàn & kết hợp đồ uống', minPlan: 'PRO' },
+  { key: 'ai_forecast_upsell', label: 'AI Dự báo & Smart Upsell', desc: 'Dự báo nhu cầu nguyên liệu & gợi ý bán kèm thông minh', minPlan: 'PRO' },
+  { key: 'einvoice', label: 'Hóa đơn điện tử (MTT)', desc: 'Phát hành hóa đơn điện tử kết nối máy tính tiền chuẩn CQT', minPlan: 'PRO' },
   { key: 'multi_branch', label: 'Chuỗi đa chi nhánh', desc: 'Menu tập trung, kho tổng & điều chuyển nhiều cơ sở', minPlan: 'CHAIN' },
 ]
 
@@ -140,13 +146,17 @@ export default function SaasPortal() {
       setInfo(my)
       // Đồng bộ lại gói cước, featureFlags & subscription vào authStore để toàn bộ UI cập nhật ngay
       if (my?.tenant && user) {
-        setAuth(token, {
-          ...user,
-          slug: my.tenant.slug || user.slug,
-          goiCuoc: my.tenant.goiCuoc,
-          featureFlags: my.tenant.featureFlags || user.featureFlags,
-          subscription: my.tenant.subscription || user.subscription,
-        })
+        setAuth(
+          token,
+          {
+            ...user,
+            slug: my.tenant.slug || user.slug,
+            goiCuoc: my.tenant.goiCuoc,
+            featureFlags: my.tenant.featureFlags || user.featureFlags,
+            subscription: my.tenant.subscription || user.subscription,
+          },
+          getOfflineSyncProof() || null
+        )
       }
     } catch {
       // Interceptor xử lý
@@ -168,7 +178,9 @@ export default function SaasPortal() {
       const res = await saasService.createBillingOrder({
         goiCuoc: planId,
         soThang: billingMonths,
-        ...(isChainPlan ? { soChiNhanh: safeBranches, extraBranches: Math.max(0, safeBranches - 3) } : { extraBranches: 0 }),
+        ...(isChainPlan
+          ? { branchCount: safeBranches, extraBranches: Math.max(0, safeBranches - 3) }
+          : { extraBranches: 0 }),
       })
       setActiveOrder(res.order)
       toast.success(res.message)
@@ -256,7 +268,7 @@ export default function SaasPortal() {
   const hasWatermark = Boolean(flags.receipt_watermark)
   const usedOrdersMonth = Number(usage.soDonThangNay || 0)
   const quotaPct = maxOrders > 0 ? Math.min(100, Math.round((usedOrdersMonth / maxOrders) * 100)) : 0
-  const isDefaultTenant = (tenant?.tenantId || user?.tenantId || 'DEFAULT') === 'DEFAULT'
+  const isDefaultTenant = (tenant?.tenantId || user?.tenantId || '') === 'DEFAULT'
   const checklist = info?.checklist || []
   const doneCount = checklist.filter((c) => c.done).length
   const progressPct = checklist.length ? Math.round((doneCount / checklist.length) * 100) : 0
@@ -438,7 +450,7 @@ export default function SaasPortal() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {FEATURE_ITEMS.map((item) => {
-            const enabled = flags[item.key] !== false
+            const enabled = item.invert ? flags[item.key] === false : flags[item.key] === true
             return (
               <div
                 key={item.key}

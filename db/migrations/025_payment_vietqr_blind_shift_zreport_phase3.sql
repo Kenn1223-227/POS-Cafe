@@ -200,6 +200,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_update_webhook_event_v2(BIGINT, VARCHAR, TEXT, VARCHAR, NUMERIC, VARCHAR);
 CREATE OR REPLACE FUNCTION public.fn_update_webhook_event_v2(
     p_event_id            BIGINT,
     p_trang_thai          VARCHAR,
@@ -223,6 +224,7 @@ AS $$
 $$;
 
 -- Tra cứu hóa đơn bất kể trạng thái (0 = Đang mở, 1 = Đã TT) để nhận diện chuẩn xác ca Chuyển trùng giây thu tiền mặt (ALREADY_PAID)
+DROP FUNCTION IF EXISTS public.fn_lookup_any_invoice_by_codes(TEXT[], TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_any_invoice_by_codes(
     p_codes TEXT[],
     p_tenant_id TEXT DEFAULT NULL

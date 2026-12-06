@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { PLAN_FEATURES, INDUSTRY_TEMPLATES } = require('./industryTemplates');
 const { parseMenuUniversal, chuanHoaDanhSachMon } = require('./aiMenuImporter');
 const { createRateLimitStore } = require('./redisCluster');
+const { taoOfflineSyncProof } = require('../src/core/auditAndSecurity');
 
 const REGISTER_RATE_LIMIT_MAX = 5;
 const REGISTER_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 giờ
@@ -808,10 +809,13 @@ function registerSaasRoutes(
                         req.ip || null,
                     ]
                 );
-                res.cookie('cafe_pos_rt', rawRefresh, {
+                const rawSameSite = String(process.env.COOKIE_SAMESITE ?? process.env.COOKIE_SAME_SITE ?? '').trim().toLowerCase();
+                const sameSite = rawSameSite === 'none' ? 'none' : rawSameSite === 'strict' ? 'strict' : 'lax';
+                const isSecureCookie = sameSite === 'none' || process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https';
+                res.cookie('pos_refresh_token', rawRefresh, {
                     httpOnly: true,
-                    sameSite: 'lax',
-                    secure: process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https',
+                    sameSite,
+                    secure: isSecureCookie,
                     path: '/api/auth',
                     maxAge: ttlDays * 86400 * 1000,
                 });
@@ -819,11 +823,18 @@ function registerSaasRoutes(
                 // Bỏ qua nếu môi trường DB test cũ chưa có fn_create_refresh_token
             }
 
+            const offlineSyncProof = taoOfflineSyncProof({
+                maNV: ketQua.maNVQuanLy,
+                tenantId,
+                branchId: ketQua.branchMainId,
+            });
+
             res.status(201).json({
                 message: isFreePlan
                     ? `Chào mừng "${cleanQuan}"! Gói FREE vĩnh viễn (350 đơn/tháng) đã sẵn sàng bán hàng ngay.`
                     : `Chào mừng "${cleanQuan}"! Bạn đang dùng thử miễn phí ${TRIAL_DAYS} ngày (đến ${new Date(trialEndsAt).toLocaleDateString('vi-VN')}).`,
                 token,
+                offlineSyncProof,
                 user: {
                     maNV: ketQua.maNVQuanLy,
                     tenNV: cleanChu,

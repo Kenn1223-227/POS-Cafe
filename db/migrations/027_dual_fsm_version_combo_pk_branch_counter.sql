@@ -231,6 +231,7 @@ CREATE POLICY tenant_isolation_branch_daily_counter ON public.branch_daily_count
 -- -----------------------------------------------------------------------------
 -- 5. SECURITY DEFINER fn_resolve_invoice_for_webhook (VietQR dưới FORCE RLS)
 -- -----------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_resolve_invoice_for_webhook(VARCHAR);
 CREATE OR REPLACE FUNCTION public.fn_resolve_invoice_for_webhook(p_mahoadon VARCHAR)
 RETURNS TABLE (
     tenant_id       VARCHAR,

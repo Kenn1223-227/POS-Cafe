@@ -7,8 +7,20 @@ export const saasService = {
 
   getMyTenant: () => axiosClient.get('/saas/tenant'),
 
-  createBillingOrder: ({ goiCuoc, soThang, extraBranches = 0 }) =>
-    axiosClient.post('/saas/billing/create-order', { goiCuoc, soThang, extraBranches }),
+  createBillingOrder: ({ goiCuoc, soThang, extraBranches = 0, branchCount, soChiNhanh }) => {
+    const resolvedBranchCount = branchCount !== undefined ? branchCount : soChiNhanh
+    const isChain = goiCuoc === 'CHAIN' || goiCuoc === 'ENTERPRISE'
+    return axiosClient.post('/saas/billing/create-order', {
+      goiCuoc,
+      soThang,
+      extraBranches,
+      ...(resolvedBranchCount !== undefined && resolvedBranchCount !== null
+        ? { branchCount: resolvedBranchCount }
+        : isChain
+        ? { branchCount: Math.max(3, 3 + Number(extraBranches || 0)) }
+        : {}),
+    })
+  },
 
   downgradeToFree: () => axiosClient.post('/saas/downgrade-free'),
 

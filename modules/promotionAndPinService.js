@@ -1005,8 +1005,11 @@ function registerPromotionAndPinRoutes(
             const nv = await pool.withTenant(tenantId, async (client) => {
                 const r = await client.query(
                     `SELECT nv.MaNV, nv.TenNV, nv.VaiTro, nv.PinHash, nv.TrangThaiLamViec,
+                            COALESCE(nv.token_version, 0) AS token_version,
+                            COALESCE(to_jsonb(nv)->>'branchid', '') AS branchid,
                             COALESCE((to_jsonb(nv)->'permissionsoverride')::jsonb, '{}'::jsonb) AS PermissionsOverride,
                             COALESCE(nv.TenantId, 'DEFAULT') AS TenantId,
+                            COALESCE(t.token_version, 1) AS tenant_token_version,
                             COALESCE(t.MaTienTo, 'DEF') AS MaTienTo,
                             COALESCE(t.TenQuan, 'Quán Cà Phê POS') AS TenQuan,
                             COALESCE(t.Slug, 'default-cafe') AS TenantSlug,
@@ -1049,6 +1052,7 @@ function registerPromotionAndPinRoutes(
             });
             const ent = await layEntitlementTenant(pool, tenantId);
 
+            const resolvedBranchId = String(nv.branchid || `${tenantId}_MAIN`).trim();
             const perms = nv.permissionsoverride && typeof nv.permissionsoverride === 'object' ? nv.permissionsoverride : {};
             const token = jwt.sign(
                 {
@@ -1056,6 +1060,9 @@ function registerPromotionAndPinRoutes(
                     vaiTro: Number(nv.vaitro),
                     permissionsOverride: perms,
                     tenantId,
+                    branchId: resolvedBranchId,
+                    tokenVersion: Number(nv.token_version || 1),
+                    tenantTokenVersion: Number(nv.tenant_token_version || 1),
                     maTienTo: nv.matiento || 'DEF',
                     tenQuan: nv.tenquan || 'Quán Cà Phê POS',
                     goiCuoc: ent.goiCuoc || nv.goicuoc || 'PRO',
@@ -1103,7 +1110,7 @@ function registerPromotionAndPinRoutes(
             const offlineSyncProof = taoOfflineSyncProof({
                 maNV: nv.manv,
                 tenantId,
-                branchId: `${tenantId}_MAIN`,
+                branchId: resolvedBranchId,
             });
 
             res.json({
@@ -1118,6 +1125,7 @@ function registerPromotionAndPinRoutes(
                     laCaTruong: Boolean(perms?.isShiftSupervisor),
                     permissionsOverride: perms,
                     tenantId,
+                    branchId: resolvedBranchId,
                     maTienTo: nv.matiento || 'DEF',
                     tenQuan: nv.tenquan || 'Quán Cà Phê POS',
                     tenantSlug: nv.tenantslug || null,

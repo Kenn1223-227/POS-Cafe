@@ -31,7 +31,7 @@ BEGIN
         END LOOP;
 
         ALTER TABLE public.hoadon
-            ADD CONSTRAINT chk_hoadon_trangthaitt CHECK (TrangThaiTT IN (0, 1, 2));
+            ADD CONSTRAINT chk_hoadon_trangthaitt CHECK (TrangThaiTT IN (-1, 0, 1, 2, 3));
     END IF;
 END $$;
 
@@ -81,7 +81,7 @@ BEGIN
 
         ALTER TABLE public.phieugiaodichkho
             ADD CONSTRAINT chk_phieugiaodichkho_loaigd
-            CHECK (LoaiGD IN (1, 2, 3, 4, 5, 6, 7, 8));
+            CHECK (LoaiGD IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
     END IF;
 END $$;
 

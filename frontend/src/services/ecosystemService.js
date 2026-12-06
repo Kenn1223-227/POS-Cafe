@@ -2,7 +2,7 @@ import axios from 'axios'
 import axiosClient from '../api/axiosClient'
 
 const publicHttp = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '/api',
+  baseURL: String(import.meta.env.VITE_API_URL || '/api').trim().replace(/\/+$/, '') || '/api',
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
 })

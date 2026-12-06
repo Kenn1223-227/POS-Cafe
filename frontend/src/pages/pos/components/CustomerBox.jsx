@@ -7,13 +7,17 @@ import { isNetworkError } from '../../../offline/syncEngine'
 
 const CustomerBox = memo(function CustomerBox({ customer, onSelectCustomer, inputRef }) {
   const user = useAuthStore((s) => s.user)
-  const tenantId = String(user?.tenantId || 'DEFAULT')
+  const tenantId = String(user?.tenantId || '').trim()
   const [soDienThoai, setSoDienThoai] = useState('')
   const [tenKH, setTenKH] = useState('')
   const [needRegister, setNeedRegister] = useState(false)
   const [loading, setLoading] = useState(false)
 
   const handleOfflineLookup = async (sdt) => {
+    if (!tenantId) {
+      toast.error('Thiếu thông tin quán (TenantId)!')
+      return false
+    }
     const matches = await searchCachedCustomers(tenantId, sdt)
     if (matches.length > 0) {
       const kh = matches[0]

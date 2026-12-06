@@ -7,11 +7,15 @@ import { silentRefreshAccessToken } from '../api/axiosClient'
 // Đếm số lượng subscriber đang mount để tránh 1 component unmount làm ngắt socket của component khác
 let activeSubscribers = 0
 
+const FATAL_SOCKET_ERR_RE = /bị khóa|ngừng làm việc|SUSPENDED|LOCKED|DISABLED|REVOKED/i
+const TOKEN_SOCKET_ERR_RE = /Token|Unauthorized|jwt|expired/i
+
 export function useSocketEvents(handlers, options = {}) {
   const ref = useRef(handlers)
   const optionsRef = useRef(options)
   const refreshLockRef = useRef(false)
   const user = useAuthStore((s) => s.user)
+  const token = useAuthStore((s) => s.token)
   const activeBranchId = getActiveBranchId(user)
   const subRole = options?.subscribe?.role
   const subStation = options?.subscribe?.station
@@ -99,8 +103,24 @@ export function useSocketEvents(handlers, options = {}) {
         }, 5000)
       }
     }
+    const expireSessionAndNotify = async (message) => {
+      if (message) toast.error(message)
+      await useAuthStore.getState().logout()
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('pos:auth-expired'))
+      }
+    }
+
     const onError = async (err) => {
-      if (!/Token|Unauthorized|jwt|expired/i.test(String(err?.message || ''))) return
+      const errMsg = String(err?.message || '')
+      const isFatal = FATAL_SOCKET_ERR_RE.test(errMsg)
+      const isTokenErr = TOKEN_SOCKET_ERR_RE.test(errMsg)
+      if (!isFatal && !isTokenErr) return
+      socket.disconnect()
+      if (isFatal) {
+        await expireSessionAndNotify(errMsg || 'Tài khoản hoặc cửa hàng đã bị khóa')
+        return
+      }
       if (refreshLockRef.current) return
       refreshLockRef.current = true
       try {
@@ -110,11 +130,7 @@ export function useSocketEvents(handlers, options = {}) {
           if (!socket.connected) socket.connect()
           return
         }
-        toast.error('Phiên đăng nhập đã hết hạn')
-        await useAuthStore.getState().logout()
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('pos:auth-expired'))
-        }
+        await expireSessionAndNotify('Phiên đăng nhập đã hết hạn')
       } finally {
         refreshLockRef.current = false
       }
@@ -123,7 +139,6 @@ export function useSocketEvents(handlers, options = {}) {
     socket.on('connect', onConnect)
     socket.on('disconnect', onDisconnect)
     socket.on('connect_error', onError)
-    if (!socket.connected) socket.connect()
 
     return () => {
       if (disconnectAlertTimer) clearTimeout(disconnectAlertTimer)
@@ -134,4 +149,14 @@ export function useSocketEvents(handlers, options = {}) {
       if (activeSubscribers === 0) socket.disconnect()
     }
   }, [])
+
+  // Chỉ kết nối socket sau khi đã có access token hợp lệ (chờ bootstrap/login hoàn tất)
+  useEffect(() => {
+    const socket = getSocket()
+    if (token) {
+      if (!socket.connected) socket.connect()
+    } else if (socket.connected) {
+      socket.disconnect()
+    }
+  }, [token])
 }

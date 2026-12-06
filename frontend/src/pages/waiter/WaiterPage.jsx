@@ -33,9 +33,17 @@ export default function WaiterPage() {
   const dongBo = useCallback(async () => {
     const stt = ++yeuCauRef.current
     try {
-      const ds = await orderService.getChoPhucVu({ silent: true })
+      const raw = await orderService.getChoPhucVu({ silent: true })
       if (stt < daApDungRef.current) return
       daApDungRef.current = stt
+
+      const ds = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.items)
+        ? raw.items
+        : Array.isArray(raw?.danhSach)
+        ? raw.danhSach
+        : []
 
       const ids = new Set(ds.map((m) => m.maCTHD))
       if (daThayRef.current) {
@@ -80,6 +88,20 @@ export default function WaiterPage() {
     }
   }, [dongBo])
 
+  const recentAllReadyRef = useRef(new Map())
+  const handleOrderAllReady = (info) => {
+    const key = String(info?.maHoaDon || info?.soThuTuHienThi || info?.tenBan || 'ready')
+    const now = Date.now()
+    const lastSeen = recentAllReadyRef.current.get(key) || 0
+    if (now - lastSeen < 2000) return
+    recentAllReadyRef.current.set(key, now)
+    toast.success(
+      `✅ ĐỦ 100% MÓN — ${info?.tenBan || `Đơn #${info?.soThuTuHienThi || info?.maHoaDon}`} sẵn sàng bưng!`,
+      { duration: 6000 }
+    )
+    dongBo()
+  }
+
   // Socket làm tín hiệu kéo lại dữ liệu mới nhất từ server (không cộng tay payload)
   useSocketEvents({
     connect: () => {
@@ -108,13 +130,8 @@ export default function WaiterPage() {
         toast(tamHet ? `🚫 Tạm hết tùy chọn: ${tenOption}` : `✅ Đã mở lại tùy chọn: ${tenOption}`)
       }
     },
-    ORDER_ALL_READY: (info) => {
-      toast.success(
-        `✅ ĐỦ 100% MÓN — ${info?.tenBan || `Đơn #${info?.soThuTuHienThi || info?.maHoaDon}`} sẵn sàng bưng!`,
-        { duration: 6000 }
-      )
-      dongBo()
-    },
+    ORDER_ALL_READY: handleOrderAllReady,
+    'expo:order_all_ready': handleOrderAllReady,
   }, {
     subscribe: {
       branchId: getActiveBranchId(user),
@@ -242,7 +259,7 @@ export default function WaiterPage() {
                       <p className="text-xl font-extrabold text-emerald-700">
                         Số lượng: ×{item.soLuong}
                       </p>
-                      {Boolean(item.isRemake || item.remakeOfCTHD) ? (
+                      {item.isRemake || item.remakeOfCTHD ? (
                         <span className="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-fuchsia-600 text-white">
                           ⚡ LÀM LẠI / REMAKE
                         </span>

@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { PLAN_FEATURES } = require('./industryTemplates');
 const { danhGiaTrangThaiGoi, SAAS_BANK_CONFIG, tinhTienGoi } = require('./saasRoutes');
+const { taoOfflineSyncProof } = require('../src/core/auditAndSecurity');
 
 const FEATURE_METADATA = {
     inventory_bom: {
@@ -453,14 +454,15 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
     try {
         await pool.query(`
             CREATE TABLE IF NOT EXISTS Platform_Admins (
-                Id           BIGSERIAL PRIMARY KEY,
-                Username     VARCHAR(64) NOT NULL UNIQUE,
-                FullName     VARCHAR(120) NOT NULL,
-                PasswordHash TEXT NOT NULL,
-                Role         VARCHAR(32) NOT NULL DEFAULT 'SUPER_ADMIN',
-                IsActive     BOOLEAN NOT NULL DEFAULT TRUE,
-                LastLoginAt  TIMESTAMPTZ,
-                CreatedAt    TIMESTAMPTZ NOT NULL DEFAULT now()
+                Id            BIGSERIAL PRIMARY KEY,
+                Username      VARCHAR(64) NOT NULL UNIQUE,
+                FullName      VARCHAR(120) NOT NULL,
+                PasswordHash  TEXT NOT NULL,
+                Role          VARCHAR(32) NOT NULL DEFAULT 'SUPER_ADMIN',
+                IsActive      BOOLEAN NOT NULL DEFAULT TRUE,
+                token_version INTEGER NOT NULL DEFAULT 0,
+                LastLoginAt   TIMESTAMPTZ,
+                CreatedAt     TIMESTAMPTZ NOT NULL DEFAULT now()
             )
         `);
         await pool.query(
@@ -470,8 +472,14 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
         const countRes = await pool.query('SELECT COUNT(*) AS c FROM Platform_Admins');
         if (Number(countRes.rows[0]?.c || 0) === 0) {
             const envPassword = String(process.env.PLATFORM_ADMIN_PASSWORD || '').trim();
-            if (!envPassword && process.env.NODE_ENV === 'production') {
+            if (!envPassword && String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production') {
                 throw new Error('SECURITY_CONFIG_ERROR: Bắt buộc cấu hình PLATFORM_ADMIN_PASSWORD trên môi trường Production!');
+            }
+            if (envPassword) {
+                const check = validatePlatformAdminPassword(envPassword);
+                if (!check.valid) {
+                    throw new Error(`SECURITY_CONFIG_ERROR: ${check.reason}`);
+                }
             }
             const username = String(process.env.PLATFORM_ADMIN_USERNAME || 'superadmin')
                 .trim()
@@ -481,8 +489,8 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
             const hash = await hashPassword(password);
 
             await pool.query(
-                `INSERT INTO Platform_Admins (Username, FullName, PasswordHash, Role, IsActive)
-                 VALUES ($1, $2, $3, 'SUPER_ADMIN', TRUE)
+                `INSERT INTO Platform_Admins (Username, FullName, PasswordHash, Role, IsActive, token_version)
+                 VALUES ($1, $2, $3, 'SUPER_ADMIN', TRUE, 0)
                  ON CONFLICT (Username) DO NOTHING`,
                 [username, fullName, hash]
             );
@@ -495,22 +503,35 @@ async function khoiTaoPlatformAdmins(pool, hashPassword) {
             }
         }
     } catch (error) {
+        if (String(error?.message || '').startsWith('SECURITY_CONFIG_ERROR:')) {
+            throw error;
+        }
         console.warn('⚠️ Không khởi tạo được bảng Platform_Admins:', error.message);
     }
 }
 
-const FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS = new Set(['SuperAdmin@2026', 'superadmin@2026']);
+const FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS = new Set([
+    'superadmin@2026',
+    'admin123',
+    'superadmin123',
+    'password123',
+    '12345678',
+]);
+
+function isForbiddenDefaultPlatformPassword(password) {
+    return FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS.has(String(password || '').trim().toLowerCase());
+}
 
 /**
  * Kiểm tra mật khẩu Platform Super Admin theo luật FS-011 (cấm mật khẩu mặc định, yêu cầu độ dài & độ mạnh).
  */
 function validatePlatformAdminPassword(password) {
     const raw = typeof password === 'string' ? password : '';
-    if (!raw || FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS.has(raw.trim())) {
+    if (!raw || isForbiddenDefaultPlatformPassword(raw)) {
         return { valid: false, reason: 'Không được sử dụng mật khẩu mặc định bị cấm (SuperAdmin@2026)!' };
     }
-    if (raw.length < 8 || raw.length > 128) {
-        return { valid: false, reason: 'Mật khẩu Platform Admin phải dài từ 8 đến 128 ký tự!' };
+    if (raw.length < 12 || raw.length > 128) {
+        return { valid: false, reason: 'Mật khẩu Platform Admin phải dài từ 12 đến 128 ký tự!' };
     }
     if (!/[A-Z]/.test(raw) || !/[a-z]/.test(raw) || !/\d/.test(raw) || !/[^A-Za-z0-9]/.test(raw)) {
         return {
@@ -578,10 +599,11 @@ function getPlatformCookieToken(req) {
 }
 
 function setPlatformAdminCookie(res, req, token, maxAgeSec = 8 * 3600) {
-    const rawSameSite = String(process.env.COOKIE_SAME_SITE || '').trim().toLowerCase();
+    const rawSameSite = String(process.env.COOKIE_SAMESITE ?? process.env.COOKIE_SAME_SITE ?? '').trim().toLowerCase();
     const sameSite = rawSameSite === 'none' ? 'None' : rawSameSite === 'strict' ? 'Strict' : 'Lax';
+    const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
     const isHttps = req?.secure || String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https';
-    const isSecure = sameSite === 'None' || process.env.NODE_ENV === 'production' || Boolean(isHttps);
+    const isSecure = sameSite === 'None' || isProd || Boolean(isHttps);
     const parts = [
         `platform_admin_token=${token ? encodeURIComponent(token) : ''}`,
         'HttpOnly',
@@ -595,9 +617,16 @@ function setPlatformAdminCookie(res, req, token, maxAgeSec = 8 * 3600) {
 
 function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
     return (req, res, next) => {
+        if (!pool) {
+            return res.status(503).json({
+                code: 'PLATFORM_DB_NOT_CONFIGURED',
+                message: 'PLATFORM_DATABASE_URL chưa được cấu hình cho môi trường Production!',
+            });
+        }
         const authHeader = req.headers['authorization'];
-        const bearerToken = authHeader && authHeader.split(' ')[1];
-        const token = getPlatformCookieToken(req) || bearerToken;
+        const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(\S+)/i) : null;
+        const bearerToken = bearerMatch ? bearerMatch[1] : null;
+        const token = bearerToken || getPlatformCookieToken(req);
         if (!token) {
             return res.status(401).json({ message: 'Vui lòng đăng nhập tài khoản Platform Super Admin!' });
         }
@@ -619,7 +648,7 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
                 if (!cached.active) {
                     return res.status(401).json({ message: 'Tài khoản Platform Admin đã bị vô hiệu hóa!' });
                 }
-                if (payload.tokenVersion !== undefined && Number(payload.tokenVersion) !== Number(cached.tokenVersion ?? 0)) {
+                if (Number(payload.tokenVersion ?? 0) !== Number(cached.tokenVersion ?? 0)) {
                     return res.status(401).json({ code: 'PLATFORM_TOKEN_REVOKED', message: 'Phiên Platform Admin đã bị thu hồi, vui lòng đăng nhập lại!' });
                 }
                 req.platformAdmin = {
@@ -650,7 +679,7 @@ function taoMiddlewarePlatformAdmin(pool, jwt, JWT_VERIFY_OPTIONS) {
                 if (!active) {
                     return res.status(401).json({ message: 'Tài khoản Platform Admin không tồn tại hoặc đã bị khóa!' });
                 }
-                if (payload.tokenVersion !== undefined && Number(payload.tokenVersion) !== tokenVersion) {
+                if (Number(payload.tokenVersion ?? 0) !== tokenVersion) {
                     return res.status(401).json({ code: 'PLATFORM_TOKEN_REVOKED', message: 'Phiên Platform Admin đã bị thu hồi, vui lòng đăng nhập lại!' });
                 }
                 req.platformAdmin = {
@@ -689,7 +718,8 @@ function registerPlatformAdminRoutes(
 ) {
     // [Batch 8.6 — Phương án A] Dùng platformPool tách biệt cho toàn bộ truy vấn/RPC Super Admin (sau Migration 039).
     // Không bao giờ chia sẻ adminPool này sang route nghiệp vụ tenant.
-    const adminPool = platformPool || pool;
+    const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+    const adminPool = platformPool || (isProd ? null : pool);
     const kiemTraPlatformAdmin = taoMiddlewarePlatformAdmin(adminPool, jwt, JWT_VERIFY_OPTIONS);
 
     // 1. Đăng nhập riêng cho Platform Super Admin (tách biệt 100% khỏi /api/auth/login của quán)
@@ -699,9 +729,15 @@ function registerPlatformAdminRoutes(
         if (!username || !password || username.length > 64 || password.length > 128) {
             return res.status(400).json({ message: 'Vui lòng nhập tên đăng nhập và mật khẩu Platform Admin!' });
         }
-        if (FORBIDDEN_DEFAULT_PLATFORM_PASSWORDS.has(password.trim())) {
+        if (isForbiddenDefaultPlatformPassword(password)) {
             ghiNhanDangNhapSai(req, `platform:${username}`);
             return res.status(401).json({ message: 'Sai tài khoản hoặc mật khẩu Platform Super Admin!' });
+        }
+        if (!adminPool) {
+            return res.status(503).json({
+                code: 'PLATFORM_DB_NOT_CONFIGURED',
+                message: 'PLATFORM_DATABASE_URL chưa được cấu hình cho môi trường Production!',
+            });
         }
 
         try {
@@ -758,7 +794,24 @@ function registerPlatformAdminRoutes(
         }
     });
 
-    app.post('/api/platform/auth/logout', (req, res) => {
+    app.post('/api/platform/auth/logout', async (req, res) => {
+        const authHeader = req.headers['authorization'];
+        const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(\S+)/i) : null;
+        const token = (bearerMatch && bearerMatch[1]) || getPlatformCookieToken(req);
+        if (token && adminPool) {
+            try {
+                const payload = jwt.verify(token, process.env.JWT_SECRET, JWT_VERIFY_OPTIONS);
+                if (payload?.type === 'PLATFORM_ADMIN' && payload?.adminId) {
+                    await adminPool.query(
+                        'UPDATE Platform_Admins SET token_version = COALESCE(token_version, 0) + 1 WHERE Id = $1',
+                        [Number(payload.adminId)]
+                    );
+                    platformAdminCache.delete(String(payload.adminId));
+                }
+            } catch {
+                // Token đã hết hạn/không hợp lệ vẫn cho clear cookie an toàn
+            }
+        }
         setPlatformAdminCookie(res, req, '', 0);
         res.json({ message: 'Đã đăng xuất Platform Super Admin!' });
     });
@@ -776,23 +829,50 @@ function registerPlatformAdminRoutes(
     app.put('/api/platform/auth/password', kiemTraPlatformAdmin, async (req, res) => {
         const currentPassword = String(req.body?.currentPassword || '');
         const newPassword = String(req.body?.newPassword || '');
-        if (newPassword.length < 8 || newPassword.length > 128) {
-            return res.status(400).json({ message: 'Mật khẩu mới của Platform Admin phải dài ít nhất 8 ký tự!' });
+        const pwdCheck = validatePlatformAdminPassword(newPassword);
+        if (!pwdCheck.valid) {
+            return res.status(400).json({ message: pwdCheck.reason });
+        }
+        if (newPassword === currentPassword) {
+            return res.status(400).json({ message: 'Mật khẩu mới phải khác mật khẩu hiện tại!' });
         }
         try {
-            const r = await adminPool.query('SELECT PasswordHash FROM Platform_Admins WHERE Id = $1', [
-                req.platformAdmin.adminId,
-            ]);
-            const { ok } = await verifyPassword(currentPassword, r.rows[0]?.passwordhash || null);
+            const r = await adminPool.query(
+                'SELECT Id, Username, FullName, Role, PasswordHash, COALESCE(token_version, 0) AS token_version FROM Platform_Admins WHERE Id = $1',
+                [req.platformAdmin.adminId]
+            );
+            const adminRow = r.rows[0];
+            const { ok } = await verifyPassword(currentPassword, adminRow?.passwordhash || null);
             if (!ok) {
                 return res.status(401).json({ message: 'Mật khẩu hiện tại không đúng!' });
             }
-            await adminPool.query(
-                'UPDATE Platform_Admins SET PasswordHash = $1, token_version = COALESCE(token_version, 0) + 1 WHERE Id = $2',
+            const updRes = await adminPool.query(
+                'UPDATE Platform_Admins SET PasswordHash = $1, token_version = COALESCE(token_version, 0) + 1 WHERE Id = $2 RETURNING Id, Username, FullName, Role, COALESCE(token_version, 1) AS token_version',
                 [await hashPassword(newPassword), req.platformAdmin.adminId]
             );
+            const updatedRow = updRes?.rows?.[0];
+            const nextTokenVersion = Number(
+                updatedRow?.token_version ?? (Number(adminRow?.token_version ?? 0) + 1)
+            );
             platformAdminCache.delete(String(req.platformAdmin.adminId));
-            res.json({ message: 'Đã đổi mật khẩu Platform Super Admin thành công!' });
+
+            const newToken = jwt.sign(
+                {
+                    type: 'PLATFORM_ADMIN',
+                    adminId: Number(updatedRow?.id ?? adminRow?.id ?? req.platformAdmin.adminId),
+                    username: updatedRow?.username ?? adminRow?.username ?? req.platformAdmin.username,
+                    fullName: updatedRow?.fullname ?? adminRow?.fullname ?? req.platformAdmin.fullName,
+                    role: updatedRow?.role ?? adminRow?.role ?? req.platformAdmin.role ?? 'SUPER_ADMIN',
+                    tokenVersion: nextTokenVersion,
+                },
+                process.env.JWT_SECRET,
+                { expiresIn: '8h' }
+            );
+            setPlatformAdminCookie(res, req, newToken, 8 * 3600);
+            res.json({
+                message: 'Đã đổi mật khẩu Platform Super Admin thành công!',
+                token: newToken,
+            });
         } catch (error) {
             guiLoi(res, error, 'Lỗi API Đổi mật khẩu Platform Admin:');
         }
@@ -921,11 +1001,25 @@ function registerPlatformAdminRoutes(
         const limit = Math.max(1, Math.min(200, Number(req.query.limit || 20)));
         const offset = (page - 1) * limit;
         const search = req.query?.q ? String(req.query.q).trim() : null;
+        const rawStatus = req.query?.status ? String(req.query.status).trim().toUpperCase() : '';
+        const statusFilter = rawStatus && rawStatus !== 'ALL' ? rawStatus : null;
         try {
-            const r = await adminPool.query(
-                'SELECT * FROM public.fn_platform_list_tenants($1, $2, $3)',
-                [search, limit, offset]
-            );
+            let r;
+            try {
+                r = await adminPool.query(
+                    'SELECT * FROM public.fn_platform_list_tenants($1, $2, $3, $4)',
+                    [search, limit, offset, statusFilter]
+                );
+            } catch (rpcErr) {
+                if (rpcErr && rpcErr.code === '42883') {
+                    r = await adminPool.query(
+                        'SELECT * FROM public.fn_platform_list_tenants($1, $2, $3)',
+                        [search, limit, offset]
+                    );
+                } else {
+                    throw rpcErr;
+                }
+            }
             const total = r.rows.length > 0 ? Number(r.rows[0].total_count || r.rows.length) : 0;
             const items = r.rows.map((row) => {
                 const sub = danhGiaTrangThaiGoi(row);
@@ -1022,6 +1116,20 @@ function registerPlatformAdminRoutes(
                             ? hopNhatFeatureFlags(nextPlan, null)
                             : hopNhatFeatureFlags(nextPlan, featureFlags || old.featureflags);
 
+                    if ((nextPlan === 'CHAIN' || nextPlan === 'ENTERPRISE') && req.body?.branchCount !== undefined) {
+                        const minBranches = Number(PLAN_FEATURES[nextPlan]?.minBranches || 3);
+                        const requestedBranches = Number(req.body.branchCount);
+                        if (!Number.isInteger(requestedBranches) || requestedBranches < minBranches) {
+                            await adminClient.query('ROLLBACK').catch(() => {});
+                            return res.status(400).json({
+                                code: 'CHAIN_MIN_BRANCHES_REQUIRED',
+                                minBranches,
+                                message: `Gói ${nextPlan} yêu cầu tối thiểu ${minBranches} chi nhánh!`,
+                            });
+                        }
+                        baseFlags.maxBranches = requestedBranches;
+                    }
+
                     let nextTrialEndsAt = old.trialendsat;
                     let nextSubEndsAt = old.subscriptionendsat;
                     const extraDays = parseInt(extendDays, 10) || 0;
@@ -1063,10 +1171,13 @@ function registerPlatformAdminRoutes(
                     );
 
                     if (isLockingTenant) {
+                        await adminClient.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
                         await adminClient.query(
                             `UPDATE Refresh_Tokens SET RevokedAt = now() WHERE TenantId = $1 AND RevokedAt IS NULL`,
                             [tenantId]
-                        ).catch(() => {});
+                        ).catch((err) => {
+                            console.warn('⚠️ Không thu hồi được Refresh_Tokens khi khóa tenant:', err?.message || err);
+                        });
                     }
 
                     await ghiAuditLog(adminClient, {
@@ -1262,15 +1373,36 @@ function registerPlatformAdminRoutes(
             }
             const t = row;
             const nv = { manv: row.manv, tennv: row.tennv, vaitro: row.vaitro };
+            const branchId = `${t.tenantid}_MAIN`;
             const subscription = danhGiaTrangThaiGoi(t);
             const featureFlags = hopNhatFeatureFlags(t.goicuoc, t.featureflags);
+            let staffTokenVersion = 1;
+            let tenantTokenVersion = 1;
+            try {
+                const verRes = await adminPool.query(
+                    `SELECT COALESCE(n.token_version, 0) AS staff_ver, COALESCE(t.token_version, 1) AS tenant_ver
+                       FROM NhanVien n
+                       JOIN Tenants t ON t.TenantId = COALESCE(n.TenantId, 'DEFAULT')
+                      WHERE n.MaNV = $1 AND COALESCE(n.TenantId, 'DEFAULT') = $2
+                      LIMIT 1`,
+                    [nv.manv, t.tenantid]
+                );
+                if (verRes.rows[0]) {
+                    staffTokenVersion = Math.max(1, Number(verRes.rows[0].staff_ver || 1));
+                    tenantTokenVersion = Math.max(1, Number(verRes.rows[0].tenant_ver || 1));
+                }
+            } catch {
+                // Giữ mặc định 1 trên schema test cũ
+            }
 
             const token = jwt.sign(
                 {
                     maNV: nv.manv,
                     vaiTro: 1,
                     tenantId: t.tenantid,
-                    branchId: `${t.tenantid}_MAIN`,
+                    branchId,
+                    tokenVersion: staffTokenVersion,
+                    tenantTokenVersion,
                     maTienTo: t.matiento || 'DEF',
                     tenQuan: t.tenquan,
                     goiCuoc: t.goicuoc || 'PRO',
@@ -1282,16 +1414,22 @@ function registerPlatformAdminRoutes(
                 process.env.JWT_SECRET,
                 { expiresIn: '15m' }
             );
+            const offlineSyncProof = taoOfflineSyncProof({
+                maNV: nv.manv,
+                tenantId: t.tenantid,
+                branchId,
+            });
 
             res.json({
                 message: `🕵️ Đã mở phiên hỗ trợ 15 phút cho "${t.tenquan}" (được ghi nhật ký kiểm toán).`,
                 token,
+                offlineSyncProof,
                 user: {
                     maNV: nv.manv,
                     tenNV: `${nv.tennv} [Hỗ trợ: ${req.platformAdmin.username}]`,
                     vaiTro: 1,
                     tenantId: t.tenantid,
-                    branchId: `${t.tenantid}_MAIN`,
+                    branchId,
                     maTienTo: t.matiento || 'DEF',
                     tenQuan: t.tenquan,
                     goiCuoc: t.goicuoc || 'PRO',
@@ -1316,8 +1454,13 @@ function registerPlatformAdminRoutes(
         }
         try {
             const tRes = await adminPool.query(
-                `SELECT TenantId, TenQuan, GoiCuoc, to_jsonb(Tenants)->>'ownercontact' AS owner_contact
-                   FROM Tenants WHERE TenantId = $1`,
+                `SELECT t.TenantId, t.TenQuan, t.GoiCuoc, t.FeatureFlags,
+                        to_jsonb(t)->>'ownercontact' AS owner_contact,
+                        COALESCE((
+                            SELECT COUNT(*)::int FROM public.ChiNhanh c
+                             WHERE c.TenantId = t.TenantId AND COALESCE(c.TrangThai, 'ACTIVE') <> 'DELETED'
+                        ), 1) AS active_branches
+                   FROM Tenants t WHERE t.TenantId = $1`,
                 [tenantId]
             );
             if (tRes.rows.length === 0) {
@@ -1334,21 +1477,30 @@ function registerPlatformAdminRoutes(
                     ? t.goicuoc
                     : 'PRO';
 
-            const calc = tinhTienGoi(targetPlan, soThang);
+            const planBranches = Number(t.featureflags?.maxBranches);
+            const activeBranches = Math.max(1, Number(t.active_branches || 1));
+            const branchCount = Math.max(3, activeBranches, Number.isFinite(planBranches) && planBranches > 0 ? planBranches : 3);
+            const calc = ['CHAIN', 'ENTERPRISE'].includes(targetPlan)
+                ? tinhTienGoi(targetPlan, soThang, { branchCount })
+                : tinhTienGoi(targetPlan, soThang);
             const maDonThanhToan = `SUB${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-            await pool.queryTenant(
-                tenantId,
-                `INSERT INTO Tenant_Billing_Orders (MaDonThanhToan, TenantId, GoiCuoc, SoThang, SoTien, TrangThai, PhuongThucTT, GhiChu)
-                 VALUES ($1, $2, $3, $4, $5, 'PENDING', 'VIETQR', $6)`,
-                [
-                    maDonThanhToan,
-                    tenantId,
-                    targetPlan,
-                    calc.months,
-                    calc.soTien,
-                    `Ưu đãi Churn Radar tạo bởi @${req.platformAdmin.username}`,
-                ]
-            );
+            const ghiChu = `Ưu đãi Churn Radar tạo bởi @${req.platformAdmin.username}`;
+            try {
+                await adminPool.query(
+                    'SELECT * FROM public.fn_platform_create_renewal_order($1, $2, $3, $4, $5, $6)',
+                    [maDonThanhToan, tenantId, targetPlan, calc.months, calc.soTien, ghiChu]
+                );
+            } catch (rpcErr) {
+                if (rpcErr && ['42883', '42P01'].includes(rpcErr.code)) {
+                    await adminPool.query(
+                        `INSERT INTO Tenant_Billing_Orders (MaDonThanhToan, TenantId, GoiCuoc, SoThang, SoTien, TrangThai, PhuongThucTT, GhiChu)
+                         VALUES ($1, $2, $3, $4, $5, 'PENDING', 'VIETQR', $6)`,
+                        [maDonThanhToan, tenantId, targetPlan, calc.months, calc.soTien, ghiChu]
+                    );
+                } else {
+                    throw rpcErr;
+                }
+            }
 
             const noiDungCK = `${maDonThanhToan} ${targetPlan} ${calc.months}T`;
             const vietQrUrl = `https://img.vietqr.io/image/${SAAS_BANK_CONFIG.bankId}-${SAAS_BANK_CONFIG.accountNo}-compact2.png?amount=${calc.soTien}&addInfo=${encodeURIComponent(noiDungCK)}&accountName=${encodeURIComponent(SAAS_BANK_CONFIG.accountName)}`;
@@ -1424,8 +1576,10 @@ module.exports = {
     taoMiddlewareTinhNang,
     taoMiddlewareHanMucDonThang,
     taoMiddlewarePlatformAdmin,
+    setPlatformAdminCookie,
     khoiTaoPlatformAdmins,
     validatePlatformAdminPassword,
+    isForbiddenDefaultPlatformPassword,
     syncPlatformAdminPasswordFromEnv,
     registerPlatformAdminRoutes,
 };

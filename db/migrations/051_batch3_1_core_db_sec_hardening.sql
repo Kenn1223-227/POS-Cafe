@@ -23,6 +23,7 @@ BEGIN;
 -- ---------------------------------------------------------------------------
 -- 1. FS-044: Cứng hóa fn_check_session_valid (fail-closed khi thiếu Tenant)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_check_session_valid(VARCHAR, VARCHAR);
 CREATE OR REPLACE FUNCTION public.fn_check_session_valid(
     p_manv     VARCHAR,
     p_tenantid VARCHAR
@@ -181,6 +182,7 @@ END $$;
 -- ---------------------------------------------------------------------------
 -- 3. FS-052: Vá fn_public_request_einvoice (cấm sửa bản ghi ISSUED + chặn hoàn tiền)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_public_request_einvoice(TEXT, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_public_request_einvoice(
     p_lookup_code        TEXT,
     p_buyer_tax_code     TEXT,
@@ -384,6 +386,7 @@ END $$;
 -- ---------------------------------------------------------------------------
 -- 5. FS-056: Tối ưu RPC Super Admin (029) & chuyển UNIQUE Email/SĐT theo Tenant
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_platform_overview_tenants();
 CREATE OR REPLACE FUNCTION public.fn_platform_overview_tenants()
 RETURNS TABLE (
     tenantid                  VARCHAR,
@@ -452,6 +455,7 @@ AS $$
       LEFT JOIN hd_agg ha ON ha.tenantid = t.TenantId;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_platform_list_tenants(INT);
 CREATE OR REPLACE FUNCTION public.fn_platform_list_tenants(p_limit INT DEFAULT 200)
 RETURNS TABLE (
     tenantid                  VARCHAR,

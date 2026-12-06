@@ -13,6 +13,7 @@ BEGIN;
 ALTER TABLE IF EXISTS public.tenants
     ADD COLUMN IF NOT EXISTS einvoice_provider VARCHAR(24);
 
+DROP FUNCTION IF EXISTS public.fn_public_request_einvoice(TEXT, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_public_request_einvoice(
     p_lookup_code        TEXT,
     p_buyer_tax_code     TEXT,

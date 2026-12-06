@@ -49,7 +49,7 @@ export default function OnboardingPage() {
         ...form,
         ...(refFromQr ? { referredBy: refFromQr } : {}),
       })
-      setAuth(res.token, res.user)
+      setAuth(res.token, res.user, res.offlineSyncProof || null)
       setCreatedInfo(res)
       setStep(3)
       toast.success(res.message || 'Khởi tạo quán thành công!')

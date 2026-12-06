@@ -21,6 +21,7 @@ BEGIN;
 -- 1. [P0] VÁ XUNG ĐỘT OVERLOAD fn_lookup_open_invoice_by_codes
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.fn_lookup_open_invoice_by_codes(text[]);
+DROP FUNCTION IF EXISTS public.fn_lookup_open_invoice_by_codes(TEXT[], TEXT);
 
 CREATE OR REPLACE FUNCTION public.fn_lookup_open_invoice_by_codes(
     p_codes TEXT[],
@@ -131,6 +132,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_nhanvien_tenant_username
 
 -- Xóa bản 1 tham số cũ để tránh xung đột overload
 DROP FUNCTION IF EXISTS public.fn_username_exists(text);
+DROP FUNCTION IF EXISTS public.fn_username_exists(TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.fn_username_exists(
     p_username TEXT,
@@ -151,6 +153,7 @@ $$;
 
 -- Xóa bản 1 tham số cũ của fn_lookup_login_user và nâng cấp hỗ trợ tùy chọn p_tenant_slug / Mã quán
 DROP FUNCTION IF EXISTS public.fn_lookup_login_user(text);
+DROP FUNCTION IF EXISTS public.fn_lookup_login_user(TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.fn_lookup_login_user(
     p_username TEXT,
@@ -234,6 +237,7 @@ CREATE POLICY tenant_isolation_refresh_tokens ON public.Refresh_Tokens
     WITH CHECK (TenantId = NULLIF(current_setting('app.current_tenant_id', true), ''));
 
 -- Tạo Refresh Token mới (SECURITY DEFINER để chạy an toàn từ /api/auth/login dưới app_runtime NOBYPASSRLS)
+DROP FUNCTION IF EXISTS public.fn_create_refresh_token(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, TIMESTAMPTZ, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_create_refresh_token(
     p_token_hash TEXT,
     p_family_id TEXT,
@@ -269,6 +273,7 @@ END;
 $$;
 
 -- Tra cứu Refresh Token theo SHA-256 hash kèm thông tin nhân viên & Tenant (không cần biết TenantId trước)
+DROP FUNCTION IF EXISTS public.fn_lookup_refresh_token(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_refresh_token(p_token_hash TEXT)
 RETURNS TABLE (
     Id BIGINT,
@@ -331,6 +336,7 @@ AS $$
 $$;
 
 -- Xoay vòng Refresh Token nguyên tử (đánh dấu token cũ đã thu hồi + cấp token mới cùng FamilyId)
+DROP FUNCTION IF EXISTS public.fn_rotate_refresh_token(TEXT, TEXT, TIMESTAMPTZ, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_rotate_refresh_token(
     p_old_hash TEXT,
     p_new_hash TEXT,
@@ -387,6 +393,7 @@ END;
 $$;
 
 -- Thu hồi toàn bộ chuỗi FamilyId khi phát hiện hành vi Reuse Token (trộm cookie)
+DROP FUNCTION IF EXISTS public.fn_revoke_refresh_family(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_revoke_refresh_family(p_family_id TEXT)
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -406,6 +413,7 @@ END;
 $$;
 
 -- Thu hồi 1 Refresh Token khi người dùng đăng xuất
+DROP FUNCTION IF EXISTS public.fn_revoke_refresh_token(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_revoke_refresh_token(p_token_hash TEXT)
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -425,6 +433,7 @@ END;
 $$;
 
 -- Thu hồi toàn bộ Refresh Token của 1 nhân viên khi bị khóa tài khoản
+DROP FUNCTION IF EXISTS public.fn_revoke_staff_refresh_tokens(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_revoke_staff_refresh_tokens(p_tenant_id TEXT, p_ma_nv TEXT)
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -445,6 +454,7 @@ END;
 $$;
 
 -- Dọn dẹp Refresh Token đã hết hạn quá 7 ngày (chạy định kỳ an toàn dưới app_runtime)
+DROP FUNCTION IF EXISTS public.fn_cleanup_expired_refresh_tokens();
 CREATE OR REPLACE FUNCTION public.fn_cleanup_expired_refresh_tokens()
 RETURNS INTEGER
 LANGUAGE plpgsql

@@ -55,15 +55,16 @@ export default function QrOrderPage() {
   }, [tenantSlug, tableToken])
 
   const categories = useMemo(() => {
-    const items = data?.menu || []
-    return ['Tất cả', ...new Set(items.map((m) => m.nhomMon || 'Khác'))]
+    const items = Array.isArray(data?.menu) ? data.menu : []
+    return ['Tất cả', ...new Set(items.filter(Boolean).map((m) => m.nhomMon || 'Khác'))]
   }, [data])
 
   const filteredMenu = useMemo(() => {
-    const items = data?.menu || []
+    const items = Array.isArray(data?.menu) ? data.menu : []
     return items.filter((m) => {
+      if (!m || typeof m !== 'object') return false
       const okCat = activeCat === 'Tất cả' || (m.nhomMon || 'Khác') === activeCat
-      const okSearch = !search.trim() || m.tenMon.toLowerCase().includes(search.trim().toLowerCase())
+      const okSearch = !search.trim() || String(m.tenMon || '').toLowerCase().includes(search.trim().toLowerCase())
       return okCat && okSearch
     })
   }, [data, activeCat, search])
@@ -80,9 +81,10 @@ export default function QrOrderPage() {
   const cartCount = useMemo(() => cart.reduce((s, i) => s + i.soLuong, 0), [cart])
 
   const openPicker = (product) => {
-    if (product.tamHet) return
+    if (!product || product.tamHet) return
+    const sizes = Array.isArray(product.sizes) ? product.sizes : []
     setPicking(product)
-    setPickSize(product.sizes.find((s) => s.kichThuoc === 'M')?.kichThuoc || product.sizes[0]?.kichThuoc || 'M')
+    setPickSize(sizes.find((s) => s.kichThuoc === 'M')?.kichThuoc || sizes[0]?.kichThuoc || 'M')
     setPickToppings([])
     const defaultMods = {}
     for (const grp of product.modifierGroups || []) {
@@ -132,7 +134,6 @@ export default function QrOrderPage() {
     const cur = pickModifiers[opt.id]
     if (!cur) return
     const curQty = cur.qty || 1
-    const nextQty = curQty + delta
     const maxOpt = Math.max(1, Number(opt.toiDaSoLuong || 1))
     const maxGroup = Math.max(1, Number(grp?.chonToiDa || 1))
     if (delta > 0) {
@@ -163,9 +164,12 @@ export default function QrOrderPage() {
   }
 
   const quickAddUpsell = (u) => {
-    const prod = (data?.menu || []).find((m) => m.maMon === u.maMon)
+    const menuItems = Array.isArray(data?.menu) ? data.menu : []
+    const prod = menuItems.find((m) => m.maMon === u.maMon)
     if (!prod || prod.tamHet) return
-    const sz = prod.sizes.find((s) => s.kichThuoc === u.kichThuoc) || prod.sizes[0]
+    const sizes = Array.isArray(prod.sizes) ? prod.sizes : []
+    const sz = sizes.find((s) => s.kichThuoc === u.kichThuoc) || sizes[0]
+    if (!sz) return
     setCart((prev) => [
       ...prev,
       {
@@ -199,7 +203,8 @@ export default function QrOrderPage() {
       }
     }
     const { giaModifiers } = calcModifiersPriceWithFreeSlots(picking.modifierGroups || [], pickModifiers)
-    const sz = picking.sizes.find((s) => s.kichThuoc === pickSize) || picking.sizes[0]
+    const sizes = Array.isArray(picking.sizes) ? picking.sizes : []
+    const sz = sizes.find((s) => s.kichThuoc === pickSize) || sizes[0] || { kichThuoc: pickSize || 'M', giaBan: 0 }
     setCart((prev) => [
       ...prev,
       {
@@ -304,7 +309,11 @@ export default function QrOrderPage() {
     )
   }
 
-  const { tenant, table, antiSpamPolicy, upsells = [], toppings = [] } = data
+  const tenant = data?.tenant || {}
+  const table = data?.table || {}
+  const antiSpamPolicy = data?.antiSpamPolicy || {}
+  const upsells = Array.isArray(data?.upsells) ? data.upsells : []
+  const toppings = Array.isArray(data?.toppings) ? data.toppings : []
 
   return (
     <div className="min-h-screen bg-stone-50 pb-28 max-w-lg mx-auto shadow-xl border-x border-stone-200">
@@ -312,9 +321,9 @@ export default function QrOrderPage() {
       <header className="sticky top-0 z-30 bg-stone-900 text-white px-4 py-3.5 shadow-md">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="font-black text-base text-amber-400 truncate">☕ {tenant.tenQuan}</h1>
+            <h1 className="font-black text-base text-amber-400 truncate">☕ {tenant.tenQuan || 'Thực đơn QR'}</h1>
             <p className="text-xs text-stone-300">
-              QR Order Tại Bàn • <b className="text-white">{table.tenBan}</b> ({table.khuVuc})
+              QR Order Tại Bàn • <b className="text-white">{table.tenBan || 'Tại bàn'}</b>{table.khuVuc ? ` (${table.khuVuc})` : ''}
             </p>
           </div>
           <span
@@ -422,8 +431,9 @@ export default function QrOrderPage() {
       {/* Danh sách món */}
       <main className="px-3 mt-3 grid grid-cols-1 gap-2.5">
         {filteredMenu.map((item) => {
-          const minPrice = Math.min(...item.sizes.map((s) => s.giaBan))
-          const origPrice = Math.min(...item.sizes.map((s) => s.giaGoc || s.giaBan))
+          const sizes = Array.isArray(item.sizes) ? item.sizes : []
+          const minPrice = sizes.length > 0 ? Math.min(...sizes.map((s) => Number(s?.giaBan || 0))) : 0
+          const origPrice = sizes.length > 0 ? Math.min(...sizes.map((s) => Number(s?.giaGoc || s?.giaBan || 0))) : 0
           return (
             <button
               key={item.maMon}
@@ -494,7 +504,7 @@ export default function QrOrderPage() {
             <div className="space-y-1.5">
               <p className="text-xs font-bold text-stone-600">Chọn Size</p>
               <div className="grid grid-cols-3 gap-2">
-                {picking.sizes.map((s) => (
+                {(Array.isArray(picking.sizes) ? picking.sizes : []).map((s) => (
                   <button
                     key={s.kichThuoc}
                     type="button"

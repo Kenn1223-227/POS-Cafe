@@ -29,8 +29,20 @@ axiosClient.interceptors.request.use((config) => {
   return config
 })
 
+const isNonPosRoute = (pathname = '') =>
+  pathname.startsWith('/super-admin') ||
+  pathname.startsWith('/m/') ||
+  pathname === '/cfd' ||
+  pathname === '/onboarding' ||
+  pathname === '/sandbox'
+
 let dangChuyenTrang = false
 const hetPhienDangNhap = (reasonMsg) => {
+  const pathname = typeof window !== 'undefined' ? String(window.location?.pathname || '') : ''
+  if (isNonPosRoute(pathname)) {
+    useAuthStore.getState().clearLocalAuth()
+    return
+  }
   if (dangChuyenTrang) return
   dangChuyenTrang = true
   toast.error(reasonMsg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập hoặc mở khóa bằng PIN')
@@ -90,8 +102,12 @@ const FATAL_SESSION_CODES = new Set([
 
 function isTokenExpiredResponse(err) {
   const status = err.response?.status
+  const code = String(err.response?.data?.code || '').trim().toUpperCase()
   const msg = String(err.response?.data?.message || '')
-  return status === 401 || (status === 403 && /^Token/i.test(msg))
+  return (
+    status === 401 ||
+    (status === 403 && (code === 'TOKEN_EXPIRED' || code === 'INVALID_TOKEN' || /^Token/i.test(msg)))
+  )
 }
 
 function isAccountLockedOrRevokedResponse(err) {
@@ -143,8 +159,16 @@ axiosClient.interceptors.response.use(
       return Promise.reject(err)
     }
 
+    const upperMaLoi = String(err.response?.data?.maLoi || err.response?.data?.code || '').trim().toUpperCase()
+    const isInteractiveChallenge =
+      (status === 403 &&
+        ['CAN_PIN_QUAN_LY', 'PREBILL_DISCOUNT_FORBIDDEN', 'COMP_DISCOUNT_FORBIDDEN', 'PREBILL_SWAP_FORBIDDEN'].includes(
+          upperMaLoi
+        )) ||
+      (status === 409 && ['ORDER_CONCURRENT_MODIFIED', 'DEST_TABLE_CLEANING'].includes(upperMaLoi))
+
     // Service có thể tắt toast lỗi nghiệp vụ/nền: axiosClient.get(url, { silent: true })
-    if (originalConfig.silent) return Promise.reject(err)
+    if (originalConfig.silent || isInteractiveChallenge) return Promise.reject(err)
 
     if (!err.response) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {

@@ -45,6 +45,9 @@ BEGIN
             NULL;
         END;
 
+        UPDATE public.phieuthuchilatvat SET LoaiPhieu = 1 WHERE LoaiPhieu IS NULL;
+
+        ALTER TABLE public.phieuthuchilatvat DROP CONSTRAINT IF EXISTS chk_phieuthuchi_loaiphieu;
         ALTER TABLE public.phieuthuchilatvat
             ADD CONSTRAINT chk_phieuthuchi_loaiphieu CHECK (LoaiPhieu IN (1, 2, 3, 4));
     END IF;

@@ -42,6 +42,7 @@ BEGIN
 END $$;
 
 -- 1. Hàm dọn dẹp DonHang_Idempotency quá 2 ngày (chạy được dưới Fail-Closed RLS)
+DROP FUNCTION IF EXISTS public.fn_cleanup_old_idempotency();
 CREATE OR REPLACE FUNCTION public.fn_cleanup_old_idempotency()
 RETURNS INTEGER
 LANGUAGE plpgsql

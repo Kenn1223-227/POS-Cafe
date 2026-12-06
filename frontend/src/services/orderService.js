@@ -9,7 +9,11 @@ export const orderService = {
   create: (params, idempotencyKey, extraConfig = {}) =>
     axiosClient.post(
       '/order',
-      buildCreateOrderBody(params),
+      {
+        ...buildCreateOrderBody(params),
+        ...(params?.managerPin ? { managerPin: params.managerPin } : {}),
+        ...(params?.maNVDuyet ? { maNVDuyet: params.maNVDuyet } : {}),
+      },
       {
         ...extraConfig,
         headers: {
@@ -93,15 +97,34 @@ export const orderService = {
     ),
 
   // [P0 FIX] Khóa / Gỡ trực tiếp Khuyến mãi & Đổi điểm Loyalty xuống HoaDon trên DB trước khi sinh VietQR
-  apUuDai: (maHoaDon, { maKhuyenMai = null, diemSuDung = 0, maKH = null, tuDongHappyHour = true, goBo = false, expectedVersion = null } = {}) =>
-    axiosClient.post(`/order/${encodeURIComponent(maHoaDon)}/ap-uu-dai`, {
-      maKhuyenMai,
-      diemSuDung: Number(diemSuDung || 0),
-      maKH,
-      tuDongHappyHour,
-      goBo,
-      ...(expectedVersion !== null && expectedVersion !== undefined ? { expectedVersion } : {}),
-    }),
+  apUuDai: (
+    maHoaDon,
+    {
+      maKhuyenMai = null,
+      diemSuDung = 0,
+      maKH = null,
+      tuDongHappyHour = true,
+      goBo = false,
+      expectedVersion = null,
+      managerPin = null,
+      maNVDuyet = null,
+    } = {},
+    extraConfig = {}
+  ) =>
+    axiosClient.post(
+      `/order/${encodeURIComponent(maHoaDon)}/ap-uu-dai`,
+      {
+        maKhuyenMai,
+        diemSuDung: Number(diemSuDung || 0),
+        maKH,
+        tuDongHappyHour,
+        goBo,
+        ...(expectedVersion !== null && expectedVersion !== undefined ? { expectedVersion } : {}),
+        ...(managerPin ? { managerPin } : {}),
+        ...(maNVDuyet ? { maNVDuyet } : {}),
+      },
+      extraConfig
+    ),
 
   getByTable: async (maBan, { signal } = {}) => {
     const res = await axiosClient.get(`/ban/${encodeURIComponent(maBan)}/hoadon`, signal ? { signal } : undefined)

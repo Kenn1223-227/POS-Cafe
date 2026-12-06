@@ -13,8 +13,9 @@ const {
     isReadReplicaConfigured,
     chayTruyVanBaoCao,
     shouldRunAutoDdl,
+    validateDatabaseEnv,
 } = pool;
-const { kiemTraCauHinh } = require('./config');
+const { loiJwtSecret } = require('./config');
 const { hashPassword, verifyPassword } = require('./password');
 const {
     khoiTaoMultiTenantSaaS,
@@ -32,7 +33,9 @@ const {
     layEntitlementTenant,
     xoaCacheEntitlement,
     taoMiddlewarePlatformAdmin,
+    isForbiddenDefaultPlatformPassword,
 } = require('./modules/platformAdminRoutes');
+const { createSecurityConfigError, sanitizeConnectionErrorText } = require('./src/core/dbSslConfig');
 const {
     khoiTaoCanhBaoGianLan,
     dispatchFraudAlertFromAudit,
@@ -121,27 +124,8 @@ const {
 } = require('./src/domains/reports');
 const { registerSystemDomain } = require('./src/domains/system');
 
-if (require.main === module) {
-    kiemTraCauHinh(); // dừng ngay nếu thiếu/yếu JWT_SECRET hoặc thiếu DATABASE_URL
-}
+const VALID_NODE_ENVS = new Set(['production', 'development', 'test']);
 
-const app = express();
-// Chạy sau reverse proxy (Render / Fly / Railway / Vercel / Nginx):
-// Cần 'trust proxy' để req.secure và req.ip nhận diện đúng giao thức HTTPS và IP khách thật.
-const trustProxyConfig = process.env.TRUST_PROXY !== undefined ? process.env.TRUST_PROXY : (process.env.NODE_ENV === 'production' ? 1 : false);
-if (trustProxyConfig) {
-    const v = String(trustProxyConfig);
-    app.set('trust proxy', /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v);
-}
-const server = http.createServer(app);
-const allowedOrigins = (process.env.FRONTEND_URL || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-const isProdEnv = process.env.NODE_ENV === 'production';
-if (isProdEnv && allowedOrigins.length === 0) {
-    console.warn('⚠️ [SECURITY] NODE_ENV=production nhưng chưa cấu hình FRONTEND_URL — CORS sẽ từ chối mọi cross-origin request!');
-}
 const isLocalDevOrigin = (origin) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin || '');
 const createCorsForbiddenError = (message) => {
     const err = new Error(message);
@@ -150,22 +134,171 @@ const createCorsForbiddenError = (message) => {
     err.code = 'CORS_ORIGIN_FORBIDDEN';
     return err;
 };
-const corsOrigin = isProdEnv
-    ? (origin, callback) => {
-          // Production: bắt buộc khớp FRONTEND_URL, TẮT hoàn toàn isLocalDevOrigin!
-          if (!origin || allowedOrigins.includes(origin)) {
-              return callback(null, true);
+
+function normalizeCorsOrigin(origin) {
+    return String(origin || '').trim().replace(/\/+$/, '');
+}
+
+function buildCorsOriginPolicy(env = process.env) {
+    const safeEnv = env || {};
+    const nodeEnv = String(safeEnv.NODE_ENV || '').trim().toLowerCase();
+    const isProd = nodeEnv === 'production';
+    const strictCors = String(safeEnv.STRICT_CORS || '').trim().toLowerCase() === 'true';
+
+    const rawEntries = [
+        ...String(safeEnv.ALLOWED_ORIGINS || '').split(','),
+        ...String(safeEnv.FRONTEND_URL || '').split(','),
+    ];
+    const deduped = new Set();
+    for (const raw of rawEntries) {
+        const normalized = normalizeCorsOrigin(raw);
+        if (!normalized) continue;
+        if (normalized === '*' || normalized.includes('*')) {
+            throw createSecurityConfigError(
+                'CORS origin không được chứa ký tự đại diện (*) như * hoặc *.vercel.app'
+            );
+        }
+        deduped.add(normalized);
+    }
+    const allowedOrigins = Array.from(deduped);
+
+    const corsOrigin = isProd
+        ? (origin, callback) => {
+              // Production: bắt buộc khớp ALLOWED_ORIGINS/FRONTEND_URL, TẮT hoàn toàn isLocalDevOrigin!
+              if (!origin) return callback(null, true);
+              const cleanOrigin = normalizeCorsOrigin(origin);
+              if (allowedOrigins.includes(cleanOrigin)) {
+                  return callback(null, true);
+              }
+              return callback(
+                  createCorsForbiddenError(`Origin ${cleanOrigin} không được phép bởi CORS Production`)
+              );
           }
-          return callback(createCorsForbiddenError(`Origin ${origin} không được phép bởi CORS Production`));
-      }
-    : allowedOrigins.length
-    ? (origin, callback) => {
-          if (!origin || allowedOrigins.includes(origin) || (process.env.STRICT_CORS !== 'true' && isLocalDevOrigin(origin))) {
-              return callback(null, true);
+        : allowedOrigins.length
+        ? (origin, callback) => {
+              if (!origin) return callback(null, true);
+              const cleanOrigin = normalizeCorsOrigin(origin);
+              if (allowedOrigins.includes(cleanOrigin) || (!strictCors && isLocalDevOrigin(cleanOrigin))) {
+                  return callback(null, true);
+              }
+              return callback(createCorsForbiddenError(`Origin ${cleanOrigin} không được phép bởi CORS`));
           }
-          return callback(createCorsForbiddenError(`Origin ${origin} không được phép bởi CORS`));
-      }
-    : true; // Dev mode: phản hồi đúng Origin yêu cầu để hỗ trợ HttpOnly Cookie (credentials: true)
+        : true; // Dev mode: phản hồi đúng Origin yêu cầu để hỗ trợ HttpOnly Cookie (credentials: true)
+
+    return {
+        isProd,
+        nodeEnv,
+        allowedOrigins,
+        corsOrigin,
+    };
+}
+
+function validateServerPreflightEnv(env = process.env) {
+    const safeEnv = env || {};
+    const errors = [];
+
+    const nodeEnv = String(safeEnv.NODE_ENV || '').trim().toLowerCase();
+    if (!VALID_NODE_ENVS.has(nodeEnv)) {
+        errors.push('NODE_ENV phải là một trong: production, development, test');
+    }
+
+    try {
+        validateDatabaseEnv(safeEnv);
+    } catch (err) {
+        errors.push(String(err.message || err).replace(/^SECURITY_CONFIG_ERROR:\s*/i, ''));
+    }
+
+    const jwtErrors = loiJwtSecret(safeEnv.JWT_SECRET);
+    if (jwtErrors.length > 0) {
+        errors.push('JWT_SECRET thiếu hoặc không đạt chuẩn bảo mật (tối thiểu 32 ký tự ngẫu nhiên)');
+    }
+
+    const adminPass = String(safeEnv.PLATFORM_ADMIN_PASSWORD || '').trim();
+    if (adminPass && isForbiddenDefaultPlatformPassword(adminPass)) {
+        errors.push('PLATFORM_ADMIN_PASSWORD không được sử dụng mật khẩu mặc định bị cấm');
+    }
+    if (nodeEnv === 'production' && !adminPass) {
+        errors.push('Môi trường production bắt buộc cấu hình PLATFORM_ADMIN_PASSWORD');
+    }
+
+    let corsPolicy = null;
+    try {
+        corsPolicy = buildCorsOriginPolicy(safeEnv);
+    } catch (err) {
+        errors.push(String(err.message || err).replace(/^SECURITY_CONFIG_ERROR:\s*/i, ''));
+    }
+
+    if (nodeEnv === 'production') {
+        if (corsPolicy && corsPolicy.allowedOrigins.length === 0) {
+            errors.push('Môi trường production bắt buộc cấu hình FRONTEND_URL hoặc ALLOWED_ORIGINS');
+        }
+
+        const primaryWebhookKey = String(
+            safeEnv.WEBHOOK_ENCRYPTION_KEY || safeEnv.DATA_ENCRYPTION_KEY || ''
+        ).trim();
+        const rawKeyJson = String(safeEnv.WEBHOOK_ENCRYPTION_KEYS_JSON || '').trim();
+        let hasValidJsonKey = false;
+        if (rawKeyJson) {
+            try {
+                const parsed = JSON.parse(rawKeyJson);
+                hasValidJsonKey =
+                    Boolean(parsed) &&
+                    typeof parsed === 'object' &&
+                    Object.values(parsed).some((v) => String(v || '').trim().length >= 16);
+            } catch {
+                errors.push('WEBHOOK_ENCRYPTION_KEYS_JSON không đúng định dạng JSON hợp lệ');
+            }
+        }
+        if (!primaryWebhookKey && !hasValidJsonKey) {
+            errors.push('Môi trường production bắt buộc cấu hình WEBHOOK_ENCRYPTION_KEY (hoặc DATA_ENCRYPTION_KEY)');
+        } else if (primaryWebhookKey && primaryWebhookKey.length < 16) {
+            errors.push('WEBHOOK_ENCRYPTION_KEY quá ngắn (yêu cầu tối thiểu 16 ký tự)');
+        } else if (
+            primaryWebhookKey &&
+            safeEnv.JWT_SECRET &&
+            primaryWebhookKey === String(safeEnv.JWT_SECRET).trim()
+        ) {
+            errors.push('WEBHOOK_ENCRYPTION_KEY phải khác JWT_SECRET');
+        }
+    }
+
+    if (errors.length > 0) {
+        throw createSecurityConfigError(errors.join('; '));
+    }
+
+    return {
+        valid: true,
+        nodeEnv,
+        isProd: nodeEnv === 'production',
+    };
+}
+
+if (require.main === module) {
+    try {
+        validateServerPreflightEnv(process.env);
+    } catch (err) {
+        console.error('\n❌ [PREFLIGHT] Cấu hình môi trường không hợp lệ, server từ chối khởi động:');
+        console.error(`  - ${sanitizeConnectionErrorText(err?.message || err)}\n`);
+        process.exit(1);
+    }
+}
+
+const app = express();
+const corsPolicy = buildCorsOriginPolicy(process.env);
+const isProdEnv = corsPolicy.isProd;
+const allowedOrigins = corsPolicy.allowedOrigins;
+const corsOrigin = corsPolicy.corsOrigin;
+// Chạy sau reverse proxy (Render / Fly / Railway / Vercel / Nginx):
+// Cần 'trust proxy' để req.secure và req.ip nhận diện đúng giao thức HTTPS và IP khách thật.
+const trustProxyConfig = process.env.TRUST_PROXY !== undefined ? process.env.TRUST_PROXY : (isProdEnv ? 1 : false);
+if (trustProxyConfig) {
+    const v = String(trustProxyConfig);
+    app.set('trust proxy', /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v);
+}
+const server = http.createServer(app);
+if (isProdEnv && allowedOrigins.length === 0) {
+    console.warn('⚠️ [SECURITY] NODE_ENV=production nhưng chưa cấu hình FRONTEND_URL/ALLOWED_ORIGINS — CORS sẽ từ chối mọi cross-origin request!');
+}
 
 const io = new Server(server, {
     cors: { origin: corsOrigin, credentials: true },
@@ -359,7 +492,7 @@ const systemDomain = registerSystemDomain(app, sharedDeps);
 // ============================================================================
 // ĐĂNG KÝ CÁC MODULE CHUYÊN BIỆT HIỆN HỮU (modules/*Routes.js)
 // ============================================================================
-const kiemTraPlatformAdmin = taoMiddlewarePlatformAdmin(platformPool || pool, jwt, JWT_VERIFY_OPTIONS);
+const kiemTraPlatformAdmin = taoMiddlewarePlatformAdmin(platformPool || (isProdEnv ? null : pool), jwt, JWT_VERIFY_OPTIONS);
 
 registerSaasRoutes(app, {
     pool,
@@ -724,6 +857,11 @@ const donDepRefreshTokens = () =>
     pool.query('SELECT public.fn_cleanup_expired_refresh_tokens()').catch(() => {});
 
 async function runStartupBootstrap() {
+    const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+    if (isProd && shouldRunAutoDdl(process.env)) {
+        throw createSecurityConfigError('Auto-DDL bị cấm tuyệt đối trên môi trường Production!');
+    }
+
     const adapterStatus = await attachSocketIoRedisAdapter(io);
     if (process.env.REDIS_URL && adapterStatus && adapterStatus.enabled === false) {
         logger.error('Redis Adapter không thể kích hoạt dù đã cấu hình REDIS_URL!', {
@@ -756,7 +894,17 @@ async function runStartupBootstrap() {
     }
 
     if (String(process.env.SYNC_PLATFORM_ADMIN_PASSWORD || '').trim().toLowerCase() === 'true') {
-        await syncPlatformAdminPasswordFromEnv(platformPool || pool, hashPassword);
+        if (isProd && !platformPool) {
+            throw createSecurityConfigError(
+                'SYNC_PLATFORM_ADMIN_PASSWORD=true trên Production bắt buộc phải cấu hình PLATFORM_DATABASE_URL (platformPool)'
+            );
+        }
+        const syncRes = await syncPlatformAdminPasswordFromEnv(platformPool || pool, hashPassword);
+        if (!syncRes || !syncRes.synced) {
+            throw createSecurityConfigError(
+                `Đồng bộ mật khẩu Platform Admin thất bại (${syncRes?.reason || 'unknown'})`
+            );
+        }
     }
 
     if (!runtimeFlags.idemSanSang || !runtimeFlags.auditSanSang) {
@@ -827,13 +975,7 @@ function gracefulShutdown(signal) {
             }
         });
         await closeRedisClients().catch(() => {});
-        if (platformPool && platformPool !== pool) {
-            await platformPool.end().catch(() => {});
-        }
-        if (reportPool && reportPool !== pool) {
-            await reportPool.end().catch(() => {});
-        }
-        await pool.end().catch(() => {});
+        await pool.closeAllPools().catch(() => {});
         logger.info('Graceful Shutdown hoàn tất sạch sẽ.', { event: 'SHUTDOWN_COMPLETE', signal });
         process.exit(0);
     })();
@@ -862,4 +1004,6 @@ module.exports = {
     xuLyBienDongSoDuVietQR: systemDomain.xuLyBienDongSoDuVietQR,
     runStartupBootstrap,
     gracefulShutdown,
+    buildCorsOriginPolicy,
+    validateServerPreflightEnv,
 };

@@ -11,11 +11,23 @@ const FLAG_LIST = [
   { key: 'audit_logs', label: 'Nhật ký Kiểm toán Anti-Fraud & Telegram', defaultPlan: 'PRO' },
   { key: 'ai_menu_importer', label: 'AI Menu Importer (Ảnh / Zalo / CSV)', defaultPlan: 'STARTER' },
   { key: 'offline_pwa', label: 'Bán hàng ngoại tuyến (Offline-First PWA)', defaultPlan: 'STARTER' },
+  { key: 'multi_branch', label: 'Quản trị Chuỗi đa chi nhánh', defaultPlan: 'CHAIN' },
   { key: 'qr_order', label: 'QR Order tại bàn cho khách', defaultPlan: 'PRO' },
   { key: 'crm_tiers', label: 'CRM Loyalty & Hạng thành viên', defaultPlan: 'PRO' },
-  { key: 'multi_branch', label: 'Quản trị Chuỗi đa chi nhánh', defaultPlan: 'ENTERPRISE' },
+  { key: 'aggregator_hub', label: 'Đồng bộ App Giao đồ ăn (Grab/ShopeeFood)', defaultPlan: 'PRO' },
+  { key: 'horizontal_fnb', label: 'Mở rộng F&B (Phiên bàn / Combo / Trạm bếp)', defaultPlan: 'PRO' },
+  { key: 'ai_forecast_upsell', label: 'Dự báo nguyên liệu & Gợi ý Upsell AI', defaultPlan: 'PRO' },
+  { key: 'einvoice', label: 'Hóa đơn điện tử Máy tính tiền (MTT)', defaultPlan: 'PRO' },
   { key: 'receipt_watermark', label: 'Watermark + QR dùng thử chân bill K80 (PLG)', defaultPlan: 'FREE' },
 ]
+
+const FORBIDDEN_PLATFORM_PASSWORDS = new Set([
+  'superadmin@2026',
+  'admin123',
+  'superadmin123',
+  'password123',
+  '12345678',
+])
 
 const HEALTH_BADGE = {
   GREEN: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -82,6 +94,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
     goiCuoc: 'PRO',
     trangThai: 'ACTIVE',
     extendDays: 0,
+    branchCount: 3,
     lyDo: '',
     featureFlags: {},
   })
@@ -102,10 +115,15 @@ export default function SuperAdminPage({ mode = 'console' }) {
     if (!platformAuth.getAdmin()) return
     setLoading(true)
     try {
+      const tenantParams = { page: tenantPage, limit: PAGE_LIMIT }
+      const trimmedSearch = search.trim()
+      if (trimmedSearch) tenantParams.q = trimmedSearch
+      if (statusFilter && statusFilter !== 'ALL') tenantParams.status = statusFilter
+
       const [meRes, ovRes, tnRes, billRes, expRes] = await Promise.all([
         platformService.me(),
         platformService.getOverview(),
-        platformService.getTenants({ page: tenantPage, limit: PAGE_LIMIT }),
+        platformService.getTenants(tenantParams),
         platformService.getBillingOrders({ page: billingPage, limit: PAGE_LIMIT }),
         platformService.getExpansionRequests().catch(() => []),
       ])
@@ -113,20 +131,21 @@ export default function SuperAdminPage({ mode = 'console' }) {
         setAdmin(meRes.admin)
       }
       setOverview(ovRes)
-      const tenantList = Array.isArray(tnRes) ? tnRes : (Array.isArray(tnRes?.items) ? tnRes.items : [])
-      const tnTotal = Number(tnRes?.total ?? tenantList.length)
-      const tnLimit = Number(tnRes?.limit ?? PAGE_LIMIT) || PAGE_LIMIT
-      const tnPages = Math.max(1, Number(tnRes?.totalPages ?? Math.ceil(tnTotal / tnLimit)))
-      const billingList = Array.isArray(billRes) ? billRes : (Array.isArray(billRes?.items) ? billRes.items : [])
-      const billTotal = Number(billRes?.total ?? billingList.length)
-      const billLimit = Number(billRes?.limit ?? PAGE_LIMIT) || PAGE_LIMIT
-      const billPages = Math.max(1, Number(billRes?.totalPages ?? Math.ceil(billTotal / billLimit)))
-      setTenants(tenantList)
-      setTenantTotal(tnTotal)
-      setTenantTotalPages(tnPages)
-      setBillingOrders(billingList)
-      setBillingTotal(billTotal)
-      setBillingTotalPages(billPages)
+      const unwrapPage = (res) => {
+        const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
+        const total = Number(res?.total ?? items.length)
+        const limit = Number(res?.limit ?? PAGE_LIMIT) || PAGE_LIMIT
+        const totalPages = Math.max(1, Number(res?.totalPages ?? Math.ceil(total / limit)))
+        return { items, total, totalPages }
+      }
+      const tnPageData = unwrapPage(tnRes)
+      const billPageData = unwrapPage(billRes)
+      setTenants(tnPageData.items)
+      setTenantTotal(tnPageData.total)
+      setTenantTotalPages(tnPageData.totalPages)
+      setBillingOrders(billPageData.items)
+      setBillingTotal(billPageData.total)
+      setBillingTotalPages(billPageData.totalPages)
       setExpansionRequests(Array.isArray(expRes) ? expRes : [])
     } catch {
       if (!platformAuth.getAdmin()) {
@@ -135,7 +154,19 @@ export default function SuperAdminPage({ mode = 'console' }) {
     } finally {
       setLoading(false)
     }
-  }, [tenantPage, billingPage])
+  }, [tenantPage, billingPage, search, statusFilter])
+
+  useEffect(() => {
+    const onPlatformExpired = () => {
+      platformAuth.clearSession()
+      setAdmin(null)
+      setOverview(null)
+      setTenants([])
+      setBillingOrders([])
+    }
+    window.addEventListener('platform:auth-expired', onPlatformExpired)
+    return () => window.removeEventListener('platform:auth-expired', onPlatformExpired)
+  }, [])
 
   useEffect(() => {
     if (!admin) return undefined
@@ -176,11 +207,17 @@ export default function SuperAdminPage({ mode = 'console' }) {
   }
 
   const openEditTenant = (t) => {
+    const rawMaxBranches = Number(t.featureFlags?.maxBranches)
+    const isUnlimited = rawMaxBranches === -1
+    const existingMaxBranches = Number(t.featureFlags?.maxBranches || t.branchCount || 3)
     setEditingTenant(t)
     setEditForm({
       goiCuoc: t.goiCuoc || 'PRO',
       trangThai: t.trangThaiGoc || t.trangThai || 'TRIAL',
       extendDays: 0,
+      branchCount: Math.max(3, Number.isFinite(existingMaxBranches) && existingMaxBranches > 0 ? existingMaxBranches : 3),
+      unlimitedBranches: isUnlimited,
+      branchCountEdited: false,
       lyDo: '',
       featureFlags: { ...(t.featureFlags || {}) },
     })
@@ -188,37 +225,50 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
   const handlePlanChangeInModal = (nextPlan) => {
     const planDefaults = overview?.plans?.[nextPlan]
-    setEditForm((prev) => ({
-      ...prev,
-      goiCuoc: nextPlan,
-      featureFlags: planDefaults
+    const minBranches = Number(planDefaults?.minBranches || 3)
+    setEditForm((prev) => {
+      const nextFlags = planDefaults
         ? {
             maxOrdersPerMonth: planDefaults.maxOrdersPerMonth,
             maxBranches: planDefaults.maxBranches,
+            maxDevices: planDefaults.maxDevices ?? -1,
             reportHistoryDays: planDefaults.reportHistoryDays ?? -1,
-            inventory_bom: planDefaults.inventory_bom,
-            vietqr_webhook: planDefaults.vietqr_webhook,
-            offline_pwa: planDefaults.offline_pwa,
-            ai_menu_importer: planDefaults.ai_menu_importer,
-            audit_logs: planDefaults.audit_logs,
-            multi_branch: planDefaults.multi_branch,
-            qr_order: planDefaults.qr_order,
-            crm_tiers: planDefaults.crm_tiers,
-            receipt_watermark: planDefaults.receipt_watermark,
           }
-        : prev.featureFlags,
-    }))
+        : { ...prev.featureFlags }
+      if (planDefaults) {
+        for (const f of FLAG_LIST) {
+          nextFlags[f.key] = Boolean(planDefaults[f.key])
+        }
+      }
+      return {
+        ...prev,
+        goiCuoc: nextPlan,
+        branchCount:
+          nextPlan === 'CHAIN' || nextPlan === 'ENTERPRISE'
+            ? Math.max(minBranches, Number(prev.branchCount) || minBranches)
+            : prev.branchCount,
+        unlimitedBranches: planDefaults?.maxBranches === -1 && !prev.branchCountEdited,
+        featureFlags: nextFlags,
+      }
+    })
   }
 
   const handleSaveEntitlements = async (e) => {
     e.preventDefault()
     if (!editingTenant) return
+    const isChain = editForm.goiCuoc === 'CHAIN' || editForm.goiCuoc === 'ENTERPRISE'
+    const preserveUnlimited = Boolean(editForm.unlimitedBranches && !editForm.branchCountEdited)
+    const parsedBranchCount = Number(editForm.branchCount)
+    if (isChain && !preserveUnlimited && (!Number.isInteger(parsedBranchCount) || parsedBranchCount < 3)) {
+      return toast.error(`Gói ${editForm.goiCuoc} yêu cầu tối thiểu 3 chi nhánh!`)
+    }
     setSavingEdit(true)
     try {
       const res = await platformService.updateTenantEntitlements(editingTenant.tenantId, {
         goiCuoc: editForm.goiCuoc,
         trangThai: editForm.trangThai,
         extendDays: Number(editForm.extendDays) || 0,
+        ...(isChain && !preserveUnlimited ? { branchCount: parsedBranchCount } : {}),
         lyDo: editForm.lyDo,
         featureFlags: editForm.featureFlags,
       })
@@ -260,7 +310,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
         t.tenantId,
         `Hỗ trợ kỹ thuật trực tiếp cho ${t.tenQuan}`
       )
-      setAuth(res.token, res.user)
+      setAuth(res.token, res.user, res.offlineSyncProof || null)
       toast.success(res.message, { duration: 5000 })
       navigate('/admin/dashboard')
     } catch {
@@ -287,15 +337,31 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
   const handleChangePassword = async (e) => {
     e.preventDefault()
-    if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+    const nextPwd = String(pwdForm.newPassword || '')
+    if (FORBIDDEN_PLATFORM_PASSWORDS.has(nextPwd.trim().toLowerCase())) {
+      return toast.error('Không được sử dụng mật khẩu mặc định bị cấm (SuperAdmin@2026)!')
+    }
+    if (nextPwd.length < 12 || nextPwd.length > 128) {
+      return toast.error('Mật khẩu mới phải dài từ 12 đến 128 ký tự!')
+    }
+    if (!/[A-Z]/.test(nextPwd) || !/[a-z]/.test(nextPwd) || !/\d/.test(nextPwd) || !/[^A-Za-z0-9]/.test(nextPwd)) {
+      return toast.error('Mật khẩu mới phải gồm chữ hoa, chữ thường, chữ số và ký tự đặc biệt!')
+    }
+    if (nextPwd === pwdForm.currentPassword) {
+      return toast.error('Mật khẩu mới phải khác mật khẩu hiện tại!')
+    }
+    if (nextPwd !== pwdForm.confirmPassword) {
       return toast.error('Xác nhận mật khẩu mới chưa khớp!')
     }
     setSavingPwd(true)
     try {
       const res = await platformService.changePassword({
         currentPassword: pwdForm.currentPassword,
-        newPassword: pwdForm.newPassword,
+        newPassword: nextPwd,
       })
+      if (res?.token) {
+        platformAuth.setSession(res.token, platformAuth.getAdmin() || admin)
+      }
       toast.success(res.message)
       setShowPwdModal(false)
       setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
@@ -367,7 +433,9 @@ export default function SuperAdminPage({ mode = 'console' }) {
   // ==================== BẢNG ĐIỀU KHIỂN PLATFORM SUPER ADMIN ====================
   const kpi = overview?.kpi || {}
   const healthSummary = overview?.healthSummary || { GREEN: 0, YELLOW: 0, RED: 0, UPSELL: 0 }
-  const pendingCount = billingOrders.filter((o) => o.trangThai === 'PENDING').length
+  const pendingCount = Number(
+    overview?.kpi?.pendingBillingOrders ?? billingOrders.filter((o) => o.trangThai === 'PENDING').length
+  )
   const filteredTenants = tenants.filter((t) => {
     const q = search.trim().toLowerCase()
     const matchText =
@@ -660,7 +728,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 tab === 'tenants' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              🏪 Danh Sách Quán & Feature Flags ({tenants.length})
+              🏪 Danh Sách Quán &amp; Feature Flags ({tenantTotal})
             </button>
             <button
               type="button"
@@ -700,7 +768,10 @@ export default function SuperAdminPage({ mode = 'console' }) {
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value)
+                  setTenantPage(1)
+                }}
                 placeholder="🔍 Tìm theo tên quán, TenantId, slug..."
                 className="w-full sm:w-80 px-3.5 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-indigo-500"
               />
@@ -709,7 +780,10 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   <button
                     key={st}
                     type="button"
-                    onClick={() => setStatusFilter(st)}
+                    onClick={() => {
+                      setStatusFilter(st)
+                      setTenantPage(1)
+                    }}
                     className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
                       statusFilter === st
                         ? 'bg-indigo-600 text-white'
@@ -1153,6 +1227,22 @@ export default function SuperAdminPage({ mode = 'console' }) {
               </div>
             </div>
 
+            {(editForm.goiCuoc === 'CHAIN' || editForm.goiCuoc === 'ENTERPRISE') && (
+              <div className="text-xs bg-indigo-50 border border-indigo-200 rounded-xl p-3">
+                <label htmlFor="chain-branch-count" className="block font-bold text-indigo-900 mb-1">
+                  Số chi nhánh gói {editForm.goiCuoc} (tối thiểu 3)
+                </label>
+                <input
+                  id="chain-branch-count"
+                  type="number"
+                  min={3}
+                  value={editForm.branchCount}
+                  onChange={(e) => setEditForm({ ...editForm, branchCount: e.target.value, branchCountEdited: true })}
+                  className="w-full sm:w-40 px-3 py-2 rounded-xl border border-indigo-300 bg-white font-bold"
+                />
+              </div>
+            )}
+
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-extrabold text-slate-800 uppercase">
@@ -1403,11 +1493,11 @@ export default function SuperAdminPage({ mode = 'console' }) {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Mật khẩu mới (tối thiểu 8 ký tự)</label>
+              <label className="block font-bold text-slate-700 mb-1">Mật khẩu mới (tối thiểu 12 ký tự)</label>
               <input
                 type="password"
                 required
-                minLength={8}
+                minLength={12}
                 value={pwdForm.newPassword}
                 onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300"
@@ -1418,7 +1508,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
               <input
                 type="password"
                 required
-                minLength={8}
+                minLength={12}
                 value={pwdForm.confirmPassword}
                 onChange={(e) => setPwdForm({ ...pwdForm, confirmPassword: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300"

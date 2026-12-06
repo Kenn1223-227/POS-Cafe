@@ -2,6 +2,7 @@
 // Chạy trong thư mục cafe-pos-backend:   node ping-db.js
 require('dotenv').config({ quiet: true });
 const { Client } = require('pg');
+const { buildSslConfig, sanitizePgConnectionString } = require('./src/core/dbSslConfig');
 
 function phanLoaiLoi(msg = '') {
   if (/tenant\/user .* not found/i.test(msg)) return [
@@ -29,8 +30,8 @@ function phanLoaiLoi(msg = '') {
 async function main() {
   if (!process.env.DATABASE_URL) { console.log('❌ Không đọc được DATABASE_URL trong .env'); process.exit(1); }
   const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false },
+    connectionString: sanitizePgConnectionString(process.env.DATABASE_URL),
+    ssl: buildSslConfig(process.env.DATABASE_URL),
     connectionTimeoutMillis: 10000,
   });
   try {

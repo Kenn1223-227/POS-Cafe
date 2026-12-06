@@ -31,14 +31,29 @@ platformClient.interceptors.request.use((config) => {
 platformClient.interceptors.response.use(
   (res) => res.data,
   (err) => {
-    if (err.config?.silent) return Promise.reject(err)
     const status = err.response?.status
+    const code = err.response?.data?.code
     const message = err.response?.data?.message
-    if (!err.response) {
-      toast.error(`Không kết nối được máy chủ (${API_BASE_URL})!`)
-    } else if (status === 401 && !err.config?.url?.includes('/platform/auth/login')) {
+    const isLoginUrl = String(err.config?.url || '').includes('/platform/auth/login')
+    const isAuthExpired = !isLoginUrl && (status === 401 || code === 'PLATFORM_TOKEN_REVOKED')
+
+    if (isAuthExpired) {
       inMemoryPlatformToken = null
       inMemoryPlatformAdmin = null
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('platform:auth-expired', {
+            detail: { status, code, message },
+          })
+        )
+      }
+    }
+
+    if (err.config?.silent) return Promise.reject(err)
+
+    if (!err.response) {
+      toast.error(`Không kết nối được máy chủ (${API_BASE_URL})!`)
+    } else if (isAuthExpired) {
       toast.error(message || 'Phiên Platform Admin đã hết hạn!')
     } else {
       toast.error(message || 'Có lỗi xảy ra trên Platform Console!')
@@ -64,7 +79,10 @@ export const platformService = {
   login: (username, password) =>
     platformClient.post('/platform/auth/login', { username, password }),
 
-  logout: () => platformClient.post('/platform/auth/logout'),
+  logout: () =>
+    platformClient.post('/platform/auth/logout').finally(() => {
+      platformAuth.clearSession()
+    }),
 
   me: () => platformClient.get('/platform/me', { silent: true }),
 

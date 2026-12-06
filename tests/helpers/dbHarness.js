@@ -37,6 +37,8 @@ function getMigrationConnectionString() {
     return String(process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL || '').trim();
 }
 
+const { buildSslConfig, sanitizePgConnectionString } = require('../../src/core/dbSslConfig');
+
 function getPlatformConnectionString() {
     return String(
         process.env.PLATFORM_DATABASE_URL || process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL || ''
@@ -45,7 +47,7 @@ function getPlatformConnectionString() {
 
 function buildSsl(connStr) {
     if (!connStr) return false;
-    return connStr.includes('localhost') || connStr.includes('127.0.0.1') ? false : { rejectUnauthorized: false };
+    return buildSslConfig(connStr);
 }
 
 function createRuntimePool() {
@@ -56,7 +58,7 @@ function createRuntimePool() {
         );
     }
     return new Pool({
-        connectionString: connStr,
+        connectionString: sanitizePgConnectionString(connStr),
         ssl: buildSsl(connStr),
         max: 5,
         connectionTimeoutMillis: 8000,
@@ -69,7 +71,7 @@ function createMigrationPool() {
         throw new Error('Thiếu MIGRATION_DATABASE_URL hoặc DATABASE_URL!');
     }
     return new Pool({
-        connectionString: connStr,
+        connectionString: sanitizePgConnectionString(connStr),
         ssl: buildSsl(connStr),
         max: 3,
         connectionTimeoutMillis: 8000,
@@ -82,7 +84,7 @@ function createPlatformPool() {
         throw new Error('Thiếu PLATFORM_DATABASE_URL hoặc MIGRATION_DATABASE_URL!');
     }
     return new Pool({
-        connectionString: connStr,
+        connectionString: sanitizePgConnectionString(connStr),
         ssl: buildSsl(connStr),
         max: 3,
         connectionTimeoutMillis: 8000,

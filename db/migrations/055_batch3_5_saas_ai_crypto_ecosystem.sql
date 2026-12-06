@@ -7,6 +7,7 @@
 -- ---------------------------------------------------------------------------
 -- 1. FS-087: Kiểm tra hạn mức đơn hàng/tháng nguyên tử (Advisory Lock + chỉ đếm đơn hợp lệ 0/1)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_check_tenant_order_quota_locked(TEXT, INT);
 CREATE OR REPLACE FUNCTION public.fn_check_tenant_order_quota_locked(
     p_tenant_id TEXT,
     p_limit     INT
@@ -60,6 +61,7 @@ REVOKE ALL ON FUNCTION public.fn_check_tenant_order_quota_locked(TEXT, INT) FROM
 -- ---------------------------------------------------------------------------
 -- 2. FS-090: Ghi Telemetry Offline Queue an toàn qua RPC (cô lập Tenant)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_record_tenant_offline_telemetry(TEXT, INT, INT);
 CREATE OR REPLACE FUNCTION public.fn_record_tenant_offline_telemetry(
     p_tenant_id    TEXT,
     p_failed_count INT DEFAULT 0,
@@ -104,6 +106,7 @@ REVOKE ALL ON FUNCTION public.fn_record_tenant_offline_telemetry(TEXT, INT, INT)
 -- ---------------------------------------------------------------------------
 -- 3. FS-094: Thực thi giới hạn số thiết bị đăng nhập đồng thời (maxDevices)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_count_active_tenant_devices(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_count_active_tenant_devices(
     p_tenant_id TEXT,
     p_device_id TEXT DEFAULT NULL
@@ -480,6 +483,7 @@ CREATE INDEX IF NOT EXISTS idx_lobanhngay_tenant_branch_date
 -- ---------------------------------------------------------------------------
 -- 6. FS-088: Kiểm tra trùng Email / SĐT khi đăng ký mới (chỉ onboarding/platform role, không lộ oracle)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_onboarding_contact_exists(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_onboarding_contact_exists(
     p_email TEXT DEFAULT NULL,
     p_phone TEXT DEFAULT NULL

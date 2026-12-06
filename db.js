@@ -1,7 +1,73 @@
 const { Pool } = require('pg');
 require('dotenv').config();
 const { recordDbQueryMetric, getDbMetricsSnapshot, logger } = require('./modules/observability');
-const { buildSslConfig } = require('./src/core/dbSslConfig');
+const { buildSslConfig, sanitizePgConnectionString, createSecurityConfigError } = require('./src/core/dbSslConfig');
+
+function assertValidPgUrl(rawUrl, varName, env = process.env) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    throw createSecurityConfigError(`Thiếu biến môi trường ${varName}`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw createSecurityConfigError(`${varName} không phải URI PostgreSQL hợp lệ`);
+  }
+  if ((parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') || !parsed.hostname) {
+    throw createSecurityConfigError(`${varName} phải dùng giao thức postgres:// hoặc postgresql:// và có hostname`);
+  }
+  buildSslConfig(trimmed, env);
+  return { raw: trimmed, parsed };
+}
+
+function validateDatabaseEnv(env = process.env) {
+  const safeEnv = env || {};
+  const isProd = String(safeEnv.NODE_ENV || '').trim().toLowerCase() === 'production';
+
+  const dbInfo = assertValidPgUrl(safeEnv.DATABASE_URL, 'DATABASE_URL', safeEnv);
+
+  const reportRaw = String(safeEnv.REPORT_DATABASE_URL || '').trim();
+  if (reportRaw) {
+    assertValidPgUrl(reportRaw, 'REPORT_DATABASE_URL', safeEnv);
+  }
+
+  const platformRaw = String(safeEnv.PLATFORM_DATABASE_URL || '').trim();
+  if (isProd && !platformRaw) {
+    throw createSecurityConfigError(
+      'Môi trường production bắt buộc cấu hình PLATFORM_DATABASE_URL tách biệt khỏi DATABASE_URL'
+    );
+  }
+  if (platformRaw) {
+    const platformInfo = assertValidPgUrl(platformRaw, 'PLATFORM_DATABASE_URL', safeEnv);
+    if (
+      isProd &&
+      (platformInfo.raw === dbInfo.raw || platformInfo.parsed.href === dbInfo.parsed.href)
+    ) {
+      throw createSecurityConfigError(
+        'PLATFORM_DATABASE_URL không được trùng với DATABASE_URL trên môi trường production'
+      );
+    }
+  }
+
+  return {
+    valid: true,
+    isProd,
+    hasReportPool: Boolean(reportRaw),
+    hasPlatformPool: Boolean(platformRaw),
+  };
+}
+
+function normalizeRequiredTenantId(tenantId, callerName) {
+  const cleanTenant = String(tenantId ?? '').trim();
+  const lowered = cleanTenant.toLowerCase();
+  if (!cleanTenant || lowered === 'null' || lowered === 'undefined') {
+    const err = new Error(`MISSING_TENANT_CONTEXT: ${callerName} yêu cầu tenantId hợp lệ (cấm fallback DEFAULT)`);
+    err.code = 'MISSING_TENANT_CONTEXT';
+    throw err;
+  }
+  return cleanTenant;
+}
 
 function detectPgBouncer(connStr) {
   const url = String(connStr || '');
@@ -78,11 +144,11 @@ function instrumentClientQuery(client, cleanTenant, poolLabel = 'primary') {
 
 // Supabase PgBouncer Transaction Pooler (cổng 6543 / pgbouncer=true) có thể từ chối startup parameter statement_timeout.
 // Khi chạy qua 6543, statement_timeout được gán trực tiếp ở cấp PostgreSQL Role (ALTER ROLE app_runtime SET statement_timeout = '15s' ở Migration 013).
-const dbUrl = String(process.env.DATABASE_URL || '');
+const dbUrl = String(process.env.DATABASE_URL || '').trim();
 const isPgBouncerPooler = detectPgBouncer(dbUrl);
 
 const poolConfig = {
-  connectionString: process.env.DATABASE_URL,
+  connectionString: dbUrl ? sanitizePgConnectionString(dbUrl) : process.env.DATABASE_URL,
   ssl: buildSslConfig(dbUrl),
   max: Number(process.env.DB_POOL_MAX || 30),
   idleTimeoutMillis: 30000,
@@ -113,7 +179,7 @@ let reportPool = pool;
 if (isReadReplicaConfigured) {
   const isReportPgBouncer = detectPgBouncer(reportDbUrl);
   const reportPoolConfig = {
-    connectionString: reportDbUrl,
+    connectionString: sanitizePgConnectionString(reportDbUrl),
     ssl: buildSslConfig(reportDbUrl),
     max: Number(process.env.REPORT_DB_POOL_MAX || process.env.DB_POOL_MAX || 20),
     idleTimeoutMillis: 30000,
@@ -144,7 +210,7 @@ let platformPool = null;
 if (isPlatformPoolConfigured) {
   const isPlatformPgBouncer = detectPgBouncer(platformDbUrl);
   const platformPoolConfig = {
-    connectionString: platformDbUrl,
+    connectionString: sanitizePgConnectionString(platformDbUrl),
     ssl: buildSslConfig(platformDbUrl),
     max: Math.max(1, Math.min(Number(process.env.PLATFORM_DB_POOL_MAX || 3), 5)),
     idleTimeoutMillis: 30000,
@@ -168,10 +234,7 @@ if (isPlatformPoolConfigured) {
 
 // Chuẩn hóa lớp truy vấn Tenant-Aware tương thích Fail-Closed RLS (SET LOCAL trong transaction ngắn)
 pool.withTenant = async function withTenant(tenantId, fn) {
-  const cleanTenant = String(tenantId || '').trim();
-  if (!cleanTenant) {
-    throw new Error('MISSING_TENANT_CONTEXT: withTenant yêu cầu tenantId hợp lệ (cấm fallback DEFAULT)');
-  }
+  const cleanTenant = normalizeRequiredTenantId(tenantId, 'withTenant');
   const client = await pool.connect();
   const rawClientQuery = instrumentClientQuery(client, cleanTenant, 'primary');
   try {
@@ -200,10 +263,7 @@ pool.queryTenant = function queryTenant(tenantId, text, params = []) {
  * - Tự động COMMIT / ROLLBACK và release client sạch sẽ.
  */
 async function chayTruyVanBaoCao(tenantId, callback, targetPool = reportPool) {
-  const cleanTenant = String(tenantId || '').trim();
-  if (!cleanTenant) {
-    throw new Error('MISSING_TENANT_CONTEXT: chayTruyVanBaoCao yêu cầu tenantId hợp lệ (cấm fallback DEFAULT)');
-  }
+  const cleanTenant = normalizeRequiredTenantId(tenantId, 'chayTruyVanBaoCao');
   const activePool = targetPool || reportPool;
   const client = await activePool.connect();
   const rawClientQuery = instrumentClientQuery(
@@ -246,6 +306,7 @@ pool.isPlatformPoolConfigured = isPlatformPoolConfigured;
 pool.chayTruyVanBaoCao = chayTruyVanBaoCao;
 pool.closeAllPools = closeAllPools;
 pool.shouldRunAutoDdl = shouldRunAutoDdl;
+pool.validateDatabaseEnv = validateDatabaseEnv;
 pool.instrumentClientQuery = instrumentClientQuery;
 pool.getDbMetrics = getDbMetricsSnapshot;
 

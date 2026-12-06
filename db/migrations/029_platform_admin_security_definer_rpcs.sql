@@ -9,6 +9,7 @@
 BEGIN;
 
 -- 1. KPI Overview toàn hệ thống cho Super Admin
+DROP FUNCTION IF EXISTS public.fn_platform_overview_tenants();
 CREATE OR REPLACE FUNCTION public.fn_platform_overview_tenants()
 RETURNS TABLE (
     tenantid                  VARCHAR,
@@ -60,6 +61,7 @@ AS $$
       FROM public.Tenants t;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_platform_overview_billing();
 CREATE OR REPLACE FUNCTION public.fn_platform_overview_billing()
 RETURNS TABLE (
     don_cho_duyet  BIGINT,
@@ -80,6 +82,7 @@ AS $$
 $$;
 
 -- 2. Danh sách Tenants kèm chỉ số thực tế xuyên tenant
+DROP FUNCTION IF EXISTS public.fn_platform_list_tenants(INT);
 CREATE OR REPLACE FUNCTION public.fn_platform_list_tenants(p_limit INT DEFAULT 200)
 RETURNS TABLE (
     tenantid                  VARCHAR,
@@ -150,6 +153,7 @@ AS $$
 $$;
 
 -- 3. Danh sách đơn billing toàn sàn cho Super Admin
+DROP FUNCTION IF EXISTS public.fn_platform_list_billing_orders(TEXT, INT);
 CREATE OR REPLACE FUNCTION public.fn_platform_list_billing_orders(p_status TEXT DEFAULT NULL, p_limit INT DEFAULT 100)
 RETURNS TABLE (
     id                 BIGINT,
@@ -181,6 +185,7 @@ AS $$
 $$;
 
 -- 4. Duyệt tay đơn Billing SaaS xuyên tenant (có FOR UPDATE + ghi Audit_Logs bắt buộc)
+DROP FUNCTION IF EXISTS public.fn_platform_manual_approve_billing(TEXT, TEXT, TEXT, JSONB, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_platform_manual_approve_billing(
     p_ma_don          TEXT,
     p_bank_tx_ref     TEXT,
@@ -285,6 +290,7 @@ END;
 $$;
 
 -- 5. Lấy thông tin Impersonate + ghi Audit_Logs bắt buộc dưới SECURITY DEFINER
+DROP FUNCTION IF EXISTS public.fn_platform_impersonate_prepare(TEXT, TEXT, TEXT, TIMESTAMPTZ, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_platform_impersonate_prepare(
     p_tenant_id       TEXT,
     p_admin_username  TEXT,

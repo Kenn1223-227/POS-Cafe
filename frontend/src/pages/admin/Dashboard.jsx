@@ -14,24 +14,26 @@ const PTTT_LABEL = {
   VOUCHER: '🎟️ Voucher / Điểm',
 }
 
+const EMPTY_REPORT = {
+  tongSoDon: 0,
+  tongDoanhThu: 0,
+  tongGiaVon: 0,
+  loiNhuanGop: 0,
+  tySuatLoiNhuan: 0,
+  tongChiPhiNhapKho: 0,
+  loiNhuanTamTinh: 0,
+  bieuDoDoanhThu: [],
+  doanhThuTheoPhuongThuc: [],
+  topMonBanChay: [],
+}
+
 export default function Dashboard() {
   const { user } = useAuthStore()
   const allowBomBcg = hasFeatureFlag(user, 'inventory_bom')
   const [tuNgay, setTuNgay] = useState(() => getTodayISO().slice(0, 8) + '01')
   const [denNgay, setDenNgay] = useState(() => getTodayISO())
   const [loading, setLoading] = useState(false)
-  const [report, setReport] = useState({
-    tongSoDon: 0,
-    tongDoanhThu: 0,
-    tongGiaVon: 0,
-    loiNhuanGop: 0,
-    tySuatLoiNhuan: 0,
-    tongChiPhiNhapKho: 0,
-    loiNhuanTamTinh: 0,
-    bieuDoDoanhThu: [],
-    doanhThuTheoPhuongThuc: [],
-    topMonBanChay: [],
-  })
+  const [report, setReport] = useState(EMPTY_REPORT)
   const [bcg, setBcg] = useState({ summary: null, items: [] })
   const fetchSeqRef = useRef(0)
 
@@ -46,8 +48,26 @@ export default function Dashboard() {
           : Promise.resolve({ summary: null, items: [] }),
       ])
       if (reqId !== fetchSeqRef.current) return
-      setReport(res)
-      setBcg(bcgRes || { summary: null, items: [] })
+      const safeRes = res && typeof res === 'object' ? res : {}
+      setReport({
+        ...EMPTY_REPORT,
+        ...safeRes,
+        tongSoDon: Number(safeRes.tongSoDon || 0),
+        tongDoanhThu: Number(safeRes.tongDoanhThu || 0),
+        tongGiaVon: Number(safeRes.tongGiaVon || 0),
+        loiNhuanGop: Number(safeRes.loiNhuanGop || 0),
+        tySuatLoiNhuan: Number(safeRes.tySuatLoiNhuan || 0),
+        tongChiPhiNhapKho: Number(safeRes.tongChiPhiNhapKho || 0),
+        loiNhuanTamTinh: Number(safeRes.loiNhuanTamTinh || 0),
+        bieuDoDoanhThu: Array.isArray(safeRes.bieuDoDoanhThu) ? safeRes.bieuDoDoanhThu : [],
+        doanhThuTheoPhuongThuc: Array.isArray(safeRes.doanhThuTheoPhuongThuc) ? safeRes.doanhThuTheoPhuongThuc : [],
+        topMonBanChay: Array.isArray(safeRes.topMonBanChay) ? safeRes.topMonBanChay : [],
+      })
+      const safeBcg = bcgRes && typeof bcgRes === 'object' ? bcgRes : {}
+      setBcg({
+        summary: safeBcg.summary || null,
+        items: Array.isArray(safeBcg.items) ? safeBcg.items : [],
+      })
     } catch {
       // Interceptor đã báo lỗi
     } finally {
@@ -62,7 +82,10 @@ export default function Dashboard() {
     return () => clearTimeout(t)
   }, [fetchReport])
 
-  const maxRevenue = Math.max(...report.bieuDoDoanhThu.map((d) => d.doanhThu), 1)
+  const bieuDoDoanhThu = Array.isArray(report?.bieuDoDoanhThu) ? report.bieuDoDoanhThu : []
+  const doanhThuTheoPhuongThuc = Array.isArray(report?.doanhThuTheoPhuongThuc) ? report.doanhThuTheoPhuongThuc : []
+  const topMonBanChay = Array.isArray(report?.topMonBanChay) ? report.topMonBanChay : []
+  const maxRevenue = Math.max(...bieuDoDoanhThu.map((d) => Number(d?.doanhThu || 0)), 1)
 
   return (
     <div className="space-y-6">
@@ -174,11 +197,11 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-5 bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-3">
           <h3 className="font-bold text-gray-800 text-base">💳 Cơ cấu Phương thức Thanh toán</h3>
-          {report.doanhThuTheoPhuongThuc.length === 0 ? (
+          {doanhThuTheoPhuongThuc.length === 0 ? (
             <p className="text-xs text-gray-400 py-6 text-center">Chưa có giao dịch trong kỳ</p>
           ) : (
             <div className="space-y-2.5">
-              {report.doanhThuTheoPhuongThuc.map((p) => {
+              {doanhThuTheoPhuongThuc.map((p) => {
                 const pct =
                   report.tongDoanhThu > 0 ? Math.round((p.tongTien / report.tongDoanhThu) * 100) : 0
                 return (
@@ -201,7 +224,7 @@ export default function Dashboard() {
 
         <div className="lg:col-span-7 bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-3">
           <h3 className="font-bold text-gray-800 text-base">🏆 Top Món Bán Chạy & Biên Lãi</h3>
-          {report.topMonBanChay.length === 0 ? (
+          {topMonBanChay.length === 0 ? (
             <p className="text-xs text-gray-400 py-6 text-center">Chưa có dữ liệu món bán</p>
           ) : (
             <div className="overflow-x-auto">
@@ -215,7 +238,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {report.topMonBanChay.map((m) => (
+                  {topMonBanChay.map((m) => (
                     <tr key={m.maMon} className="hover:bg-gray-50">
                       <td className="p-2.5 font-bold text-gray-800">{m.tenMon}</td>
                       <td className="p-2.5 text-right font-bold">{m.tongLy} ly</td>
@@ -240,15 +263,15 @@ export default function Dashboard() {
           📈 Biểu đồ Doanh thu & Lãi gộp theo ngày
         </h3>
 
-        {report.bieuDoDoanhThu.length === 0 ? (
+        {bieuDoDoanhThu.length === 0 ? (
           <div className="py-12 text-center text-gray-400 text-sm">
             Chưa có dữ liệu hóa đơn thanh toán trong khoảng thời gian này
           </div>
         ) : (
           <>
             <div className="h-64 flex items-end gap-3 pt-8 pb-2 px-2 overflow-x-auto border-b border-gray-200">
-              {report.bieuDoDoanhThu.map((item) => {
-                const heightPct = Math.max(8, Math.round((item.doanhThu / maxRevenue) * 100))
+              {bieuDoDoanhThu.map((item) => {
+                const heightPct = Math.max(8, Math.round((Number(item.doanhThu || 0) / maxRevenue) * 100))
                 return (
                   <div
                     key={item.ngay}
@@ -263,7 +286,7 @@ export default function Dashboard() {
                       title={`${item.ngay}: DT ${formatVND(item.doanhThu)} | Lãi gộp ${formatVND(item.loiNhuanGop)}`}
                     />
                     <span className="text-[11px] font-semibold text-gray-600 mt-2">
-                      {item.ngay.slice(5)}
+                      {String(item.ngay || '').slice(5)}
                     </span>
                     <span className="text-[10px] text-gray-400">{item.soDon} đơn</span>
                   </div>
@@ -283,7 +306,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {report.bieuDoDoanhThu.map((r) => (
+                  {bieuDoDoanhThu.map((r) => (
                     <tr key={r.ngay} className="hover:bg-gray-50">
                       <td className="p-3 font-semibold">{formatDate(r.ngay)}</td>
                       <td className="p-3 text-right">{r.soDon} đơn</td>

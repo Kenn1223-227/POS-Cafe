@@ -5,6 +5,7 @@
 
 -- 1. Hàm SECURITY DEFINER phạm vi hẹp cho middleware kiểm tra nhân viên đang hoạt động
 --    (tránh fail 401 hàng loạt khi kết nối DB dùng role app_runtime NOBYPASSRLS + Fail-Closed RLS)
+DROP FUNCTION IF EXISTS public.fn_check_staff_active(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_check_staff_active(p_manv TEXT)
 RETURNS BOOLEAN
 LANGUAGE sql

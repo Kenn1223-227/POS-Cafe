@@ -25,6 +25,7 @@ ALTER TABLE public.cathungan
     ADD COLUMN IF NOT EXISTS sozreport INT;
 
 -- 2. Hàm SECURITY DEFINER tra cứu cấu hình Ngân hàng & Khóa Webhook đã mã hóa AES-256-GCM theo tenantSlug / tenantId
+DROP FUNCTION IF EXISTS public.fn_lookup_tenant_webhook_config(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_tenant_webhook_config(p_slug_or_id TEXT)
 RETURNS TABLE (
     TenantId VARCHAR,
@@ -50,6 +51,7 @@ AS $$
 $$;
 
 -- 3. Hàm SECURITY DEFINER tra cứu hóa đơn đang mở có lọc cứng theo p_tenant_id (chống khớp chéo hóa đơn giữa các quán)
+DROP FUNCTION IF EXISTS public.fn_lookup_open_invoice_by_codes(TEXT[], TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_open_invoice_by_codes(
     p_codes TEXT[],
     p_tenant_id TEXT DEFAULT NULL

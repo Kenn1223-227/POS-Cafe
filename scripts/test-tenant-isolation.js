@@ -32,6 +32,8 @@ async function req(path, { method = 'GET', token = null, body = null, headers: e
     return { status: res.status, data };
 }
 
+const { buildSslConfig, sanitizePgConnectionString } = require('../src/core/dbSslConfig');
+
 function assert(cond, msg) {
     if (!cond) {
         console.error(`❌ FAIL: ${msg}`);
@@ -46,8 +48,8 @@ async function testDbLevelRls() {
         console.log('ℹ️ Bỏ qua kiểm tra RLS tầng DB trực tiếp (chưa có APP_RUNTIME_DATABASE_URL / DATABASE_URL)');
         return;
     }
-    const ssl = connStr.includes('localhost') ? false : { rejectUnauthorized: false };
-    const testPool = new Pool({ connectionString: connStr, ssl, max: 2, connectionTimeoutMillis: 5000 });
+    const ssl = buildSslConfig(connStr);
+    const testPool = new Pool({ connectionString: sanitizePgConnectionString(connStr), ssl, max: 2, connectionTimeoutMillis: 5000 });
     const tables = [
         'khuyenmai',
         'phieuthuchilatvat',
@@ -461,8 +463,8 @@ async function main() {
     } else if (process.env.APP_RUNTIME_DATABASE_URL || process.env.DATABASE_URL) {
         // Khi chưa set SEPAY_API_KEY trong .env: kiểm thử trực tiếp xuLyThanhToanGoiTuWebhook dưới role app_runtime (NOBYPASSRLS) khi app.current_tenant_id đang rỗng!
         const connStr = process.env.APP_RUNTIME_DATABASE_URL || process.env.DATABASE_URL;
-        const ssl = connStr.includes('localhost') ? false : { rejectUnauthorized: false };
-        const subPool = new Pool({ connectionString: connStr, ssl, max: 1, connectionTimeoutMillis: 5000 });
+        const ssl = buildSslConfig(connStr);
+        const subPool = new Pool({ connectionString: sanitizePgConnectionString(connStr), ssl, max: 1, connectionTimeoutMillis: 5000 });
         const client = await subPool.connect();
         try {
             await client.query('BEGIN');

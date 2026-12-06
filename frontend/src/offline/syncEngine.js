@@ -1,5 +1,5 @@
 import axiosClient from '../api/axiosClient'
-import { getOfflineSyncProof } from '../store/authStore'
+import { useAuthStore, getActiveBranchId, getOfflineSyncProof } from '../store/authStore'
 import {
   getAllOutboxJobs,
   updateOutboxJob,
@@ -19,6 +19,13 @@ export function isNetworkError(err) {
   return err.code === 'ECONNABORTED' || err.code === 'ERR_NETWORK'
 }
 
+function resolveApiBaseUrl() {
+  const base = String(axiosClient?.defaults?.baseURL || import.meta?.env?.VITE_API_URL || '')
+    .trim()
+    .replace(/\/+$/, '')
+  return base || '/api'
+}
+
 // Dựng hóa đơn tạm cục bộ để in Bill K80 & Tem Cốc 50x30 ngay lập tức khi mất mạng (cô lập TenantId + DeviceId + ULID + Ca gốc)
 export function buildOfflineOrderJob({
   type, // 'ORDER_CREATE' | 'QUICK_CHECKOUT' | 'INVOICE_PAY'
@@ -29,16 +36,24 @@ export function buildOfflineOrderJob({
   customer = null,
   promoPreview = null,
   idempotencyKey,
-  tenantId = 'DEFAULT',
+  tenantId,
+  branchId = null,
+  offlineSyncProof = null,
   maCaThuNganGoc = null,
 }) {
+  const cleanTenant = String(tenantId || '').trim()
+  if (!cleanTenant) {
+    throw new Error('MISSING_TENANT_CONTEXT')
+  }
   const now = new Date()
   const nowIso = now.toISOString()
   // [P0 FIX Phân hệ 7] OFF-${deviceId}-${YYYYMMDD}-${ULID_SHORT} chống trùng tuyệt đối giữa nhiều máy POS & nhiều ngày
   const shortId = generateOfflineClientId(now)
   const deviceId = getOrCreatePosDeviceId()
   const key = idempotencyKey || newIdempotencyKey()
-  const cleanTenant = String(tenantId || 'DEFAULT')
+  const resolvedBranchId = String(branchId || getActiveBranchId(useAuthStore.getState().user) || '').trim() || null
+  const resolvedProof = String(offlineSyncProof || getOfflineSyncProof() || '').trim() || null
+  const apiBaseUrl = resolveApiBaseUrl()
 
   if (type === 'INVOICE_PAY' && existingInvoice) {
     const rawTotal = Number(existingInvoice.tongTamTinh || 0)
@@ -69,6 +84,9 @@ export function buildOfflineOrderJob({
       id: `${shortId}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
       deviceId,
       tenantId: cleanTenant,
+      branchId: resolvedBranchId,
+      offlineSyncProof: resolvedProof,
+      apiBaseUrl,
       idempotencyKey: key,
       type: 'INVOICE_PAY',
       endpoint: '/order/thanhtoan',
@@ -151,6 +169,9 @@ export function buildOfflineOrderJob({
     id: `${shortId}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
     deviceId,
     tenantId: cleanTenant,
+    branchId: resolvedBranchId,
+    offlineSyncProof: resolvedProof,
+    apiBaseUrl,
     idempotencyKey: key,
     type,
     endpoint: type === 'QUICK_CHECKOUT' ? '/order/quick-checkout' : '/order',
@@ -270,6 +291,10 @@ export async function checkServerClockDrift() {
 
 // Đồng bộ tuần tự FIFO toàn bộ hàng đợi Outbox của đúng Tenant hiện tại lên Server (an toàn Idempotency-Key + Silent Refresh Token)
 export async function flushOutboxQueue({ tenantId = null, includeFailed = false, onUpdate } = {}) {
+  const cleanTenant = String(tenantId || useAuthStore.getState().user?.tenantId || '').trim()
+  if (!cleanTenant) {
+    throw new Error('MISSING_TENANT_CONTEXT')
+  }
   if (isFlushing) return { synced: 0, failed: 0, skipped: true }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { synced: 0, failed: 0, offline: true }
@@ -289,23 +314,25 @@ export async function flushOutboxQueue({ tenantId = null, includeFailed = false,
       clockDriftWarning = clockStatus.warning
       shiftWarnings.push(clockStatus.warning)
     }
-    const jobs = await getAllOutboxJobs(tenantId)
+    const jobs = await getAllOutboxJobs(cleanTenant)
     const targets = jobs.filter((j) => j.status === 'PENDING' || (includeFailed && j.status === 'FAILED'))
 
     for (const job of targets) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) break
 
       await updateOutboxJob(job.id, { status: 'SYNCING', lastError: null })
-      if (onUpdate) onUpdate(await getAllOutboxJobs(tenantId))
+      if (onUpdate) onUpdate(await getAllOutboxJobs(cleanTenant))
 
       try {
-        const offlineProof = getOfflineSyncProof()
+        const offlineProof = getOfflineSyncProof() || job.offlineSyncProof || ''
+        const branchId = job.branchId || getActiveBranchId(useAuthStore.getState().user) || ''
         const res = await axiosClient.post(job.endpoint, job.payload, {
           silent: true,
           headers: {
             'Idempotency-Key': job.idempotencyKey,
             'X-Offline-Sync': '1',
             ...(offlineProof ? { 'X-Offline-Proof': offlineProof } : {}),
+            ...(branchId ? { 'X-Branch-Id': branchId } : {}),
           },
         })
         if (res?.canhBaoLechCa) {
@@ -344,7 +371,12 @@ export async function flushOutboxQueue({ tenantId = null, includeFailed = false,
         }
 
         // [P0 FIX] Nếu Refresh Token cũng đã hết hạn/bị thu hồi (sau khi axiosClient đã thử silent refresh) -> giữ PENDING chờ đăng nhập/PIN lại
-        if (status === 401 || (status === 403 && /^Token/i.test(msg))) {
+        const cleanErrCode = String(maLoi || '').trim().toUpperCase()
+        if (
+          status === 401 ||
+          (status === 403 &&
+            (cleanErrCode === 'TOKEN_EXPIRED' || cleanErrCode === 'INVALID_TOKEN' || /^Token/i.test(msg)))
+        ) {
           await updateOutboxJob(job.id, {
             status: 'PENDING',
             lastError: 'Phiên đăng nhập đã hết hạn — mở khóa bằng PIN hoặc đăng nhập lại để đồng bộ đơn Offline',
@@ -384,11 +416,11 @@ export async function flushOutboxQueue({ tenantId = null, includeFailed = false,
         failed += 1
       }
 
-      if (onUpdate) onUpdate(await getAllOutboxJobs(tenantId))
+      if (onUpdate) onUpdate(await getAllOutboxJobs(cleanTenant))
     }
   } finally {
     isFlushing = false
-    if (onUpdate) onUpdate(await getAllOutboxJobs(tenantId))
+    if (onUpdate) onUpdate(await getAllOutboxJobs(cleanTenant))
   }
 
   return { synced, failed, authExpired, shiftNotOpen, shiftWarnings, clockDriftWarning }

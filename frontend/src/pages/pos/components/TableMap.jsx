@@ -1,6 +1,7 @@
 import { useState, useEffect, memo } from 'react'
 import toast from 'react-hot-toast'
 import { banService } from '../../../services/banService'
+import { orderService } from '../../../services/orderService'
 import { formatVND } from '../../../utils/format'
 import ConfirmPinModal from '../../../components/ConfirmPinModal'
 
@@ -10,6 +11,7 @@ const TableMap = memo(function TableMap({
   onSelectTable,
   onRefresh,
   userRole,
+  onConcurrentModified,
 }) {
   const areas = ['Tất cả', ...new Set(tables.map((t) => t.khuVuc || 'Khu chính'))]
   const [activeArea, setActiveArea] = useState('Tất cả')
@@ -21,6 +23,7 @@ const TableMap = memo(function TableMap({
   const [newBan, setNewBan] = useState({ maBan: '', tenBan: '', khuVuc: 'Khu chính' })
   const [loading, setLoading] = useState(false)
   const [reservedTableConfirm, setReservedTableConfirm] = useState(null)
+  const [cleaningConfirm, setCleaningConfirm] = useState(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
@@ -87,8 +90,20 @@ const TableMap = memo(function TableMap({
       const destTable = tables.find((t) => t.maBan === targetMaBan)
       if (onRefresh) await onRefresh()
       if (destTable) onSelectTable({ ...destTable, trangThai: 2 })
-    } catch {
-      // Interceptor xử lý
+    } catch (err) {
+      const status = err?.response?.status
+      const maLoi = err?.response?.data?.maLoi || err?.response?.data?.code
+      if (status === 409 && maLoi === 'DEST_TABLE_CLEANING') {
+        const destTable = tables.find((t) => t.maBan === targetMaBan) || null
+        setCleaningConfirm({
+          fromMaBan: selectedTable.maBan,
+          toMaBan: targetMaBan,
+          destTable,
+          message:
+            err.response?.data?.message ||
+            `${destTable?.tenBan || targetMaBan} đang ở trạng thái Chờ dọn! Xác nhận chuyển bàn và nhận khách ngay?`,
+        })
+      }
     } finally {
       setLoading(false)
     }
@@ -98,12 +113,19 @@ const TableMap = memo(function TableMap({
     e.preventDefault()
     if (!selectedTable || !mergeTargetMaBan) return
     setLoading(true)
+    const destTableObj = tables.find((t) => t.maBan === mergeTargetMaBan)
     try {
-      const destTableObj = tables.find((t) => t.maBan === mergeTargetMaBan)
-      const destVersion =
-        destTableObj?.hoaDonHienTai?.version ||
-        destTableObj?.version ||
-        1
+      let destVersion = destTableObj?.hoaDonHienTai?.version ?? null
+      if ((destVersion === null || destVersion === undefined) && Number(destTableObj?.trangThai) === 2) {
+        try {
+          const destInvoice = destTableObj?.maHoaDonMo
+            ? await orderService.getById(destTableObj.maHoaDonMo)
+            : await orderService.getByTable(mergeTargetMaBan)
+          destVersion = destInvoice?.version ?? null
+        } catch {
+          // Để server xác thực lại nếu không tải được version trước
+        }
+      }
       const res = await banService.gopBan({
         fromMaBan: selectedTable.maBan,
         toMaBan: mergeTargetMaBan,
@@ -111,11 +133,20 @@ const TableMap = memo(function TableMap({
       })
       toast.success(res.message || 'Gộp bàn thành công!')
       setShowMergeModal(false)
-      const destTable = tables.find((t) => t.maBan === mergeTargetMaBan)
       if (onRefresh) await onRefresh()
-      if (destTable) onSelectTable({ ...destTable, trangThai: 2 })
-    } catch {
-      // Interceptor xử lý
+      if (destTableObj) onSelectTable({ ...destTableObj, trangThai: 2 })
+    } catch (err) {
+      const status = err?.response?.status
+      const maLoi = err?.response?.data?.maLoi || err?.response?.data?.code
+      if (status === 409 && maLoi === 'ORDER_CONCURRENT_MODIFIED') {
+        setShowMergeModal(false)
+        if (typeof onConcurrentModified === 'function') {
+          await onConcurrentModified(err, destTableObj?.tenBan || mergeTargetMaBan)
+        } else {
+          toast.error(err.response?.data?.message || 'Hóa đơn bàn đích vừa được cập nhật, vui lòng thử lại!')
+          if (onRefresh) await onRefresh()
+        }
+      }
     } finally {
       setLoading(false)
     }
@@ -523,6 +554,35 @@ const TableMap = memo(function TableMap({
           setReservedTableConfirm(null)
         }}
         onCancel={() => setReservedTableConfirm(null)}
+      />
+      <ConfirmPinModal
+        open={Boolean(cleaningConfirm)}
+        mode="confirm"
+        title="Bàn đích đang chờ dọn"
+        message={cleaningConfirm?.message || ''}
+        confirmText="Xác nhận chuyển ngay"
+        onConfirm={async () => {
+          if (!cleaningConfirm) return
+          const pending = cleaningConfirm
+          setCleaningConfirm(null)
+          setLoading(true)
+          try {
+            const res = await banService.chuyenBan({
+              fromMaBan: pending.fromMaBan,
+              toMaBan: pending.toMaBan,
+              forceClean: true,
+            })
+            toast.success(res.message || 'Chuyển bàn thành công!')
+            setShowMoveModal(false)
+            if (onRefresh) await onRefresh()
+            if (pending.destTable) onSelectTable({ ...pending.destTable, trangThai: 2 })
+          } catch {
+            // Interceptor xử lý
+          } finally {
+            setLoading(false)
+          }
+        }}
+        onCancel={() => setCleaningConfirm(null)}
       />
     </div>
   )

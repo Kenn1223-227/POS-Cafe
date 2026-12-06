@@ -190,6 +190,7 @@ CREATE TABLE IF NOT EXISTS public.donqrchoduyet (
 CREATE INDEX IF NOT EXISTS idx_donqr_tenant_status ON public.donqrchoduyet (tenantid, trangthai, thoigiantao DESC);
 
 -- Hàm SECURITY DEFINER phạm vi hẹp cho route công khai /m/:tenantSlug/:tableToken (an toàn với Fail-Closed RLS)
+DROP FUNCTION IF EXISTS public.fn_resolve_qr_table(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_resolve_qr_table(p_slug TEXT, p_token TEXT)
 RETURNS TABLE (
     tenantid             VARCHAR(64),

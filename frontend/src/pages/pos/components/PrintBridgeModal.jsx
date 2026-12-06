@@ -63,9 +63,13 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
   const [loading, setLoading] = useState(false)
   const [noSaleModalOpen, setNoSaleModalOpen] = useState(false)
 
-  const currentTenantId = String(user?.tenantId || 'DEFAULT')
+  const currentTenantId = String(user?.tenantId || '').trim()
 
   const refreshPersistentQueue = useCallback(async () => {
+    if (!currentTenantId) {
+      setPersistentJobs([])
+      return
+    }
     const list = await getAllPersistentPrintJobs(currentTenantId)
     setPersistentJobs(list)
   }, [currentTenantId])
@@ -329,7 +333,9 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                   {persistentJobs.some((j) => j.status === 'DONE') && (
                     <button
                       type="button"
-                      onClick={() => void clearDonePersistentPrintJobs(currentTenantId).then(refreshPersistentQueue)}
+                      onClick={() => {
+                        if (currentTenantId) void clearDonePersistentPrintJobs(currentTenantId).then(refreshPersistentQueue)
+                      }}
                       className="min-h-11 px-3 rounded-xl bg-white border border-rose-200 text-stone-700 font-bold cursor-pointer"
                     >
                       Dọn lệnh đã xong

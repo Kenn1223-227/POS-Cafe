@@ -6,6 +6,7 @@ import { authService } from '../../../services/authService'
 import { formatVND, formatDateTime, getTodayISO } from '../../../utils/format'
 import { parseStaffQuickList } from '../../../utils/staffQuickList'
 import { newIdempotencyKey } from '../../../utils/idempotency'
+import ConfirmPinModal from '../../../components/ConfirmPinModal'
 
 const REFUND_METHODS = [
   { value: 'TIEN_MAT', label: '💵 Tiền mặt (cộng/trừ quỹ két)' },
@@ -44,6 +45,7 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
   const [ptttChenhLech, setPtttChenhLech] = useState('TIEN_MAT')
   const [lyDoDoi, setLyDoDoi] = useState('Khách xin đổi món ngay tại quầy')
   const [loadingSwapDetail, setLoadingSwapDetail] = useState(false)
+  const [pinChallenge, setPinChallenge] = useState(null)
   const historySeqRef = useRef(0)
 
   const loadHistory = useCallback(async () => {
@@ -117,7 +119,7 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
       setMenuList(validMenus)
       setToppingList(Array.isArray(tops) ? tops.filter((t) => !t.tamHet) : [])
       const swappable = (detail?.danhSachMon || []).filter(
-        (m) => !m.daHuy && ['ChoPhaChe', 'ChoPha', 'DangLam', 'DaXong'].includes(m.trangThaiPhaChe)
+        (m) => !m.daHuy && ['ChoPhaChe', 'ChoPha', 'DangLam', 'DaXong', 'DaPhucVu'].includes(m.trangThaiPhaChe)
       )
       if (swappable.length === 0) {
         toast.error(
@@ -154,28 +156,35 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
     const targetOldItem = (swapOrderDetail.danhSachMon || []).find(
       (m) => String(m.maCTHD) === String(selectedSwapCTHD)
     )
-    const isInProgressOrDone = ['DangLam', 'DaXong'].includes(targetOldItem?.trangThaiPhaChe)
-    if (isInProgressOrDone && !isManager && !/^\d{4,6}$/.test(managerPin.trim())) {
-      return toast.error('Đổi món đang pha / đã xong yêu cầu mã PIN Quản lý (4–6 số) để xác nhận hao hụt!')
+    const isInProgressOrDone = ['DangLam', 'DaXong', 'DaPhucVu'].includes(targetOldItem?.trangThaiPhaChe)
+    const requiresPrebillPin = Boolean(swapOrderDetail?.daInTamTinh)
+    const requiresPin = (isInProgressOrDone || requiresPrebillPin) && !isManager
+    if (requiresPin && !/^\d{4,6}$/.test(managerPin.trim())) {
+      return toast.error(
+        requiresPrebillPin
+          ? 'Hóa đơn đã in tạm tính — đổi món yêu cầu mã PIN Quản lý (4–6 số)!'
+          : 'Đổi món đang pha / đã xong / đã phục vụ yêu cầu mã PIN Quản lý (4–6 số) để xác nhận hao hụt!'
+      )
+    }
+    const swapPayload = {
+      maCTHD: Number(selectedSwapCTHD),
+      newItem: {
+        maMon: maMonMoi,
+        kichThuoc: kichThuocMoi,
+        soLuong: Number(soLuongMoi || 1),
+        ghiChu: ghiChuMoi.trim() || null,
+        toppings: swapToppings.map((t) => ({ maTopping: t.maTopping, soLuongMoiLy: Number(t.soLuong || 1) })),
+        modifiers: swapModifiers.map((m) => ({ optionId: m.optionId, groupId: m.groupId, qty: Number(m.qty || 1) })),
+      },
+      phuongThucBuHoan: ptttChenhLech,
+      lyDo: lyDoDoi.trim() || 'Khách xin đổi món tại quầy',
+      forceWasteIfInProgress: isInProgressOrDone,
+      managerPin: (isInProgressOrDone || requiresPrebillPin) && managerPin.trim() ? managerPin.trim() : null,
+      maNVDuyet: (isInProgressOrDone || requiresPrebillPin) && !isManager && maNVDuyet ? maNVDuyet : null,
     }
     setSubmitting(true)
     try {
-      const res = await orderService.swapOrderItem({
-        maCTHD: Number(selectedSwapCTHD),
-        newItem: {
-          maMon: maMonMoi,
-          kichThuoc: kichThuocMoi,
-          soLuong: Number(soLuongMoi || 1),
-          ghiChu: ghiChuMoi.trim() || null,
-          toppings: swapToppings.map((t) => ({ maTopping: t.maTopping, soLuongMoiLy: Number(t.soLuong || 1) })),
-          modifiers: swapModifiers.map((m) => ({ optionId: m.optionId, groupId: m.groupId, qty: Number(m.qty || 1) })),
-        },
-        phuongThucBuHoan: ptttChenhLech,
-        lyDo: lyDoDoi.trim() || 'Khách xin đổi món tại quầy',
-        forceWasteIfInProgress: isInProgressOrDone,
-        managerPin: isInProgressOrDone && managerPin.trim() ? managerPin.trim() : null,
-        maNVDuyet: isInProgressOrDone && !isManager && maNVDuyet ? maNVDuyet : null,
-      })
+      const res = await orderService.swapOrderItem(swapPayload)
       toast.success(res.message, { duration: 5000 })
       setSwapOrderDetail(null)
       setManagerPin('')
@@ -183,8 +192,28 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
       if (typeof onRefundSuccess === 'function') {
         onRefundSuccess(res)
       }
-    } catch {
-      // Interceptor xử lý
+    } catch (err) {
+      const status = err?.response?.status
+      const maLoi = String(err?.response?.data?.maLoi || '').toUpperCase()
+      const code = String(err?.response?.data?.code || '').toUpperCase()
+      if (status === 403 && (maLoi === 'CAN_PIN_QUAN_LY' || code === 'PREBILL_SWAP_FORBIDDEN' || code === 'CAN_PIN_QUAN_LY')) {
+        setPinChallenge({
+          title: '🔒 Yêu cầu PIN Quản lý để Đổi món',
+          message: err.response?.data?.message || 'Thao tác đổi món yêu cầu mã PIN Quản lý (4–6 số):',
+          onSubmitPin: async (pin) => {
+            const res = await orderService.swapOrderItem({
+              ...swapPayload,
+              forceWasteIfInProgress: true,
+              managerPin: pin,
+            })
+            toast.success(res.message, { duration: 5000 })
+            setSwapOrderDetail(null)
+            setManagerPin('')
+            await loadHistory()
+            if (typeof onRefundSuccess === 'function') onRefundSuccess(res)
+          },
+        })
+      }
     } finally {
       setSubmitting(false)
     }
@@ -214,20 +243,21 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
       refundSelectedIds.length > 0 &&
       refundSelectedIds.length < activeItems.length
 
+    const idemKey = refundIdemKey || newIdempotencyKey()
+    if (!refundIdemKey) setRefundIdemKey(idemKey)
+    const refundPayload = {
+      maHoaDon: selectedOrder.maHoaDon,
+      lyDo: lyDo.trim(),
+      phuongThucHoan,
+      hoanKho,
+      managerPin: managerPin.trim() || null,
+      maNVDuyet: !isManager && maNVDuyet ? maNVDuyet : null,
+      dsMaCTHDHoan: isPartial ? refundSelectedIds : null,
+      idempotencyKey: idemKey,
+    }
     setSubmitting(true)
     try {
-      const idemKey = refundIdemKey || newIdempotencyKey()
-      if (!refundIdemKey) setRefundIdemKey(idemKey)
-      const res = await orderService.hoanTienSauTT({
-        maHoaDon: selectedOrder.maHoaDon,
-        lyDo: lyDo.trim(),
-        phuongThucHoan,
-        hoanKho,
-        managerPin: managerPin.trim() || null,
-        maNVDuyet: !isManager && maNVDuyet ? maNVDuyet : null,
-        dsMaCTHDHoan: isPartial ? refundSelectedIds : null,
-        idempotencyKey: idemKey,
-      })
+      const res = await orderService.hoanTienSauTT(refundPayload)
       toast.success(res.message)
       setSelectedOrder(null)
       setRefundOrderDetail(null)
@@ -236,8 +266,29 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
       if (typeof onRefundSuccess === 'function') {
         onRefundSuccess(res)
       }
-    } catch {
-      // Interceptor đã báo lỗi
+    } catch (err) {
+      const status = err?.response?.status
+      const maLoi = String(err?.response?.data?.maLoi || '').toUpperCase()
+      const code = String(err?.response?.data?.code || '').toUpperCase()
+      if (status === 403 && (maLoi === 'CAN_PIN_QUAN_LY' || code === 'CAN_PIN_QUAN_LY')) {
+        setPinChallenge({
+          title: '🔒 Yêu cầu PIN Quản lý để Hoàn tiền',
+          message: err.response?.data?.message || 'Hoàn tiền sau thanh toán yêu cầu mã PIN Quản lý (4–6 số):',
+          onSubmitPin: async (pin) => {
+            const res = await orderService.hoanTienSauTT({
+              ...refundPayload,
+              managerPin: pin,
+              idempotencyKey: newIdempotencyKey(),
+            })
+            toast.success(res.message)
+            setSelectedOrder(null)
+            setRefundOrderDetail(null)
+            setRefundIdemKey('')
+            await loadHistory()
+            if (typeof onRefundSuccess === 'function') onRefundSuccess(res)
+          },
+        })
+      }
     } finally {
       setSubmitting(false)
     }
@@ -275,12 +326,13 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
         {swapOrderDetail ? (
           (() => {
             const swappableItems = (swapOrderDetail.danhSachMon || []).filter(
-              (m) => !m.daHuy && ['ChoPhaChe', 'ChoPha', 'DangLam', 'DaXong'].includes(m.trangThaiPhaChe)
+              (m) => !m.daHuy && ['ChoPhaChe', 'ChoPha', 'DangLam', 'DaXong', 'DaPhucVu'].includes(m.trangThaiPhaChe)
             )
             const currentOldItem = swappableItems.find(
               (m) => String(m.maCTHD) === String(selectedSwapCTHD)
             )
-            const isInProgressOrDone = ['DangLam', 'DaXong'].includes(currentOldItem?.trangThaiPhaChe)
+            const isInProgressOrDone = ['DangLam', 'DaXong', 'DaPhucVu'].includes(currentOldItem?.trangThaiPhaChe)
+            const requiresPrebillPin = Boolean(swapOrderDetail?.daInTamTinh)
             const newProduct = menuList.find((m) => m.maMon === maMonMoi)
             const newSizeObj =
               newProduct?.sizes?.find((s) => s.kichThuoc === kichThuocMoi) ||
@@ -342,10 +394,12 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
                   </select>
                 </div>
 
-                {isInProgressOrDone && (
+                {(isInProgressOrDone || requiresPrebillPin) && (
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
                     <p className="font-bold text-amber-900">
-                      ⚠️ Món đã sang trạng thái <b>{currentOldItem?.trangThaiPhaChe}</b> — đổi món sẽ ghi nhận <b>Hao hụt (Waste)</b>!
+                      {isInProgressOrDone
+                        ? `⚠️ Món đã sang trạng thái ${currentOldItem?.trangThaiPhaChe} — đổi món sẽ ghi nhận Hao hụt (Waste)!`
+                        : '🔒 Hóa đơn đã in tạm tính (Pre-bill) — đổi món bắt buộc xác thực PIN Quản lý!'}
                     </p>
                     {!isManager && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -835,6 +889,29 @@ export default function PaidOrdersRefundModal({ isOpen, onClose, isManager, onRe
           </div>
         )}
       </div>
+      <ConfirmPinModal
+        open={Boolean(pinChallenge)}
+        mode="pin"
+        showKeypad
+        title={pinChallenge?.title || '🔒 Yêu cầu PIN Quản lý'}
+        message={pinChallenge?.message || ''}
+        minLength={4}
+        confirmText="Xác nhận"
+        onCancel={() => setPinChallenge(null)}
+        onConfirm={async (pin) => {
+          const action = pinChallenge?.onSubmitPin
+          setPinChallenge(null)
+          if (!action) return
+          setSubmitting(true)
+          try {
+            await action(pin)
+          } catch {
+            // Interceptor xử lý
+          } finally {
+            setSubmitting(false)
+          }
+        }}
+      />
     </div>
   )
 }

@@ -60,6 +60,7 @@ END $$;
 --    Ví dụ: 2026-11-25 02:15+07 với cutoff = 4 -> 2026-11-24
 --           2026-11-25 04:00+07 với cutoff = 4 -> 2026-11-25
 -- -----------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.fn_compute_business_date(TIMESTAMPTZ, INT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_compute_business_date(
     p_ts          TIMESTAMPTZ,
     p_cutoff_hour INT DEFAULT 4,

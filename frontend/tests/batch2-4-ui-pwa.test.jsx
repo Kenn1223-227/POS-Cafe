@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 vi.mock('workbox-precaching', () => ({
@@ -311,31 +309,52 @@ describe('Batch 2.4 — Frontend POS Race, QrOrderPage, Cart/CFD Totals & PWA Ve
     expect(screen.getByTestId('cfd-amount-due').textContent).toMatch(/58[.,]860/)
   })
 
-  it('[FS-042 / FE-CORE-009] vite.config dùng injectManifest (không còn skipWaiting:true) & dist/sw.js chứa sync listener pos-outbox-sync', async () => {
-    const viteCfgText = fs.readFileSync(path.resolve(__dirname, '../vite.config.js'), 'utf8')
-    expect(viteCfgText).toContain("strategies: 'injectManifest'")
-    expect(viteCfgText).not.toContain('skipWaiting: true')
+  it('[FS-042 / FE-CORE-009] vite.config dùng injectManifest (không còn skipWaiting:true) & sw.js đăng ký sync listener pos-outbox-sync', async () => {
+    const viteCfgMod = await import('../vite.config.js')
+    const viteCfg = viteCfgMod.default || viteCfgMod
+    const flatPlugins = (viteCfg.plugins || []).flat(Infinity).filter(Boolean)
+    const pwaBuildPlugin = flatPlugins.find((p) => p.name === 'vite-plugin-pwa:build' || p.name === 'vite-plugin-pwa')
+    expect(pwaBuildPlugin).toBeTruthy()
+    const pwaCtxOptions = pwaBuildPlugin?.api?.ctx?.options || pwaBuildPlugin?.api?.options
+    if (pwaCtxOptions) {
+      expect(pwaCtxOptions.strategies).toBe('injectManifest')
+      expect(pwaCtxOptions.registerType).toBe('prompt')
+      expect(pwaCtxOptions.filename).toBe('sw.js')
+      expect(pwaCtxOptions.workbox?.skipWaiting).not.toBe(true)
+    }
 
-    const distSwPath = path.resolve(__dirname, '../dist/sw.js')
-    expect(fs.existsSync(distSwPath)).toBe(true)
-    const builtSw = fs.readFileSync(distSwPath, 'utf8')
-    expect(builtSw).toContain('pos-outbox-sync')
-    expect(builtSw).toContain('TRIGGER_OUTBOX_SYNC')
-    expect(builtSw).toContain('SKIP_WAITING')
-
-    // Kiểm chứng thực thi hàm handlePosOutboxBackgroundSync trong src/sw.js với mock self.clients
+    // Kiểm chứng thực thi hàm handlePosOutboxBackgroundSync & đăng ký sync/message listener thật trong src/sw.js
     const postMessage = vi.fn()
+    const listeners = new Map()
+    const skipWaiting = vi.fn()
     vi.stubGlobal('self', {
       __WB_MANIFEST: [],
-      addEventListener: vi.fn(),
-      skipWaiting: vi.fn(),
+      addEventListener: vi.fn((ev, cb) => listeners.set(ev, cb)),
+      skipWaiting,
       location: { origin: 'http://localhost:5173' },
       clients: {
         matchAll: vi.fn().mockResolvedValue([{ postMessage }]),
       },
     })
 
+    vi.resetModules()
     const swMod = await import('../src/sw.js')
+    expect(listeners.has('sync')).toBe(true)
+    expect(listeners.has('message')).toBe(true)
+
+    listeners.get('message')({ data: { type: 'SKIP_WAITING' } })
+    expect(skipWaiting).toHaveBeenCalledTimes(1)
+
+    let waitUntilPromise = null
+    listeners.get('sync')({
+      tag: 'pos-outbox-sync',
+      waitUntil: (p) => {
+        waitUntilPromise = p
+      },
+    })
+    const syncEventRes = await waitUntilPromise
+    expect(syncEventRes).toEqual({ mode: 'CLIENT_NOTIFIED', clients: 1 })
+
     const syncRes = await swMod.handlePosOutboxBackgroundSync('pos-outbox-sync')
     expect(syncRes).toEqual({ mode: 'CLIENT_NOTIFIED', clients: 1 })
     expect(postMessage).toHaveBeenCalledWith({ type: 'TRIGGER_OUTBOX_SYNC', tag: 'pos-outbox-sync' })

@@ -20,9 +20,10 @@ export const emitRoomSubscribe = (opts = {}) => {
   if (!socket) return false
   const user = useAuthStore.getState().user
   const branchId = opts.branchId || getActiveBranchId(user)
+  if (!branchId) return false
   const role = opts.role || DEFAULT_ROLE_BY_VAITRO[Number(user?.vaiTro)] || undefined
   const payload = {
-    ...(branchId ? { branchId } : {}),
+    branchId,
     ...(role ? { role } : {}),
     ...(opts.station ? { station: opts.station } : {}),
     lastSeq: Number.isFinite(Number(opts.lastSeq)) ? Number(opts.lastSeq) : lastKdsSeq,
@@ -33,7 +34,8 @@ export const emitRoomSubscribe = (opts = {}) => {
 
 export const getSocket = () => {
   if (!socket) {
-    socket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:3000', {
+    const socketUrl = String(import.meta.env.VITE_SOCKET_URL || 'http://localhost:3000').trim().replace(/\/+$/, '') || 'http://localhost:3000'
+    socket = io(socketUrl, {
       autoConnect: false,
       transports: ['websocket', 'polling'], // Fallback polling nếu mạng quán chặn WebSocket upgrade
       auth: (cb) => cb({ token: useAuthStore.getState().token }),
@@ -44,7 +46,14 @@ export const getSocket = () => {
 }
 
 export const disconnectSocket = () => {
-  if (socket && socket.connected) {
+  if (socket) {
     socket.disconnect()
   }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pos:auth-cleared', () => {
+    disconnectSocket()
+    resetLastKdsSeq()
+  })
 }

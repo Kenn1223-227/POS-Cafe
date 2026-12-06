@@ -68,6 +68,47 @@ async function removeOutboxJob(db, id) {
   })
 }
 
+async function markOutboxJobFailed(db, job, errorMessage) {
+  if (!db || !job?.id) return
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(OUTBOX_STORE, 'readwrite')
+    tx.objectStore(OUTBOX_STORE).put({
+      ...job,
+      status: 'FAILED',
+      retryCount: (Number(job.retryCount) || 0) + 1,
+      lastError: String(errorMessage || 'Lỗi nghiệp vụ khi đồng bộ đơn Offline'),
+    })
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
+function resolveJobTargetUrl(job) {
+  const endpoint = String(job?.endpoint || '').trim()
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
+  const rawBase = String(job?.apiBaseUrl || '').trim().replace(/\/+$/, '')
+  if (rawBase) {
+    if (rawBase.startsWith('/') && !rawBase.startsWith('//')) {
+      if (rawBase === '/api' && normalizedEndpoint.startsWith('/api/')) {
+        return normalizedEndpoint
+      }
+      return `${rawBase}${normalizedEndpoint}`
+    }
+    try {
+      const parsed = new URL(rawBase)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        if (rawBase.endsWith('/api') && normalizedEndpoint.startsWith('/api/')) {
+          return `${rawBase}${normalizedEndpoint.slice(4)}`
+        }
+        return `${rawBase}${normalizedEndpoint}`
+      }
+    } catch {
+      // Fallback sang relative /api path nếu apiBaseUrl không hợp lệ
+    }
+  }
+  return normalizedEndpoint.startsWith('/api') ? normalizedEndpoint : `/api${normalizedEndpoint}`
+}
+
 export async function handlePosOutboxBackgroundSync(tag = 'pos-outbox-sync') {
   const windowClients = await self.clients.matchAll({
     type: 'window',
@@ -89,24 +130,52 @@ export async function handlePosOutboxBackgroundSync(tag = 'pos-outbox-sync') {
     const pending = await readPendingOutboxJobs(db)
     let synced = 0
     for (const job of pending) {
-      const apiPath = job.endpoint.startsWith('/api') ? job.endpoint : `/api${job.endpoint}`
-      const res = await fetch(apiPath, {
+      const targetUrl = resolveJobTargetUrl(job)
+      const res = await fetch(targetUrl, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(job.idempotencyKey ? { 'Idempotency-Key': job.idempotencyKey } : {}),
           'X-Offline-Sync': '1',
-          ...(job.offlineSyncProof ? { 'X-Offline-Sync-Proof': job.offlineSyncProof } : {}),
+          ...(job.offlineSyncProof ? { 'X-Offline-Proof': job.offlineSyncProof } : {}),
+          ...(job.deviceId ? { 'X-Device-Id': job.deviceId } : {}),
+          ...(job.branchId ? { 'X-Branch-Id': job.branchId } : {}),
         },
         body: JSON.stringify(job.payload),
       })
+
+      const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase()
+      if (contentType.includes('text/html')) {
+        throw new Error(`Unexpected HTML response (${res.status}) for ${targetUrl}`)
+      }
+
       if (res.ok) {
         await removeOutboxJob(db, job.id)
         synced += 1
-      } else if (res.status === 401 || res.status >= 500) {
-        // Giữ nguyên job để thử lại hoặc đồng bộ khi người dùng mở POS
+        continue
+      }
+
+      let errBody = null
+      if (typeof res.json === 'function') {
+        errBody = await res.json().catch(() => null)
+      }
+      const maLoi = String(errBody?.maLoi || errBody?.code || '').trim().toUpperCase()
+      const errMsg = String(errBody?.message || `HTTP ${res.status}`)
+
+      const isRetryable =
+        res.status === 401 ||
+        (res.status === 403 && (maLoi === 'TOKEN_EXPIRED' || maLoi === 'INVALID_TOKEN' || /^Token/i.test(errMsg))) ||
+        res.status >= 500 ||
+        (res.status === 409 && (maLoi === 'SHIFT_NOT_OPEN_FOR_SYNC' || maLoi === 'CHUA_MO_CA'))
+
+      if (isRetryable) {
+        // Giữ nguyên PENDING để thử lại hoặc đồng bộ khi người dùng mở POS
         throw new Error(`Retryable background sync status: ${res.status}`)
+      }
+
+      if (res.status >= 400 && res.status < 500) {
+        await markOutboxJobFailed(db, job, errMsg)
       }
     }
     return { mode: 'SW_DIRECT_SYNC', synced }

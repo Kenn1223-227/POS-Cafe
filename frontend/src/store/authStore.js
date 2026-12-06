@@ -1,6 +1,11 @@
 import { create } from 'zustand'
-import { disconnectSocket } from '../socket/socketClient'
 import { usePosStore } from './posStore'
+
+function notifyAuthCleared() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('pos:auth-cleared'))
+  }
+}
 
 const VIETQR_CONFIG_KEY = 'pos_vietqr_config'
 
@@ -24,10 +29,10 @@ const CLIENT_PROOF_PEPPER = 'CafePOS_Offline_Proof_v1'
 
 export function getActiveBranchId(user) {
   if (!user) return ''
-  const explicit = String(user.branchId || '').trim()
-  if (explicit) return explicit
   const tid = String(user.tenantId || '').trim()
-  return tid ? `${tid}_MAIN` : ''
+  if (!tid) return ''
+  const explicit = String(user.branchId || '').trim()
+  return explicit || `${tid}_MAIN`
 }
 
 function computeClientProofSignature(payload) {
@@ -163,6 +168,9 @@ export const useAuthStore = create((set, get) => ({
       if (offlineSyncProof) {
         sessionStorage.setItem(OFFLINE_SYNC_PROOF_KEY, String(offlineSyncProof))
         localStorage.setItem(OFFLINE_SYNC_PROOF_KEY, String(offlineSyncProof))
+      } else {
+        sessionStorage.removeItem(OFFLINE_SYNC_PROOF_KEY)
+        localStorage.removeItem(OFFLINE_SYNC_PROOF_KEY)
       }
     } catch {
       // ignore
@@ -171,13 +179,12 @@ export const useAuthStore = create((set, get) => ({
   },
 
   clearLocalAuth: () => {
-    disconnectSocket()
     clearAuthAndPosSessionStorage(true)
     set({ token: null, user: null, authBootstrapped: true })
+    notifyAuthCleared()
   },
 
   logout: () => {
-    disconnectSocket()
     const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/+$/, '')
     if (typeof fetch === 'function') {
       fetch(`${apiBase}/auth/logout`, {
@@ -186,8 +193,7 @@ export const useAuthStore = create((set, get) => ({
         headers: { 'Content-Type': 'application/json' },
       }).catch(() => {})
     }
-    clearAuthAndPosSessionStorage(true)
-    set({ token: null, user: null, authBootstrapped: true })
+    useAuthStore.getState().clearLocalAuth()
   },
 }))
 

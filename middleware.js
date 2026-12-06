@@ -66,7 +66,7 @@ function getRefreshCookie(req) {
 }
 
 function getCookieSameSite() {
-    const configured = String(process.env.COOKIE_SAMESITE || '').trim();
+    const configured = String(process.env.COOKIE_SAMESITE ?? process.env.COOKIE_SAME_SITE ?? '').trim();
     if (configured) {
         if (/^none$/i.test(configured)) return 'None';
         if (/^strict$/i.test(configured)) return 'Strict';

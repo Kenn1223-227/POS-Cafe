@@ -8,14 +8,19 @@ export default function PlatformProtectedRoute({ children }) {
 
   useEffect(() => {
     let active = true
-    if (cachedAdmin) return undefined
+    const handleAuthExpired = () => {
+      if (!active) return
+      platformAuth.clearSession()
+      setStatus('unauthenticated')
+    }
+    window.addEventListener('platform:auth-expired', handleAuthExpired)
 
     platformService
       .me()
       .then((res) => {
         if (!active) return
         if (res?.admin) {
-          platformAuth.setSession(null, res.admin)
+          platformAuth.setSession(platformAuth.getToken(), res.admin)
           setStatus('authenticated')
         } else {
           platformAuth.clearSession()
@@ -30,8 +35,9 @@ export default function PlatformProtectedRoute({ children }) {
 
     return () => {
       active = false
+      window.removeEventListener('platform:auth-expired', handleAuthExpired)
     }
-  }, [cachedAdmin])
+  }, [])
 
   if (status === 'checking') {
     return (

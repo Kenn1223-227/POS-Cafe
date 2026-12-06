@@ -102,6 +102,7 @@ END $$;
 
 -- 3b. Các hàm SECURITY DEFINER phạm vi hẹp cho bước định tuyến ban đầu khi chạy Fail-Closed RLS với role NOBYPASSRLS
 --     (Login chưa biết TenantId, Webhook VietQR chỉ có mã hóa đơn/mã đơn SUB trong nội dung chuyển khoản)
+DROP FUNCTION IF EXISTS public.fn_lookup_login_user(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_login_user(p_username TEXT)
 RETURNS TABLE (
     MaNV VARCHAR,
@@ -135,6 +136,7 @@ AS $$
      LIMIT 1;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_lookup_open_invoice_by_codes(TEXT[]);
 CREATE OR REPLACE FUNCTION public.fn_lookup_open_invoice_by_codes(p_codes TEXT[])
 RETURNS TABLE (MaHoaDon TEXT, TenantId VARCHAR)
 LANGUAGE sql

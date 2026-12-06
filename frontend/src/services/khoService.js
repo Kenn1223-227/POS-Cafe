@@ -16,10 +16,13 @@ const mapNL = (r) => ({
   maNCCMacDinh: r.maNCCMacDinh ?? r.manccmacdinh ?? null,
 })
 
+const extractList = (res) =>
+  Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : Array.isArray(res?.danhSach) ? res.danhSach : []
+
 export const khoService = {
   getAllNguyenLieu: async (params = {}) => {
-    const rows = await axiosClient.get('/kho/nguyenlieu', { params })
-    return rows.map(mapNL)
+    const res = await axiosClient.get('/kho/nguyenlieu', { params })
+    return extractList(res).filter((r) => r && typeof r === 'object').map(mapNL)
   },
 
   setNguyenLieuTamHet: (maNL, tamHet) =>
@@ -46,8 +49,8 @@ export const khoService = {
   lookupBarcode: (code) => axiosClient.get(`/kho/barcode/${encodeURIComponent(code)}`),
 
   canhBao: async (params = {}) => {
-    const rows = await axiosClient.get('/kho/canhbao', { params })
-    return rows.map(mapNL)
+    const res = await axiosClient.get('/kho/canhbao', { params })
+    return extractList(res).filter((r) => r && typeof r === 'object').map(mapNL)
   },
 
   nhap: (body) => axiosClient.post('/kho/nhap', body),
@@ -91,7 +94,8 @@ export const khoService = {
     const d = await axiosClient.get('/kho/candoi', {
       params: { tuNgay, denNgay, ...(branchId ? { branchId } : {}) },
     })
-    return (d.canDoiKho || []).map((r) => ({
+    const list = Array.isArray(d?.canDoiKho) ? d.canDoiKho : Array.isArray(d) ? d : []
+    return list.filter((r) => r && typeof r === 'object').map((r) => ({
       ...mapNL(r),
       tongNhap: Number(r.tongnhap ?? r.tongNhap ?? 0),
       tongXuatHuy: Number(r.tongxuathuy ?? r.tongXuatHuy ?? 0),

@@ -104,6 +104,7 @@ CREATE POLICY tenant_isolation_einvoices ON public.einvoices
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), ''));
 
 -- 4. Hàm SECURITY DEFINER phạm vi hẹp cho Self-Service E-Invoice QR (không cần JWT)
+DROP FUNCTION IF EXISTS public.fn_public_lookup_einvoice(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_public_lookup_einvoice(p_lookup_code TEXT)
 RETURNS TABLE (
     einvoice_id         BIGINT,
@@ -218,6 +219,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_public_request_einvoice(TEXT, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.fn_public_request_einvoice(
     p_lookup_code        TEXT,
     p_buyer_tax_code     TEXT,

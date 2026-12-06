@@ -22,6 +22,7 @@ END $$;
 -- 2. Vá lỗi P0 #2: Các hàm SECURITY DEFINER phạm vi hẹp cho Webhook VietQR, Billing SaaS & Register
 --    (Đảm bảo 100% luồng Webhook & Đăng ký quán hoạt động ổn định dưới app_runtime NOBYPASSRLS)
 
+DROP FUNCTION IF EXISTS public.fn_lookup_billing_order(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_lookup_billing_order(p_ma_don TEXT)
 RETURNS TABLE (
     Id BIGINT,
@@ -41,6 +42,7 @@ AS $$
      LIMIT 1;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_username_exists(TEXT);
 CREATE OR REPLACE FUNCTION public.fn_username_exists(p_username TEXT)
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -55,6 +57,7 @@ AS $$
 $$;
 
 -- Ghi nhận Webhook Event chống trùng lặp Idempotent (chạy an toàn trước khi biết TenantId)
+DROP FUNCTION IF EXISTS public.fn_record_webhook_event(VARCHAR, VARCHAR, NUMERIC, TEXT, JSONB);
 CREATE OR REPLACE FUNCTION public.fn_record_webhook_event(
     p_nha_cung_cap VARCHAR,
     p_ma_gd_ngoai  VARCHAR,
@@ -82,6 +85,7 @@ END;
 $$;
 
 -- Cập nhật kết quả đối soát Webhook Event (gán đúng TenantId & MaHoaDonKhop sau khi khớp đơn)
+DROP FUNCTION IF EXISTS public.fn_update_webhook_event(VARCHAR, VARCHAR, TEXT, VARCHAR);
 CREATE OR REPLACE FUNCTION public.fn_update_webhook_event(
     p_ma_gd_ngoai    VARCHAR,
     p_trang_thai     VARCHAR,
