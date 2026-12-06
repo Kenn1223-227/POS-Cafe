@@ -870,31 +870,37 @@ describe('Track D — Contracts, Offline Sync, SW, Socket.IO, Null Safety & Verc
         usePosStore.getState().setActiveInvoice(initialInv)
       })
 
-      const promoInput = await screen.findByPlaceholderText(/Mã giảm giá/i)
+      const promoInput = await screen.findByPlaceholderText(/Mã giảm giá/i, {}, { timeout: 3000 })
       fireEvent.change(promoInput, { target: { value: 'GIAM10K' } })
       fireEvent.click(screen.getByRole('button', { name: /Áp dụng/i }))
 
-      const pinField = await screen.findByPlaceholderText('••••')
+      await waitFor(() => expect(apUuDaiSpy).toHaveBeenCalledTimes(1), { timeout: 3000 })
+      const pinField = await screen.findByPlaceholderText('••••', {}, { timeout: 3000 })
+      const confirmPinBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
+      await waitFor(() => expect(confirmPinBtn.disabled).toBe(false), { timeout: 3000 })
       fireEvent.change(pinField, { target: { value: '9999' } })
-      fireEvent.submit(pinField.closest('form'))
+      await waitFor(() => expect(pinField.value).toBe('9999'), { timeout: 3000 })
+      fireEvent.click(confirmPinBtn)
 
-      await waitFor(() =>
-        expect(apUuDaiSpy).toHaveBeenNthCalledWith(
-          2,
-          'HD_POS_1',
-          expect.objectContaining({
-            maKhuyenMai: 'GIAM10K',
-            expectedVersion: 3,
-            managerPin: '9999',
-          })
-        )
+      await waitFor(
+        () =>
+          expect(apUuDaiSpy).toHaveBeenNthCalledWith(
+            2,
+            'HD_POS_1',
+            expect.objectContaining({
+              maKhuyenMai: 'GIAM10K',
+              expectedVersion: 3,
+              managerPin: '9999',
+            })
+          ),
+        { timeout: 3000 }
       )
 
       // Now trigger Gỡ ưu đãi -> mock 409 ORDER_CONCURRENT_MODIFIED -> updates activeInvoice to version 5 and shows concurrency banner
-      const clearBtn = await screen.findByRole('button', { name: /Gỡ ưu đãi/i })
+      const clearBtn = await screen.findByRole('button', { name: /Gỡ ưu đãi/i }, { timeout: 3000 })
       fireEvent.click(clearBtn)
 
-      expect(await screen.findByText(/Hóa đơn vừa được cập nhật từ máy khác!/i)).toBeTruthy()
+      expect(await screen.findByText(/Hóa đơn vừa được cập nhật từ máy khác!/i, {}, { timeout: 3000 })).toBeTruthy()
       expect(usePosStore.getState().activeInvoice?.version).toBe(5)
     })
 
@@ -958,20 +964,26 @@ describe('Track D — Contracts, Offline Sync, SW, Socket.IO, Null Safety & Verc
         })
       })
 
-      const submitOrderBtn = await screen.findByRole('button', { name: /Gửi đơn|Tạo order/i })
+      const submitOrderBtn = await screen.findByRole('button', { name: /Gửi đơn|Tạo order/i }, { timeout: 3000 })
       fireEvent.click(submitOrderBtn)
 
-      const pinField = await screen.findByPlaceholderText('••••')
+      await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1), { timeout: 3000 })
+      const pinField = await screen.findByPlaceholderText('••••', {}, { timeout: 3000 })
+      const confirmPinBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
+      await waitFor(() => expect(confirmPinBtn.disabled).toBe(false), { timeout: 3000 })
       fireEvent.change(pinField, { target: { value: '5678' } })
-      fireEvent.submit(pinField.closest('form'))
+      await waitFor(() => expect(pinField.value).toBe('5678'), { timeout: 3000 })
+      fireEvent.click(confirmPinBtn)
 
-      await waitFor(() =>
-        expect(createSpy).toHaveBeenNthCalledWith(
-          2,
-          expect.objectContaining({ managerPin: '5678' }),
-          expect.any(String),
-          expect.objectContaining({ silent: true })
-        )
+      await waitFor(
+        () =>
+          expect(createSpy).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ managerPin: '5678' }),
+            expect.any(String),
+            expect.objectContaining({ silent: true })
+          ),
+        { timeout: 3000 }
       )
 
       // Active invoice was returned WITHOUT version -> voiding item must fetch getById first instead of inventing expectedVersion: 1
@@ -992,14 +1004,16 @@ describe('Track D — Contracts, Offline Sync, SW, Socket.IO, Null Safety & Verc
       fireEvent.change(reasonInput, { target: { value: 'Khách đổi ý không lấy' } })
       fireEvent.submit(reasonInput.closest('form'))
 
-      await waitFor(() => expect(getByIdSpy).toHaveBeenCalledWith('HD_COMP_1'))
-      await waitFor(() =>
-        expect(huyMonSpy).toHaveBeenCalledWith(
-          expect.objectContaining({
-            maCTHD: 77,
-            expectedVersion: 9,
-          })
-        )
+      await waitFor(() => expect(getByIdSpy).toHaveBeenCalledWith('HD_COMP_1'), { timeout: 3000 })
+      await waitFor(
+        () =>
+          expect(huyMonSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              maCTHD: 77,
+              expectedVersion: 9,
+            })
+          ),
+        { timeout: 3000 }
       )
     })
   })

@@ -1940,7 +1940,7 @@ export default function PosPage() {
       ? 'pos-theme-dark'
       : posTheme === 'high-contrast'
       ? 'pos-theme-high-contrast'
-      : 'bg-stone-100'
+      : ''
 
   return (
     <div className={`min-h-screen flex flex-col bg-surface-1 text-ink-primary ${themeClass}`}>
