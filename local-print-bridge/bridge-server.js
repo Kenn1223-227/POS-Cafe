@@ -1415,12 +1415,24 @@ async function handleBridgeRequest(req, res) {
 const server = http.createServer(handleBridgeRequest);
 
 // Polling tự động mỗi 1.5s để nối tiếp các lệnh in đang tạm dừng do kẹt giấy khi cảm biến về 0x00 READY
-const sensorRecoveryInterval = setInterval(() => {
-    void resumePausedSpoolJobs();
-}, 1500);
-sensorRecoveryInterval.unref();
+let sensorRecoveryInterval = null;
+function startSensorRecovery() {
+    if (sensorRecoveryInterval) return sensorRecoveryInterval;
+    sensorRecoveryInterval = setInterval(() => {
+        void resumePausedSpoolJobs();
+    }, 1500);
+    sensorRecoveryInterval.unref();
+    return sensorRecoveryInterval;
+}
+function stopBridgeTimers() {
+    if (sensorRecoveryInterval) {
+        clearInterval(sensorRecoveryInterval);
+        sensorRecoveryInterval = null;
+    }
+}
 
 if (require.main === module) {
+    startSensorRecovery();
     server.listen(PORT, HOST, () => {
         const lanIps = getLocalLanAddresses();
         console.log('');
@@ -1582,4 +1594,6 @@ module.exports = {
     validatePrinterHost,
     pruneLanOrders,
     getLanOrders,
+    startSensorRecovery,
+    stopBridgeTimers,
 };

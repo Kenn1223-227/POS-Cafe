@@ -96,6 +96,9 @@ function loadIsolatedBridge({ configData = {}, envOverrides = {} } = {}) {
     const mod = require('../../local-print-bridge/bridge-server.js');
 
     const cleanup = () => {
+        if (typeof mod.stopBridgeTimers === 'function') {
+            mod.stopBridgeTimers();
+        }
         for (const k of keys) {
             if (prevEnv[k] === undefined) delete process.env[k];
             else process.env[k] = prevEnv[k];
