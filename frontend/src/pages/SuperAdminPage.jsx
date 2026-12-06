@@ -464,19 +464,21 @@ export default function SuperAdminPage({ mode = 'console' }) {
   })
 
   return (
-    <div className="min-h-screen bg-surface-1 text-ink-primary">
+    <div className="min-h-screen bg-surface-1 text-ink-primary max-w-full overflow-x-hidden">
       {/* Topbar tách biệt hoàn toàn với POS */}
-      <header className="bg-surface-2 border-b border-border-subtle text-ink-primary px-5 py-3 shadow-sm sticky top-0 z-20">
+      <header className="bg-surface-2 border-b border-border-subtle text-ink-primary px-4 sm:px-5 py-3 shadow-sm sticky top-0 z-20 max-w-full overflow-x-hidden">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-lg bg-accent text-accent-text flex items-center justify-center font-bold text-lg shadow-tactile">
-              🛡️
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-lg bg-accent text-accent-text flex items-center justify-center shrink-0 shadow-tactile">
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+              </svg>
             </span>
-            <div>
-              <h1 className="font-display text-lg font-bold tracking-tight text-ink-primary">
+            <div className="min-w-0">
+              <h1 className="font-display text-lg font-bold tracking-tight text-ink-primary truncate">
                 Platform Super Admin Console
               </h1>
-              <p className="text-[11px] text-ink-secondary">
+              <p className="text-[11px] text-ink-secondary truncate">
                 Operator: <b className="text-accent">{admin.fullName || admin.username}</b> (@{admin.username}) • Độc lập hoàn toàn với Tenant POS
               </p>
             </div>
@@ -487,27 +489,41 @@ export default function SuperAdminPage({ mode = 'console' }) {
               type="button"
               onClick={() => void loadConsoleData()}
               disabled={loading}
-              className="min-h-[44px] px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold cursor-pointer transition"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold whitespace-nowrap cursor-pointer transition"
             >
-              {loading ? '⏳ Đang tải...' : '🔄 Làm mới'}
+              <svg className="w-4 h-4 shrink-0 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+              {loading ? 'Đang tải...' : 'Làm mới'}
             </button>
             <button
               type="button"
+              aria-label="🔑 Đổi mật khẩu"
               onClick={() => setShowPwdModal(true)}
-              className="min-h-[44px] px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold cursor-pointer transition"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold whitespace-nowrap cursor-pointer transition"
             >
-              🔑 Đổi mật khẩu
+              <svg className="w-4 h-4 shrink-0 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" />
+                <path d="m21 2-9.6 9.6" />
+                <circle cx="7.5" cy="15.5" r="5.5" />
+              </svg>
+              Đổi mật khẩu
             </button>
             <Link
               to="/login"
-              className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold transition"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold whitespace-nowrap transition"
             >
-              ☕ Về trang đăng nhập POS
+              <svg className="w-4 h-4 shrink-0 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+                <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+              </svg>
+              Về trang đăng nhập POS
             </Link>
             <button
               type="button"
               onClick={handleLogout}
-              className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 font-bold cursor-pointer"
+              className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-lg bg-status-danger-bg hover:bg-status-danger/20 border border-status-danger/40 text-status-danger font-semibold whitespace-nowrap cursor-pointer transition"
             >
               Đăng xuất
             </button>
@@ -515,69 +531,75 @@ export default function SuperAdminPage({ mode = 'console' }) {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto p-5 space-y-5">
+      <main className="max-w-7xl mx-auto p-4 sm:p-5 space-y-5">
         {/* KPI Cards */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Tổng số quán</p>
-            <p className="text-2xl font-black text-slate-900 mt-1">{formatNumber(kpi.totalTenants || 0)}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Trả phí: <b className="text-emerald-700">{kpi.activePaid || 0}</b> • FREE:{' '}
-              <b className="text-sky-700">{kpi.activeFree || 0}</b> • Thử: <b className="text-amber-700">{kpi.activeTrial || 0}</b>
+          <div className="bg-surface-2 p-4 rounded-lg border border-border-subtle shadow-sm">
+            <p className="text-[11px] font-bold text-ink-secondary uppercase tracking-wider">Tổng số quán</p>
+            <p className="font-mono-num text-2xl font-bold text-ink-primary mt-1">{formatNumber(kpi.totalTenants || 0)}</p>
+            <p className="text-[11px] text-ink-secondary mt-0.5 font-mono-num">
+              Trả phí: <b className="text-ink-primary">{kpi.activePaid || 0}</b> • FREE:{' '}
+              <b className="text-ink-primary">{kpi.activeFree || 0}</b> • Thử: <b className="text-accent">{kpi.activeTrial || 0}</b>
             </p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">MRR Ước tính</p>
-            <p className="text-2xl font-black text-emerald-700 mt-1">{formatVND(kpi.mrrEstimate || 0)}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Tổng thu gói: <b>{formatVND(kpi.totalBillingRevenue || 0)}</b>
+          <div className="bg-surface-2 p-4 rounded-lg border border-border-subtle shadow-sm">
+            <p className="text-[11px] font-bold text-ink-secondary uppercase tracking-wider">MRR Ước tính</p>
+            <p className="font-mono-num text-2xl font-bold text-ink-primary mt-1">{formatVND(kpi.mrrEstimate || 0)}</p>
+            <p className="text-[11px] text-ink-secondary mt-0.5 font-mono-num">
+              Tổng thu gói: <b className="text-ink-primary">{formatVND(kpi.totalBillingRevenue || 0)}</b>
             </p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Đơn nâng cấp chờ duyệt</p>
-            <p className="text-2xl font-black text-amber-700 mt-1">{formatNumber(kpi.pendingBillingCount || 0)}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Giá trị: <b>{formatVND(kpi.pendingBillingAmount || 0)}</b>
+          <div className="bg-surface-2 p-4 rounded-lg border border-border-subtle shadow-sm">
+            <p className="text-[11px] font-bold text-ink-secondary uppercase tracking-wider">Đơn nâng cấp chờ duyệt</p>
+            <p className="font-mono-num text-2xl font-bold text-accent mt-1">{formatNumber(kpi.pendingBillingCount || 0)}</p>
+            <p className="text-[11px] text-ink-secondary mt-0.5 font-mono-num">
+              Giá trị: <b className="text-ink-primary">{formatVND(kpi.pendingBillingAmount || 0)}</b>
             </p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Đơn POS 7 ngày qua</p>
-            <p className="text-2xl font-black text-indigo-700 mt-1">{formatNumber(kpi.totalOrders7d || 0)}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">Trên toàn bộ hệ thống</p>
+          <div className="bg-surface-2 p-4 rounded-lg border border-border-subtle shadow-sm">
+            <p className="text-[11px] font-bold text-ink-secondary uppercase tracking-wider">Đơn POS 7 ngày qua</p>
+            <p className="font-mono-num text-2xl font-bold text-ink-primary mt-1">{formatNumber(kpi.totalOrders7d || 0)}</p>
+            <p className="text-[11px] text-ink-secondary mt-0.5">Trên toàn bộ hệ thống</p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Ân hạn / Hết hạn</p>
-            <p className="text-2xl font-black text-red-600 mt-1">
+          <div className="bg-surface-2 p-4 rounded-lg border border-border-subtle shadow-sm">
+            <p className="text-[11px] font-bold text-ink-secondary uppercase tracking-wider">Ân hạn / Hết hạn</p>
+            <p
+              className={`font-mono-num text-2xl font-bold mt-1 ${
+                (kpi.gracePeriod || 0) + (kpi.expiredOrSuspended || 0) > 0 ? 'text-status-danger' : 'text-ink-primary'
+              }`}
+            >
               {(kpi.gracePeriod || 0) + (kpi.expiredOrSuspended || 0)}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Ân hạn: <b>{kpi.gracePeriod || 0}</b> • Khóa/Hết: <b>{kpi.expiredOrSuspended || 0}</b>
+            <p className="text-[11px] text-ink-secondary mt-0.5 font-mono-num">
+              Ân hạn: <b className="text-ink-primary">{kpi.gracePeriod || 0}</b> • Khóa/Hết:{' '}
+              <b className="text-ink-primary">{kpi.expiredOrSuspended || 0}</b>
             </p>
           </div>
         </div>
 
         {/* ==================== HEALTH METRICS & CHURN RADAR 3 MÀU (PHÂN HỆ 9) ==================== */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+        <div className="bg-surface-2 border border-border-subtle rounded-lg p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-extrabold text-slate-900">
-                📡 Health Metrics &amp; Churn Radar 3 Màu (Đơn 3N vs TB 14N • Offline FAILED • Last Login • Hạn gói)
+              <h2 className="font-display text-sm font-bold text-ink-primary">
+                Health Metrics &amp; Churn Radar 3 Màu (Đơn 3N vs TB 14N • Offline FAILED • Last Login • Hạn gói)
               </h2>
-              <p className="text-[11px] text-slate-500">
-                Viral PLG Referrals từ QR hóa đơn: <b className="text-indigo-700">{kpi.viralReferralCount || 0} quán</b> • Bấm vào từng thẻ để lọc nhanh danh sách quán bên dưới
+              <p className="text-[11px] text-ink-secondary">
+                Viral PLG Referrals từ QR hóa đơn:{' '}
+                <b className="font-mono-num text-accent">{kpi.viralReferralCount || 0} quán</b> • Bấm vào từng thẻ để lọc nhanh danh sách quán bên dưới
               </p>
             </div>
             {healthFilter !== 'ALL' && (
               <button
                 type="button"
                 onClick={() => setHealthFilter('ALL')}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer"
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-semibold cursor-pointer"
               >
-                ✕ Bỏ lọc Radar
+                Bỏ lọc Radar
               </button>
             )}
           </div>
@@ -589,14 +611,17 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 setTab('tenants')
                 setHealthFilter((cur) => (cur === 'GREEN' ? 'ALL' : 'GREEN'))
               }}
-              className={`p-3.5 rounded-lg border-2 text-left transition cursor-pointer ${
+              className={`p-3.5 rounded-lg border border-l-4 border-l-status-success text-left transition cursor-pointer ${
                 healthFilter === 'GREEN'
-                  ? 'border-status-success bg-status-success-bg shadow-sm'
-                  : 'border-border-subtle bg-surface-2 hover:border-border-strong'
+                  ? 'border-status-success bg-surface-1 shadow-sm'
+                  : 'border-border-subtle bg-surface-2 hover:bg-surface-3'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-bold text-status-success">● Khỏe mạnh</span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-ink-primary">
+                  <span className="w-2 h-2 rounded-full bg-status-success" aria-hidden="true" />
+                  Khỏe mạnh
+                </span>
                 <span className="font-mono-num text-xl font-bold text-status-success">{healthSummary.GREEN || 0}</span>
               </div>
               <p className="text-[11px] text-ink-secondary mt-1">
@@ -610,14 +635,17 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 setTab('tenants')
                 setHealthFilter((cur) => (cur === 'UPSELL' ? 'ALL' : 'UPSELL'))
               }}
-              className={`p-3.5 rounded-lg border-2 text-left transition cursor-pointer ${
+              className={`p-3.5 rounded-lg border border-l-4 border-l-accent text-left transition cursor-pointer ${
                 healthFilter === 'UPSELL'
-                  ? 'border-accent bg-accent-soft shadow-sm'
-                  : 'border-border-subtle bg-surface-2 hover:border-border-strong'
+                  ? 'border-accent bg-surface-1 shadow-sm'
+                  : 'border-border-subtle bg-surface-2 hover:bg-surface-3'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-bold text-accent">Cơ hội Upsell</span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-ink-primary">
+                  <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
+                  Cơ hội Upsell
+                </span>
                 <span className="font-mono-num text-xl font-bold text-accent">{healthSummary.UPSELL || 0}</span>
               </div>
               <p className="text-[11px] text-ink-secondary mt-1">
@@ -631,17 +659,20 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 setTab('tenants')
                 setHealthFilter((cur) => (cur === 'YELLOW' ? 'ALL' : 'YELLOW'))
               }}
-              className={`p-3.5 rounded-xl border-2 text-left transition cursor-pointer ${
+              className={`p-3.5 rounded-lg border border-l-4 border-l-status-warning text-left transition cursor-pointer ${
                 healthFilter === 'YELLOW'
-                  ? 'border-amber-600 bg-amber-50 shadow-sm'
-                  : 'border-amber-200 bg-amber-50/50 hover:border-amber-400'
+                  ? 'border-status-warning bg-surface-1 shadow-sm'
+                  : 'border-border-subtle bg-surface-2 hover:bg-surface-3'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-extrabold text-amber-900">🟡 Cảnh báo sớm</span>
-                <span className="text-xl font-black text-amber-700">{healthSummary.YELLOW || 0}</span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-ink-primary">
+                  <span className="w-2 h-2 rounded-full bg-status-warning" aria-hidden="true" />
+                  Cảnh báo sớm
+                </span>
+                <span className="font-mono-num text-xl font-bold text-status-warning">{healthSummary.YELLOW || 0}</span>
               </div>
-              <p className="text-[11px] text-amber-800/80 mt-1">
+              <p className="text-[11px] text-ink-secondary mt-1">
                 3 ngày chưa có đơn, giảm &gt;50% đơn tuần hoặc kẹt Offline FAILED → Gọi CS!
               </p>
             </button>
@@ -652,17 +683,20 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 setTab('tenants')
                 setHealthFilter((cur) => (cur === 'RED' ? 'ALL' : 'RED'))
               }}
-              className={`p-3.5 rounded-xl border-2 text-left transition cursor-pointer ${
+              className={`p-3.5 rounded-lg border border-l-4 border-l-status-danger text-left transition cursor-pointer ${
                 healthFilter === 'RED'
-                  ? 'border-red-600 bg-red-50 shadow-sm'
-                  : 'border-red-200 bg-red-50/50 hover:border-red-400'
+                  ? 'border-status-danger bg-surface-1 shadow-sm'
+                  : 'border-border-subtle bg-surface-2 hover:bg-surface-3'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-extrabold text-red-900">🔴 Sắp hết hạn / Ân hạn</span>
-                <span className="text-xl font-black text-red-700">{healthSummary.RED || 0}</span>
+                <span className="inline-flex items-center gap-1.5 font-bold text-ink-primary">
+                  <span className="w-2 h-2 rounded-full bg-status-danger" aria-hidden="true" />
+                  Sắp hết hạn / Ân hạn
+                </span>
+                <span className="font-mono-num text-xl font-bold text-status-danger">{healthSummary.RED || 0}</span>
               </div>
-              <p className="text-[11px] text-red-800/80 mt-1">
+              <p className="text-[11px] text-ink-secondary mt-1">
                 Còn ≤5 ngày hoặc đang ân hạn → Gửi link VietQR ưu đãi 12T (-20%)!
               </p>
             </button>
@@ -670,52 +704,56 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
           {/* Hành động nhanh cho danh sách Churn Risk (Đỏ & Vàng) */}
           {overview?.churnRiskTenants?.length > 0 && (
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <p className="text-xs font-extrabold text-slate-800">
-                🚨 Danh sách ưu tiên xử lý ngay ({overview.churnRiskTenants.length} quán Đỏ / Vàng):
+            <div className="pt-2 border-t border-border-subtle space-y-2">
+              <p className="text-xs font-bold text-ink-primary">
+                Danh sách ưu tiên xử lý ngay ({overview.churnRiskTenants.length} quán Đỏ / Vàng):
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
                 {overview.churnRiskTenants.slice(0, 9).map((c) => (
                   <div
                     key={c.tenantId}
-                    className={`rounded-xl p-3 text-xs border flex flex-col justify-between gap-2 ${
-                      c.healthColor === 'RED'
-                        ? 'bg-red-50/60 border-red-200'
-                        : 'bg-amber-50/60 border-amber-200'
+                    className={`rounded-lg p-3 text-xs border border-border-subtle border-l-4 bg-surface-1 flex flex-col justify-between gap-2 ${
+                      c.healthColor === 'RED' ? 'border-l-status-danger' : 'border-l-status-warning'
                     }`}
                   >
                     <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="font-extrabold text-slate-900 truncate">
-                          {HEALTH_DOT[c.healthColor] || '🟡'} {c.tenQuan}
+                        <p className="font-bold text-ink-primary truncate inline-flex items-center gap-1.5">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              c.healthColor === 'RED' ? 'bg-status-danger' : 'bg-status-warning'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{c.tenQuan}</span>
                         </p>
-                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-white border">
+                        <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface-2 border border-border-subtle text-ink-primary shrink-0">
                           {c.healthScore}/100
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-600">
-                        <b>{c.goiCuoc}</b> • {STATUS_LABEL[c.trangThai] || c.trangThai}
+                      <p className="text-[11px] text-ink-secondary font-mono-num">
+                        <b className="text-ink-primary">{c.goiCuoc}</b> • {STATUS_LABEL[c.trangThai] || c.trangThai}
                         {c.soNgayConLai !== null ? ` (còn ${c.soNgayConLai}n)` : ''}
-                        {c.ownerContact ? ` • 📞 ${c.ownerContact}` : ''}
+                        {c.ownerContact ? ` • ${c.ownerContact}` : ''}
                       </p>
-                      <p className="text-[11px] text-slate-700">
+                      <p className="text-[11px] text-ink-secondary">
                         {(c.healthReasons || []).slice(0, 2).join(' • ')}
                       </p>
-                      <p className="text-[10px] font-bold text-indigo-800">→ {c.recommendedAction}</p>
+                      <p className="text-[10px] font-semibold text-accent">→ {c.recommendedAction}</p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
                         disabled={creatingRenewalId === c.tenantId}
                         onClick={() => void handleCreateRenewalLink(c)}
-                        className="btn btn-primary flex-1 min-h-[36px] px-2.5 py-1.5 text-[11px]"
+                        className="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-lg bg-surface-1 hover:bg-accent-soft border border-accent/40 text-accent font-semibold text-[11px] cursor-pointer transition"
                       >
                         {creatingRenewalId === c.tenantId ? 'Đang tạo...' : 'VietQR 12T (-20%)'}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleImpersonate(c)}
-                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[11px] cursor-pointer"
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[11px] cursor-pointer transition"
                       >
                         Hỗ trợ
                       </button>
@@ -729,26 +767,26 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
         {/* Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 gap-1 text-xs">
+          <div className="inline-flex flex-wrap bg-surface-2 border border-border-subtle rounded-lg p-1 gap-1 text-xs">
             <button
               type="button"
               onClick={() => setTab('tenants')}
-              className={`px-4 py-2 rounded-lg font-extrabold cursor-pointer ${
-                tab === 'tenants' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+              className={`min-h-[36px] px-4 py-2 rounded-lg font-bold cursor-pointer transition ${
+                tab === 'tenants' ? 'bg-ink-primary text-surface-1' : 'text-ink-secondary hover:bg-surface-3'
               }`}
             >
-              🏪 Danh Sách Quán &amp; Feature Flags ({tenantTotal})
+              Danh Sách Quán &amp; Feature Flags ({tenantTotal})
             </button>
             <button
               type="button"
               onClick={() => setTab('billing')}
-              className={`px-4 py-2 rounded-lg font-extrabold cursor-pointer flex items-center gap-1.5 ${
-                tab === 'billing' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+              className={`min-h-[36px] px-4 py-2 rounded-lg font-bold cursor-pointer flex items-center gap-1.5 transition ${
+                tab === 'billing' ? 'bg-ink-primary text-surface-1' : 'text-ink-secondary hover:bg-surface-3'
               }`}
             >
-              💳 Duyệt Đơn Thanh Toán Gói
+              Duyệt Đơn Thanh Toán Gói
               {pendingCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px]">
+                <span className="px-2 py-0.5 rounded-full bg-accent text-accent-text font-mono-num text-[10px]">
                   {pendingCount}
                 </span>
               )}
@@ -756,11 +794,11 @@ export default function SuperAdminPage({ mode = 'console' }) {
             <button
               type="button"
               onClick={() => setTab('expansion')}
-              className={`px-4 py-2 rounded-lg font-extrabold cursor-pointer flex items-center gap-1.5 ${
-                tab === 'expansion' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+              className={`min-h-[36px] px-4 py-2 rounded-lg font-bold cursor-pointer flex items-center gap-1.5 transition ${
+                tab === 'expansion' ? 'bg-ink-primary text-surface-1' : 'text-ink-secondary hover:bg-surface-3'
               }`}
             >
-              🧩 Phần Cứng / Zalo ZNS / Fintech
+              Phần Cứng / Zalo ZNS / Fintech
               {expansionRequests.length > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-accent text-accent-text font-mono-num text-[10px]">
                   {expansionRequests.length}
@@ -834,10 +872,10 @@ export default function SuperAdminPage({ mode = 'console' }) {
                             {t.tenantId} • {t.soMon} món • {t.soNV} NV
                           </p>
                           {h.ownerContact && (
-                            <p className="text-[10px] text-indigo-700 font-semibold">📞 {h.ownerContact}</p>
+                            <p className="text-[10px] text-ink-secondary font-semibold font-mono-num">{h.ownerContact}</p>
                           )}
                           {h.referredBy && (
-                            <p className="text-[10px] text-emerald-700 font-semibold">🤝 Ref: {h.referredBy}</p>
+                            <p className="text-[10px] text-accent font-semibold">Ref: {h.referredBy}</p>
                           )}
                         </td>
                         <td className="p-2.5">
@@ -979,7 +1017,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   type="button"
                   disabled={tenantPage <= 1 || loading}
                   onClick={() => setTenantPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-border-strong bg-surface-1 hover:bg-surface-3 text-ink-primary disabled:opacity-40 cursor-pointer"
                 >
                   ← Trang trước
                 </button>
@@ -987,7 +1025,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   type="button"
                   disabled={tenantPage >= tenantTotalPages || loading}
                   onClick={() => setTenantPage((p) => Math.min(tenantTotalPages, p + 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-border-strong bg-surface-1 hover:bg-surface-3 text-ink-primary disabled:opacity-40 cursor-pointer"
                 >
                   Trang sau →
                 </button>
@@ -998,7 +1036,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
         {/* TAB 2: BILLING APPROVAL QUEUE */}
         {tab === 'billing' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div className="bg-surface-2 rounded-lg border border-border-subtle shadow-sm p-5 space-y-4">
             <div>
               <h2 className="text-base font-extrabold text-slate-900">
                 💳 Hàng Đợi Đối Soát & Duyệt Đơn Thanh Toán Gói Cước
@@ -1032,7 +1070,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                       <td className="p-2.5 font-bold">
                         {o.goiCuoc} • {o.soThang} tháng
                       </td>
-                      <td className="p-2.5 text-right font-extrabold text-emerald-700">
+                      <td className="p-2.5 text-right font-mono-num font-bold text-ink-primary">
                         {formatVND(o.soTien)}
                       </td>
                       <td className="p-2.5">
@@ -1088,7 +1126,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   type="button"
                   disabled={billingPage <= 1 || loading}
                   onClick={() => setBillingPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-border-strong bg-surface-1 hover:bg-surface-3 text-ink-primary disabled:opacity-40 cursor-pointer"
                 >
                   ← Trang trước
                 </button>
@@ -1096,7 +1134,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   type="button"
                   disabled={billingPage >= billingTotalPages || loading}
                   onClick={() => setBillingPage((p) => Math.min(billingTotalPages, p + 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-border-strong bg-surface-1 hover:bg-surface-3 text-ink-primary disabled:opacity-40 cursor-pointer"
                 >
                   Trang sau →
                 </button>
@@ -1107,7 +1145,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
         {/* TAB 3: YÊU CẦU MỞ RỘNG (HARDWARE BUNDLING / ZALO ZNS / FINTECH SOUNDBOX) */}
         {tab === 'expansion' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div className="bg-surface-2 rounded-lg border border-border-subtle shadow-sm p-5 space-y-4">
             <div>
               <h2 className="text-base font-extrabold text-slate-900">
                 🧩 Yêu Cầu Combo Phần Cứng Cắm-Là-Chạy, Zalo ZNS Credits &amp; Soundbox SePay/PayOS
@@ -1163,12 +1201,12 @@ export default function SuperAdminPage({ mode = 'console' }) {
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveEntitlements}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-4"
+            className="bg-surface-2 border border-border-subtle rounded-lg shadow-md w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-4 text-ink-primary"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-lg font-black text-slate-900">
-                  ⚙️ Gói Cước & Feature Flags — {editingTenant.tenQuan}
+                <h3 className="font-display text-lg font-bold text-ink-primary">
+                  Gói Cước &amp; Feature Flags — {editingTenant.tenQuan}
                 </h3>
                 <p className="text-xs text-slate-500 font-mono">{editingTenant.tenantId}</p>
               </div>
@@ -1342,12 +1380,12 @@ export default function SuperAdminPage({ mode = 'console' }) {
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleApproveBilling}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4 text-xs"
+            className="bg-surface-2 border border-border-subtle rounded-lg shadow-md w-full max-w-md p-6 space-y-4 text-xs text-ink-primary"
           >
-            <h3 className="text-base font-black text-emerald-800">
-              ✅ Đối Soát Sao Kê & Kích Hoạt #{approvingOrder.maDonThanhToan}
+            <h3 className="font-display text-base font-bold text-ink-primary">
+              Đối Soát Sao Kê &amp; Kích Hoạt #{approvingOrder.maDonThanhToan}
             </h3>
-            <div className="bg-slate-50 border rounded-xl p-3 space-y-1">
+            <div className="bg-surface-1 border border-border-subtle rounded-lg p-3 space-y-1">
               <p>
                 Quán: <b>{approvingOrder.tenQuan}</b> ({approvingOrder.tenantId})
               </p>
@@ -1355,7 +1393,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 Gói & Chu kỳ: <b>{approvingOrder.goiCuoc}</b> • <b>{approvingOrder.soThang} tháng</b>
               </p>
               <p>
-                Số tiền cần khớp: <b className="text-emerald-700 text-sm">{formatVND(approvingOrder.soTien)}</b>
+                Số tiền cần khớp: <b className="font-mono-num text-accent text-sm">{formatVND(approvingOrder.soTien)}</b>
               </p>
             </div>
 
@@ -1408,44 +1446,44 @@ export default function SuperAdminPage({ mode = 'console' }) {
       {/* ==================== MODAL LINK VIETQR ƯU ĐÃI 12 THÁNG (-20%) TỪ CHURN RADAR ==================== */}
       {renewalOffer && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4 text-xs">
+          <div className="bg-surface-2 border border-border-subtle rounded-lg shadow-md w-full max-w-lg p-6 space-y-4 text-xs text-ink-primary">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-base font-black text-emerald-800">
-                  🎁 Link VietQR Ưu Đãi {renewalOffer.soThang} Tháng (-{renewalOffer.giamGiaPhanTram}%)
+                <h3 className="font-display text-base font-bold text-ink-primary">
+                  Link VietQR Ưu Đãi {renewalOffer.soThang} Tháng (-{renewalOffer.giamGiaPhanTram}%)
                 </h3>
-                <p className="text-slate-500">
-                  Quán: <b>{renewalOffer.tenQuan}</b> • Gói <b>{renewalOffer.goiCuoc}</b> • Mã đơn{' '}
+                <p className="text-ink-secondary">
+                  Quán: <b className="text-ink-primary">{renewalOffer.tenQuan}</b> • Gói <b className="text-ink-primary">{renewalOffer.goiCuoc}</b> • Mã đơn{' '}
                   <code className="font-mono font-bold">{renewalOffer.maDonThanhToan}</code>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setRenewalOffer(null)}
-                className="text-slate-400 hover:text-slate-700 font-bold text-lg cursor-pointer"
+                className="text-ink-muted hover:text-ink-primary font-bold text-lg cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 p-3.5 rounded-xl border">
+            <div className="flex flex-col sm:flex-row items-center gap-4 bg-surface-1 p-3.5 rounded-lg border border-border-subtle">
               <img
                 src={renewalOffer.vietQrUrl}
                 alt="VietQR ưu đãi gia hạn"
-                className="w-40 h-40 rounded-xl border bg-white p-1 object-contain shrink-0"
+                className="w-40 h-40 rounded-lg border border-border-subtle bg-white p-1 object-contain shrink-0"
               />
               <div className="space-y-1.5 flex-1">
                 <p>
-                  Giá gốc: <span className="line-through text-slate-400">{formatVND(renewalOffer.soTienGoc)}</span>
+                  Giá gốc: <span className="line-through text-ink-muted font-mono-num">{formatVND(renewalOffer.soTienGoc)}</span>
                 </p>
-                <p className="text-base font-black text-emerald-700">
+                <p className="font-mono-num text-base font-bold text-accent">
                   Ưu đãi (-{renewalOffer.giamGiaPhanTram}%): {formatVND(renewalOffer.soTien)}
                 </p>
                 <p>
-                  Nội dung CK: <code className="font-mono font-extrabold text-amber-800">{renewalOffer.noiDungCK}</code>
+                  Nội dung CK: <code className="font-mono font-bold text-ink-primary">{renewalOffer.noiDungCK}</code>
                 </p>
                 {renewalOffer.ownerContact && (
-                  <p className="text-indigo-700 font-bold">📞 Liên hệ chủ quán: {renewalOffer.ownerContact}</p>
+                  <p className="text-ink-secondary font-semibold font-mono-num">Liên hệ chủ quán: {renewalOffer.ownerContact}</p>
                 )}
               </div>
             </div>
@@ -1490,9 +1528,9 @@ export default function SuperAdminPage({ mode = 'console' }) {
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleChangePassword}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-3 text-xs"
+            className="bg-surface-2 border border-border-subtle rounded-lg shadow-md w-full max-w-sm p-6 space-y-3 text-xs text-ink-primary"
           >
-            <h3 className="text-base font-black text-slate-900">🔑 Đổi Mật Khẩu Platform Super Admin</h3>
+            <h3 className="font-display text-base font-bold text-ink-primary">Đổi Mật Khẩu Platform Super Admin</h3>
             <div>
               <label className="block font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
               <input
