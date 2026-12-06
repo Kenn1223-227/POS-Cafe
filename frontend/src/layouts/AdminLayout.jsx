@@ -10,7 +10,6 @@ import CaLamViec from '../pages/admin/CaLamViec'
 import KhuyenMai from '../pages/admin/KhuyenMai'
 import SaasPortal from '../pages/admin/SaasPortal'
 import HeSinhThai from '../pages/admin/HeSinhThai'
-import TrialBanner from '../components/TrialBanner'
 
 const NAV_ITEMS = [
   { to: '/admin/dashboard', label: '📊 Dashboard Tổng quan' },
@@ -136,28 +135,28 @@ export default function AdminLayout() {
   )
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-stone-100">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-surface-1 text-ink-primary">
       {/* Desktop Sidebar (>= lg) */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col">
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-border-subtle">
         {renderSidebarContent(false)}
       </aside>
 
       {/* Mobile / Tablet Top Bar (< lg) */}
-      <header className="lg:hidden sticky top-0 z-30 bg-stone-900 text-white px-3 py-2 flex items-center justify-between gap-2 shadow-md">
+      <header className="lg:hidden sticky top-0 z-30 bg-surface-2 border-b border-border-subtle text-ink-primary px-3 py-2 flex items-center justify-between gap-2 shadow-sm">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
             aria-label="Mở menu quản trị"
-            className="min-w-12 min-h-12 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-400 font-black text-xl flex items-center justify-center shrink-0 cursor-pointer"
+            className="min-w-12 min-h-12 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-accent font-bold text-xl flex items-center justify-center shrink-0 cursor-pointer transition"
           >
             ☰
           </button>
           <div className="min-w-0">
-            <p className="text-sm font-extrabold text-amber-400 truncate">
+            <p className="font-display text-sm font-bold text-ink-primary truncate">
               ☕ {user?.tenQuan || 'Cafe POS Admin'}
             </p>
-            <p className="text-[11px] text-stone-300 truncate">
+            <p className="text-[11px] text-ink-secondary truncate">
               {currentNav?.label || 'Quản trị hệ thống'}
             </p>
           </div>
@@ -165,7 +164,7 @@ export default function AdminLayout() {
         <button
           type="button"
           onClick={() => navigate('/pos')}
-          className="min-h-12 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shrink-0 cursor-pointer"
+          className="min-h-12 px-3.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-text shadow-tactile active:translate-y-[1.5px] text-xs font-bold shrink-0 cursor-pointer transition"
         >
           🖥️ POS
         </button>

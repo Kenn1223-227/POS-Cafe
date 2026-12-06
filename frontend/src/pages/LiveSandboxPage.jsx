@@ -64,45 +64,59 @@ export default function LiveSandboxPage() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-950 text-white flex flex-col">
-      <header className="bg-stone-900 border-b border-stone-800 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-screen bg-surface-1 text-ink-primary flex flex-col">
+      <header className="bg-surface-2 border-b border-border-subtle px-5 py-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span className="text-xs font-extrabold uppercase text-amber-400">
-            🎮 Interactive Live Sandbox — Dùng thử ngay không cần tạo tài khoản
+          <span className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-accent">
+            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <line x1="6" x2="10" y1="12" y2="12" />
+              <line x1="8" x2="8" y1="10" y2="14" />
+              <line x1="15" x2="15.01" y1="13" y2="13" />
+              <line x1="18" x2="18.01" y1="11" y2="11" />
+              <rect width="20" height="12" x="2" y="6" rx="2" />
+            </svg>
+            Interactive Live Sandbox — Dùng thử ngay không cần tạo tài khoản
           </span>
-          <h1 className="text-lg font-black text-white">
+          <h1 className="font-display text-lg font-bold text-ink-primary">
             Bấm đơn ở Thu ngân (Trái) → Xem đơn nhảy tức thì sang Quầy Bar KDS (Phải)
           </h1>
         </div>
         <div className="flex items-center gap-2">
           <Link
             to="/onboarding"
-            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold rounded-xl text-xs shadow-lg"
+            className="btn btn-primary px-4 py-2 text-xs gap-1.5"
           >
-            🚀 Tạo quán thật của bạn trong 30s (Miễn phí)
+            Tạo quán thật của bạn trong 30s (Miễn phí)
           </Link>
           <Link
             to="/login"
-            className="px-3.5 py-2.5 bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold rounded-xl text-xs"
+            className="min-h-[44px] inline-flex items-center px-3.5 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold rounded-lg text-xs transition"
           >
             Đăng nhập
           </Link>
         </div>
       </header>
 
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-stone-800">
+      <main className="flex-1 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border-subtle">
         {/* NỬA TRÁI: MÀN HÌNH POS THU NGÂN */}
-        <section className="p-5 bg-stone-100 text-stone-900 flex flex-col justify-between space-y-4">
+        <section className="p-5 bg-surface-1 text-ink-primary flex flex-col justify-between space-y-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-black text-amber-800">🖥️ 1. Màn hình Thu ngân (POS)</h2>
-              <div className="flex gap-1.5 text-xs font-bold">
+              <h2 className="font-display text-base font-bold text-ink-primary inline-flex items-center gap-2">
+                <svg className="w-4 h-4 text-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect width="20" height="14" x="2" y="3" rx="2" />
+                  <line x1="8" x2="16" y1="21" y2="21" />
+                  <line x1="12" x2="12" y1="17" y2="21" />
+                </svg>
+                1. Màn hình Thu ngân (POS)
+              </h2>
+              <div className="flex gap-1.5 text-xs font-semibold">
                 {['Mang đi', 'Bàn 01', 'Bàn 02'].map((t) => (
                   <button
                     key={t}
                     onClick={() => setTableName(t)}
-                    className={`px-3 py-1.5 rounded-xl cursor-pointer ${
-                      tableName === t ? 'bg-stone-900 text-white' : 'bg-white border text-stone-700'
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                      tableName === t ? 'bg-ink-primary text-surface-1' : 'bg-surface-2 border border-border-subtle text-ink-secondary hover:bg-surface-3'
                     }`}
                   >
                     {t}
@@ -116,22 +130,22 @@ export default function LiveSandboxPage() {
                 <button
                   key={opt}
                   onClick={() => setIce(opt)}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
-                    ice === opt ? 'bg-sky-700 text-white' : 'bg-white border'
+                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition ${
+                    ice === opt ? 'bg-ink-primary text-surface-1' : 'bg-surface-2 border border-border-subtle text-ink-secondary hover:bg-surface-3'
                   }`}
                 >
-                  🧊 {opt}
+                  {opt}
                 </button>
               ))}
               {['100% Đường', '70% Đường', '30% Đường'].map((opt) => (
                 <button
                   key={opt}
                   onClick={() => setSugar(opt)}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
-                    sugar === opt ? 'bg-amber-700 text-white' : 'bg-white border'
+                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition ${
+                    sugar === opt ? 'bg-ink-primary text-surface-1' : 'bg-surface-2 border border-border-subtle text-ink-secondary hover:bg-surface-3'
                   }`}
                 >
-                  🍯 {opt}
+                  {opt}
                 </button>
               ))}
             </div>
@@ -141,74 +155,77 @@ export default function LiveSandboxPage() {
                 <button
                   key={item.id}
                   onClick={() => addItem(item)}
-                  className="p-3.5 rounded-2xl bg-white border border-stone-200 hover:border-amber-600 hover:shadow text-left transition cursor-pointer active:scale-95"
+                  className="p-3.5 rounded-lg bg-surface-2 border border-border-subtle hover:border-accent text-left transition cursor-pointer active:translate-y-[1px]"
                 >
-                  <span className="text-[10px] font-bold uppercase text-amber-700">{item.group}</span>
-                  <p className="font-extrabold text-sm text-stone-900 mt-0.5">{item.name}</p>
-                  <p className="text-sm font-black text-amber-700 mt-2">{formatVND(item.price)}</p>
+                  <span className="text-[10px] font-mono uppercase text-ink-muted">{item.group}</span>
+                  <p className="font-bold text-sm text-ink-primary mt-0.5">{item.name}</p>
+                  <p className="font-mono-num text-sm font-bold text-accent mt-2">{formatVND(item.price)}</p>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 border border-stone-200 space-y-3 shadow-sm">
+          <div className="bg-surface-2 rounded-lg p-4 border border-border-subtle space-y-3 shadow-sm">
             <div className="flex justify-between items-center text-xs font-bold">
               <span>Giỏ hàng ({tableName})</span>
               {cart.length > 0 && (
-                <button onClick={() => setCart([])} className="text-red-600 cursor-pointer">
+                <button onClick={() => setCart([])} className="text-status-danger cursor-pointer">
                   Xóa giỏ
                 </button>
               )}
             </div>
             {cart.length === 0 ? (
-              <p className="text-xs text-stone-400 text-center py-3">
-                👆 Chạm vào bất kỳ món nào phía trên để thêm vào giỏ
+              <p className="text-xs text-ink-muted text-center py-3">
+                Chạm vào bất kỳ món nào phía trên để thêm vào giỏ
               </p>
             ) : (
               <div className="space-y-1.5 max-h-36 overflow-y-auto text-xs">
                 {cart.map((c, idx) => (
-                  <div key={idx} className="flex justify-between items-center py-1 border-b border-stone-100">
+                  <div key={idx} className="flex justify-between items-center py-1 border-b border-border-subtle">
                     <div>
-                      <b>{c.name}</b> ×{c.qty} <span className="text-stone-400">({c.note})</span>
+                      <b>{c.name}</b> ×{c.qty} <span className="text-ink-muted">({c.note})</span>
                     </div>
-                    <span className="font-bold">{formatVND(c.price * c.qty)}</span>
+                    <span className="font-mono-num font-bold">{formatVND(c.price * c.qty)}</span>
                   </div>
                 ))}
               </div>
             )}
-            <div className="flex items-center justify-between pt-2 border-t">
-              <span className="text-lg font-black text-amber-700">{formatVND(cartTotal)}</span>
+            <div className="flex items-center justify-between pt-2 border-t border-border-subtle">
+              <span className="font-mono-num text-lg font-bold text-accent">{formatVND(cartTotal)}</span>
               <button
                 onClick={sendToBar}
                 disabled={cart.length === 0}
-                className="min-h-12 px-5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 text-white font-extrabold rounded-xl text-sm shadow cursor-pointer"
+                className="btn btn-primary min-h-12 px-5 text-sm"
               >
-                ⚡ Thu tiền & Gửi Quầy Bar →
+                Thu tiền & Gửi Quầy Bar →
               </button>
             </div>
           </div>
         </section>
 
         {/* NỬA PHẢI: MÀN HÌNH KDS QUẦY PHA CHẾ */}
-        <section className="p-5 bg-stone-900 flex flex-col space-y-4">
-          <div className="flex items-center justify-between border-b border-stone-800 pb-3">
+        <section data-theme="dark" className="p-5 bg-surface-1 text-ink-primary flex flex-col space-y-4">
+          <div className="flex items-center justify-between border-b border-border-subtle pb-3">
             <div>
-              <h2 className="text-base font-black text-amber-400">🍹 2. Màn hình Quầy Pha Chế (KDS Barista)</h2>
-              <p className="text-xs text-stone-400">
-                Đang chờ: <b className="text-amber-300">{kdsOrders.length} đơn</b> • Đã hoàn tất:{' '}
-                <b className="text-emerald-400">{completedCount} đơn</b>
+              <h2 className="font-display text-base font-bold text-ink-primary">2. Màn hình Quầy Pha Chế (KDS Barista)</h2>
+              <p className="text-xs text-ink-secondary">
+                Đang chờ: <b className="font-mono-num text-accent">{kdsOrders.length} đơn</b> • Đã hoàn tất:{' '}
+                <b className="font-mono-num text-status-success">{completedCount} đơn</b>
               </p>
             </div>
-            <span className="px-3 py-1 rounded-full bg-emerald-900/60 border border-emerald-600 text-emerald-300 text-xs font-bold">
+            <span className="px-3 py-1 rounded-full bg-surface-2 border border-border-subtle text-status-success text-xs font-mono">
               ● Real-time WebSocket Ready
             </span>
           </div>
 
           {kdsOrders.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-stone-500 text-center space-y-2 py-16">
-              <span className="text-5xl">🔔</span>
-              <p className="text-base font-bold text-stone-300">Đang chờ đơn từ Thu ngân bên trái...</p>
-              <p className="text-xs max-w-sm">
+            <div className="flex-1 flex flex-col items-center justify-center text-ink-muted text-center space-y-2 py-16">
+              <svg className="w-10 h-10 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              <p className="text-base font-bold text-ink-primary">Đang chờ đơn từ Thu ngân bên trái...</p>
+              <p className="text-xs max-w-sm text-ink-secondary">
                 Thử chọn 1 ly Cà phê Sữa đá rồi bấm &ldquo;Thu tiền & Gửi Quầy Bar&rdquo; để nghe âm báo Ting-Ting!
               </p>
             </div>

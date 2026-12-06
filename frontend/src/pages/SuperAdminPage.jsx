@@ -375,52 +375,61 @@ export default function SuperAdminPage({ mode = 'console' }) {
   // ==================== MÀN HÌNH ĐĂNG NHẬP PLATFORM ADMIN ====================
   if (!admin) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
+      <div data-theme="dark" className="min-h-screen bg-surface-1 text-ink-primary flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-surface-2 border border-border-subtle rounded-lg p-6 shadow-md space-y-5">
           <div className="space-y-1.5 text-center">
-            <span className="inline-block px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-[11px] font-extrabold tracking-wide uppercase">
+            <span className="inline-block px-3 py-1 rounded-full bg-surface-3 border border-border-strong text-ink-secondary font-mono text-[11px] font-semibold tracking-wider uppercase">
               Platform Operations Console
             </span>
-            <h1 className="text-2xl font-black text-white">🛡️ Platform Super Admin</h1>
-            <p className="text-xs text-slate-400">
-              Cổng quản trị nền tảng SaaS độc lập — tách biệt hoàn toàn khỏi tài khoản bán hàng của mọi quán (kể cả Tenant <code className="text-amber-400">DEFAULT</code>).
+            <h1 className="font-display text-2xl font-bold text-ink-primary inline-flex items-center justify-center gap-2 w-full">
+              <svg className="w-5 h-5 text-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+              </svg>
+              Platform Super Admin
+            </h1>
+            <p className="text-xs text-ink-secondary">
+              Cổng quản trị nền tảng SaaS độc lập — tách biệt hoàn toàn khỏi tài khoản bán hàng của mọi quán (kể cả Tenant <code className="font-mono text-accent">DEFAULT</code>).
             </p>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1">Tên đăng nhập Platform</label>
+              <label className="block text-xs font-semibold text-ink-primary mb-1.5">Tên đăng nhập Platform</label>
               <input
                 type="text"
                 required
                 value={loginForm.username}
                 onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm focus:outline-none focus:border-indigo-400"
+                className="input bg-surface-1 border border-border-strong text-ink-primary placeholder:text-ink-muted text-sm"
                 placeholder="superadmin"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1">Mật khẩu</label>
+              <label className="block text-xs font-semibold text-ink-primary mb-1.5">Mật khẩu</label>
               <input
                 type="password"
                 required
                 value={loginForm.password}
                 onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm focus:outline-none focus:border-indigo-400"
+                className="input bg-surface-1 border border-border-strong text-ink-primary placeholder:text-ink-muted text-sm"
                 placeholder="••••••••"
               />
             </div>
             <button
               type="submit"
               disabled={loggingIn}
-              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-sm shadow-lg cursor-pointer disabled:opacity-50"
+              className="btn btn-primary w-full min-h-[44px] text-sm gap-2"
             >
-              {loggingIn ? 'Đang xác thực...' : '🔐 Đăng nhập Cổng Quản Trị Nền Tảng'}
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+              {loggingIn ? 'Đang xác thực...' : 'Đăng nhập Cổng Quản Trị Nền Tảng'}
             </button>
           </form>
 
-          <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-            <Link to="/login" className="hover:text-white">
+          <div className="pt-3 border-t border-border-subtle flex items-center justify-between text-xs text-ink-secondary">
+            <Link to="/login" className="hover:text-ink-primary transition">
               ← Đăng nhập quán POS
             </Link>
             <span>Bảng riêng: Platform_Admins</span>
@@ -455,20 +464,20 @@ export default function SuperAdminPage({ mode = 'console' }) {
   })
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div className="min-h-screen bg-surface-1 text-ink-primary">
       {/* Topbar tách biệt hoàn toàn với POS */}
-      <header className="bg-slate-950 text-white px-5 py-3.5 shadow-md sticky top-0 z-20">
+      <header className="bg-surface-2 border-b border-border-subtle text-ink-primary px-5 py-3 shadow-sm sticky top-0 z-20">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center font-black text-lg">
+            <span className="w-10 h-10 rounded-lg bg-accent text-accent-text flex items-center justify-center font-bold text-lg shadow-tactile">
               🛡️
             </span>
             <div>
-              <h1 className="text-base font-black tracking-tight">
+              <h1 className="font-display text-lg font-bold tracking-tight text-ink-primary">
                 Platform Super Admin Console
               </h1>
-              <p className="text-[11px] text-slate-400">
-                Operator: <b className="text-indigo-300">{admin.fullName || admin.username}</b> (@{admin.username}) • Độc lập hoàn toàn với Tenant POS
+              <p className="text-[11px] text-ink-secondary">
+                Operator: <b className="text-accent">{admin.fullName || admin.username}</b> (@{admin.username}) • Độc lập hoàn toàn với Tenant POS
               </p>
             </div>
           </div>
@@ -478,20 +487,20 @@ export default function SuperAdminPage({ mode = 'console' }) {
               type="button"
               onClick={() => void loadConsoleData()}
               disabled={loading}
-              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+              className="min-h-[44px] px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold cursor-pointer transition"
             >
               {loading ? '⏳ Đang tải...' : '🔄 Làm mới'}
             </button>
             <button
               type="button"
               onClick={() => setShowPwdModal(true)}
-              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+              className="min-h-[44px] px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold cursor-pointer transition"
             >
               🔑 Đổi mật khẩu
             </button>
             <Link
               to="/login"
-              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold"
+              className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold transition"
             >
               ☕ Về trang đăng nhập POS
             </Link>

@@ -283,7 +283,7 @@ export default function SaasPortal() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-gray-800">
+          <h1 className="font-display text-2xl font-bold text-ink-primary tracking-tight">
             🏢 Bản Quyền, Gói Cước &amp; Hệ Sinh Thái Mở Rộng
           </h1>
           <p className="text-xs text-gray-500">

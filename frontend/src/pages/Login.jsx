@@ -112,14 +112,22 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-full flex items-center justify-center bg-amber-50 p-4">
-      <div className="card w-full max-w-md p-8 space-y-5">
+    <div className="min-h-screen flex items-center justify-center bg-surface-1 py-6 px-4">
+      <div className="card w-full max-w-md p-6 sm:p-7 space-y-4">
         <div className="text-center">
-          <div className="text-6xl">☕</div>
-          <h1 className="mt-2 text-3xl font-bold text-amber-800">
+          <div className="mx-auto w-11 h-11 rounded-lg bg-surface-3 border border-border-subtle flex items-center justify-center text-ink-primary">
+            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+              <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+              <line x1="6" x2="6" y1="2" y2="4" />
+              <line x1="10" x2="10" y1="2" y2="4" />
+              <line x1="14" x2="14" y1="2" y2="4" />
+            </svg>
+          </div>
+          <h1 className="mt-2.5 font-display text-3xl font-bold text-ink-primary tracking-tight">
             {deviceSession?.active && usePinMode ? deviceSession.tenQuan : 'POS Quán Cà Phê'}
           </h1>
-          <p className="mt-1 text-stone-500 text-sm">
+          <p className="mt-1 text-ink-secondary text-sm">
             {deviceSession?.active && usePinMode
               ? '🔓 Máy quầy đã gắn phiên — chọn tên & nhập PIN để vào ca ngay'
               : 'Đăng nhập để bắt đầu ca làm việc'}
@@ -140,10 +148,10 @@ export default function Login() {
                       setSelectedPinStaff(nv.maNV)
                       setPinCode('')
                     }}
-                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer disabled:opacity-45 ${
+                    className={`min-h-[44px] p-2.5 rounded-lg border text-left transition cursor-pointer disabled:opacity-45 ${
                       isSel
-                        ? 'bg-amber-700 text-white border-amber-700 shadow'
-                        : 'bg-stone-50 hover:bg-amber-50 border-stone-200 text-stone-800'
+                        ? 'bg-accent text-accent-text border-accent shadow-tactile'
+                        : 'bg-surface-1 hover:bg-surface-3 border-border-subtle text-ink-primary'
                     }`}
                   >
                     <p className="font-extrabold text-xs truncate">{nv.tenNV}</p>
@@ -171,10 +179,10 @@ export default function Login() {
                   key={k}
                   type="button"
                   onClick={() => handlePinKey(k)}
-                  className={`min-h-11 rounded-xl font-black text-lg border cursor-pointer transition ${
+                  className={`min-h-[44px] rounded-lg font-mono-num font-bold text-lg border cursor-pointer transition active:translate-y-[1px] ${
                     k === 'C' || k === '⌫'
-                      ? 'bg-stone-100 hover:bg-stone-200 text-stone-700 border-stone-200'
-                      : 'bg-white hover:bg-amber-50 text-stone-900 border-stone-300'
+                      ? 'bg-surface-3 hover:bg-border-subtle text-ink-secondary border-border-subtle'
+                      : 'bg-surface-1 hover:bg-surface-3 text-ink-primary border-border-strong'
                   }`}
                 >
                   {k}
@@ -258,6 +266,7 @@ export default function Login() {
                   type={hienMatKhau ? 'text' : 'password'}
                   value={form.matKhau}
                   onChange={onChange}
+                  placeholder="••••••••"
                   className="input pr-24"
                   autoComplete="current-password"
                   disabled={loading}
@@ -288,28 +297,51 @@ export default function Login() {
           </form>
         )}
 
-        <div className="pt-3 border-t border-stone-200 space-y-2 text-center">
+        <div className="pt-3 border-t border-border-subtle space-y-2 text-center">
           <Link
             to="/onboarding"
-            className="block w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm transition shadow-sm"
+            className="min-h-[44px] flex flex-col items-center justify-center w-full py-2.5 px-3 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary transition"
           >
-            🎁 Dùng thử miễn phí 30 ngày (Khởi tạo quán mẫu trong 30 giây)
+            <span className="inline-flex items-center gap-1.5 font-semibold text-sm">
+              <svg className="w-4 h-4 text-ink-secondary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="20 12 20 22 4 22 4 12" />
+                <rect width="20" height="5" x="2" y="7" />
+                <line x1="12" x2="12" y1="22" y2="7" />
+                <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+                <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+              </svg>
+              Dùng thử miễn phí 30 ngày
+            </span>
+            <span className="text-xs text-ink-muted">(Khởi tạo quán mẫu trong 30 giây)</span>
           </Link>
-          <p className="text-[11px] text-stone-500">
+          <p className="text-[11px] text-ink-muted">
             Trải nghiệm đầy đủ tính năng 30 ngày không cần thẻ — nâng cấp bản chính thức chỉ từ 199.000đ/tháng
           </p>
           <Link
             to="/sandbox"
-            className="block w-full py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs transition"
+            className="min-h-[44px] flex flex-col items-center justify-center w-full py-2 px-3 rounded-lg bg-transparent hover:bg-surface-3 border border-border-subtle text-ink-secondary transition"
           >
-            🎮 Dùng thử nhanh Live Sandbox (Không cần đăng ký tài khoản)
+            <span className="inline-flex items-center gap-1.5 font-semibold text-xs">
+              <svg className="w-4 h-4 text-ink-secondary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="6" x2="10" y1="12" y2="12" />
+                <line x1="8" x2="8" y1="10" y2="14" />
+                <line x1="15" x2="15.01" y1="13" y2="13" />
+                <line x1="18" x2="18.01" y1="11" y2="11" />
+                <rect width="20" height="12" x="2" y="6" rx="2" />
+              </svg>
+              Dùng thử nhanh Live Sandbox
+            </span>
+            <span className="text-[11px] text-ink-muted">(Không cần đăng ký tài khoản)</span>
           </Link>
           <div className="pt-1">
             <Link
               to="/super-admin"
-              className="text-[11px] font-semibold text-stone-400 hover:text-indigo-700 transition"
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted hover:text-ink-primary transition"
             >
-              🛡️ Quản trị nền tảng SaaS (Platform Super Admin) →
+              <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+              </svg>
+              Quản trị nền tảng SaaS (Platform Super Admin) →
             </Link>
           </div>
         </div>

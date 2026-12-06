@@ -1,47 +1,152 @@
+@import "@fontsource/newsreader/400.css";
+@import "@fontsource/newsreader/500.css";
+@import "@fontsource/newsreader/600.css";
+@import "@fontsource/newsreader/700.css";
+@import "@fontsource/be-vietnam-pro/400.css";
+@import "@fontsource/be-vietnam-pro/500.css";
+@import "@fontsource/be-vietnam-pro/600.css";
+@import "@fontsource/be-vietnam-pro/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
+@import "@fontsource/jetbrains-mono/700.css";
 @import "tailwindcss";
+@import "./styles/tokens.css";
+
+@theme inline {
+  --color-surface-1: var(--bg-surface-1);
+  --color-surface-2: var(--bg-surface-2);
+  --color-surface-3: var(--bg-surface-3);
+  --color-ink-primary: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-lip: var(--accent-lip);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-text: var(--accent-soft-text);
+  --color-status-success: var(--status-success);
+  --color-status-success-bg: var(--status-success-bg);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-bg: var(--status-warning-bg);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-bg: var(--status-danger-bg);
+
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --shadow-tactile: 0 2px 0 var(--accent-lip);
+}
 
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-surface-1);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .card {
-  @apply bg-white rounded-2xl shadow-lg border border-amber-100;
+  background-color: var(--bg-surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .input {
-  @apply w-full min-h-14 px-4 rounded-xl border border-stone-300 bg-white text-base text-stone-800 outline-none transition focus:border-amber-700 focus:ring-2 focus:ring-amber-200 disabled:bg-stone-100;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface-1);
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease-editorial),
+    box-shadow var(--dur-fast) var(--ease-editorial);
+}
+
+.input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.15);
+}
+
+.input:disabled {
+  background-color: var(--bg-surface-3);
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 
 .btn {
-  @apply inline-flex items-center justify-center rounded-xl font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-editorial),
+    background-color var(--dur-fast) var(--ease-editorial),
+    box-shadow var(--dur-fast) var(--ease-editorial);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .btn-primary {
-  @apply bg-amber-700 hover:bg-amber-800 active:bg-amber-900 text-white shadow-md;
+  background-color: var(--accent-primary);
+  color: var(--accent-text);
+  box-shadow: 0 2px 0 var(--accent-lip);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow: 0 0.5px 0 var(--accent-lip);
 }
 
 /* [PHÂN HỆ 6] Chế độ Dark Mode (Quầy Lounge / Pub ánh sáng tối) */
 .pos-theme-dark {
-  background-color: #0c0a09;
-  color: #f5f5f4;
+  background-color: var(--bg-surface-1);
+  color: var(--text-primary);
 }
 .pos-theme-dark .bg-white,
 .pos-theme-dark .bg-stone-50,
 .pos-theme-dark .bg-stone-50\/70 {
-  background-color: #1c1917 !important;
-  color: #f5f5f4 !important;
-  border-color: #44403c !important;
+  background-color: var(--bg-surface-2) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
 }
 .pos-theme-dark .bg-gray-100,
 .pos-theme-dark .bg-gray-50,
 .pos-theme-dark .bg-stone-100 {
-  background-color: #292524 !important;
-  color: #e7e5e4 !important;
-  border-color: #44403c !important;
+  background-color: var(--bg-surface-3) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
 }
 .pos-theme-dark .bg-orange-50,
 .pos-theme-dark .bg-amber-50,
@@ -50,27 +155,27 @@ body,
 .pos-theme-dark .bg-emerald-50,
 .pos-theme-dark .bg-rose-50,
 .pos-theme-dark .bg-sky-50 {
-  background-color: #292524 !important;
-  color: #f5f5f4 !important;
-  border-color: #57534e !important;
+  background-color: var(--bg-surface-3) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-strong) !important;
 }
 .pos-theme-dark .text-gray-800,
 .pos-theme-dark .text-gray-900,
 .pos-theme-dark .text-gray-700,
 .pos-theme-dark .text-stone-900,
 .pos-theme-dark .text-stone-800 {
-  color: #f5f5f4 !important;
+  color: var(--text-primary) !important;
 }
 .pos-theme-dark .text-gray-500,
 .pos-theme-dark .text-gray-600,
 .pos-theme-dark .text-stone-500 {
-  color: #a8a29e !important;
+  color: var(--text-secondary) !important;
 }
 .pos-theme-dark input,
 .pos-theme-dark select {
-  background-color: #292524 !important;
-  color: #fafaf9 !important;
-  border-color: #57534e !important;
+  background-color: var(--bg-surface-3) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-strong) !important;
 }
 
 /* [PHÂN HỆ 6] Chế độ High-Contrast (Quầy Take-away ngoài trời nắng gắt — không dùng CSS filter để giữ nguyên position: fixed) */

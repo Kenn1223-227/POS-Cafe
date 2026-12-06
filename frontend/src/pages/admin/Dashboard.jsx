@@ -92,7 +92,7 @@ export default function Dashboard() {
       {/* Bộ lọc ngày */}
       <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-gray-800">
+          <h1 className="font-display text-2xl font-bold text-ink-primary tracking-tight">
             📊 Báo Cáo Kinh Doanh & Giá Vốn (COGS)
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">

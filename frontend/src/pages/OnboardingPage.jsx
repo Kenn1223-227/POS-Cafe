@@ -73,17 +73,24 @@ export default function OnboardingPage() {
     : ''
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-amber-50 via-stone-100 to-orange-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl border border-amber-100 max-w-2xl w-full p-6 sm:p-8 space-y-6">
-        <div className="flex items-center justify-between border-b pb-4 gap-3">
+    <div className="min-h-screen bg-surface-1 flex items-center justify-center p-4">
+      <div className="card max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-md">
+        <div className="flex flex-wrap items-center justify-between border-b border-border-subtle pb-4 gap-3">
           <div>
-            <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">
-              🎁 Gói FREE Vĩnh Viễn (350 đơn/tháng) • Hoặc Dùng Thử 30 Ngày PRO
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-ink-secondary">
+              <svg className="w-3.5 h-3.5 text-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="20 12 20 22 4 22 4 12" />
+                <rect width="20" height="5" x="2" y="7" />
+                <line x1="12" x2="12" y1="22" y2="7" />
+                <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+                <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+              </svg>
+              Gói FREE Vĩnh Viễn (350 đơn/tháng) • Hoặc Dùng Thử 30 Ngày PRO
             </span>
-            <h1 className="text-2xl font-black text-stone-900 mt-0.5">
+            <h1 className="font-display text-2xl font-bold text-ink-primary mt-0.5 tracking-tight">
               Khởi tạo quán POS trong 30 giây
             </h1>
-            <p className="text-xs text-stone-500 mt-0.5">
+            <p className="text-xs text-ink-secondary mt-0.5">
               Không cần thẻ thanh toán. Tự động nạp sẵn Thực đơn, Size S/M/L, Topping &amp; Công thức Kho BOM chuẩn F&amp;B.
             </p>
             {refFromQr && (
@@ -95,11 +102,18 @@ export default function OnboardingPage() {
           <div className="flex items-center gap-2 text-xs shrink-0">
             <Link
               to="/sandbox"
-              className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold transition"
             >
-              🎮 Live Sandbox
+              <svg className="w-4 h-4 text-ink-secondary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="6" x2="10" y1="12" y2="12" />
+                <line x1="8" x2="8" y1="10" y2="14" />
+                <line x1="15" x2="15.01" y1="13" y2="13" />
+                <line x1="18" x2="18.01" y1="11" y2="11" />
+                <rect width="20" height="12" x="2" y="6" rx="2" />
+              </svg>
+              Live Sandbox
             </Link>
-            <Link to="/login" className="px-3 py-2 rounded-xl border text-stone-600 font-bold">
+            <Link to="/login" className="min-h-[44px] inline-flex items-center px-3 py-2 rounded-lg border border-border-strong bg-surface-1 hover:bg-surface-3 text-ink-primary font-bold transition">
               Đăng nhập
             </Link>
           </div>
@@ -114,8 +128,8 @@ export default function OnboardingPage() {
           ].map((s) => (
             <div
               key={s.n}
-              className={`py-2 px-3 rounded-xl text-center ${
-                step >= s.n ? 'bg-amber-700 text-white' : 'bg-stone-100 text-stone-400'
+              className={`py-2 px-3 rounded-lg text-center transition ${
+                step >= s.n ? 'bg-accent text-accent-text' : 'bg-surface-3 text-ink-muted'
               }`}
             >
               {s.label}
@@ -209,10 +223,10 @@ export default function OnboardingPage() {
         {/* BƯỚC 2: Tài khoản Chủ quán (Email/SĐT + Username nội bộ quán) & Chọn gói */}
         {step === 2 && (
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Họ tên Chủ quán <span className="text-red-500">*</span>
+                <label className="block text-xs font-bold text-ink-primary mb-1">
+                  Họ tên Chủ quán <span className="text-status-danger">*</span>
                 </label>
                 <input
                   type="text"
@@ -220,12 +234,12 @@ export default function OnboardingPage() {
                   value={form.tenChuQuan}
                   onChange={(e) => setForm({ ...form, tenChuQuan: e.target.value })}
                   placeholder="VD: Nguyễn Minh Anh"
-                  className="w-full min-h-11 px-3.5 rounded-xl border border-stone-300 text-sm"
+                  className="input min-h-11 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Tên đăng nhập trong quán <span className="text-red-500">*</span>
+                <label className="block text-xs font-bold text-ink-primary mb-1">
+                  Tên đăng nhập trong quán <span className="text-status-danger">*</span>
                 </label>
                 <input
                   type="text"
@@ -233,11 +247,11 @@ export default function OnboardingPage() {
                   value={form.tenDangNhap}
                   onChange={(e) => setForm({ ...form, tenDangNhap: e.target.value.toLowerCase() })}
                   placeholder="VD: chuquan hoặc admin"
-                  className="w-full min-h-11 px-3.5 rounded-xl border border-stone-300 text-sm font-mono"
+                  className="input min-h-11 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
+                <label className="block text-xs font-bold text-ink-primary mb-1">
                   Email Chủ quán (Đăng nhập không cần mã quán)
                 </label>
                 <input
@@ -245,11 +259,11 @@ export default function OnboardingPage() {
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   placeholder="VD: minhanh@moccoffee.vn"
-                  className="w-full min-h-11 px-3.5 rounded-xl border border-stone-300 text-sm"
+                  className="input min-h-11 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
+                <label className="block text-xs font-bold text-ink-primary mb-1">
                   Số điện thoại Chủ quán (Zalo hỗ trợ &amp; Đăng nhập)
                 </label>
                 <input
@@ -257,7 +271,7 @@ export default function OnboardingPage() {
                   value={form.soDienThoai}
                   onChange={(e) => setForm({ ...form, soDienThoai: e.target.value })}
                   placeholder="VD: 0909123456"
-                  className="w-full min-h-11 px-3.5 rounded-xl border border-stone-300 text-sm"
+                  className="input min-h-11 text-sm"
                 />
               </div>
             </div>
@@ -281,19 +295,21 @@ export default function OnboardingPage() {
               <label className="block text-xs font-bold text-gray-700 mb-2">
                 Chọn gói khởi đầu phù hợp (có thể nâng cấp hoặc về gói FREE bất cứ lúc nào):
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs pt-1">
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, goiCuoc: 'FREE' })}
-                  className={`p-3.5 rounded-2xl border-2 text-left cursor-pointer space-y-1 ${
+                  className={`p-3.5 rounded-lg border-2 text-left cursor-pointer space-y-1 transition ${
                     form.goiCuoc === 'FREE'
-                      ? 'border-emerald-600 bg-emerald-50'
-                      : 'border-stone-200 bg-white'
+                      ? 'border-accent bg-surface-1 shadow-sm'
+                      : 'border-border-subtle bg-surface-2 hover:border-border-strong'
                   }`}
                 >
-                  <p className="font-extrabold text-sm text-emerald-900">🆓 FREE Vĩnh viễn</p>
-                  <p className="text-[11px] font-black text-emerald-700">0đ / tháng mãi mãi</p>
-                  <p className="text-[11px] text-stone-600">
+                  <p className="font-bold text-sm text-ink-primary">FREE Vĩnh viễn</p>
+                  <p className={`font-mono-num text-[11px] font-semibold ${form.goiCuoc === 'FREE' ? 'text-accent' : 'text-ink-secondary'}`}>
+                    0đ / tháng mãi mãi
+                  </p>
+                  <p className="text-[11px] text-ink-secondary">
                     1 POS • Tối đa 350 đơn/tháng • Báo cáo 7 ngày • Phù hợp xe cafe &amp; quán mới mở.
                   </p>
                 </button>
@@ -301,15 +317,17 @@ export default function OnboardingPage() {
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, goiCuoc: 'STARTER' })}
-                  className={`p-3.5 rounded-2xl border-2 text-left cursor-pointer space-y-1 ${
+                  className={`p-3.5 rounded-lg border-2 text-left cursor-pointer space-y-1 transition ${
                     form.goiCuoc === 'STARTER'
-                      ? 'border-amber-700 bg-amber-50'
-                      : 'border-stone-200 bg-white'
+                      ? 'border-accent bg-surface-1 shadow-sm'
+                      : 'border-border-subtle bg-surface-2 hover:border-border-strong'
                   }`}
                 >
-                  <p className="font-extrabold text-sm text-stone-800">🌱 STARTER</p>
-                  <p className="text-[11px] font-black text-amber-700">Thử 30N • Sau 169k/tháng</p>
-                  <p className="text-[11px] text-stone-600">
+                  <p className="font-bold text-sm text-ink-primary">STARTER</p>
+                  <p className={`font-mono-num text-[11px] font-semibold ${form.goiCuoc === 'STARTER' ? 'text-accent' : 'text-ink-secondary'}`}>
+                    Thử 30N • Sau 169k/tháng
+                  </p>
+                  <p className="text-[11px] text-ink-secondary">
                     Không giới hạn đơn POS • Offline PWA • AI Menu • Bill sạch không watermark.
                   </p>
                 </button>
@@ -317,18 +335,20 @@ export default function OnboardingPage() {
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, goiCuoc: 'PRO' })}
-                  className={`p-3.5 rounded-2xl border-2 text-left cursor-pointer space-y-1 relative ${
+                  className={`p-3.5 rounded-lg border-2 text-left cursor-pointer space-y-1 relative transition ${
                     form.goiCuoc === 'PRO'
-                      ? 'border-amber-700 bg-amber-50 shadow-sm'
-                      : 'border-stone-200 bg-white'
+                      ? 'border-accent bg-surface-1 shadow-sm'
+                      : 'border-border-subtle bg-surface-2 hover:border-border-strong'
                   }`}
                 >
-                  <span className="absolute -top-2 right-2 px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">
+                  <span className="absolute -top-2.5 right-3 px-2 py-0.5 rounded-full bg-accent text-accent-text text-[9px] font-mono font-bold tracking-wider">
                     PHỔ BIẾN NHẤT
                   </span>
-                  <p className="font-extrabold text-sm text-amber-900">🚀 PRO / GROWTH</p>
-                  <p className="text-[11px] font-black text-emerald-700">Thử 30N • Sau 349k/tháng</p>
-                  <p className="text-[11px] text-stone-600">
+                  <p className="font-bold text-sm text-ink-primary">PRO / GROWTH</p>
+                  <p className={`font-mono-num text-[11px] font-semibold ${form.goiCuoc === 'PRO' ? 'text-accent' : 'text-ink-secondary'}`}>
+                    Thử 30N • Sau 349k/tháng
+                  </p>
+                  <p className="text-[11px] text-ink-secondary">
                     Full Kho BOM + BCG, KDS đa trạm, VietQR Auto, QR Order, Anti-Fraud, Loyalty.
                   </p>
                 </button>
@@ -339,20 +359,20 @@ export default function OnboardingPage() {
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="px-5 min-h-12 border rounded-xl text-sm font-bold text-stone-600 cursor-pointer"
+                className="px-5 min-h-12 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-lg text-sm font-semibold text-ink-primary cursor-pointer transition"
               >
                 ← Quay lại
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex-1 min-h-12 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white font-extrabold rounded-xl text-sm shadow-md cursor-pointer"
+                className="btn btn-primary flex-1 min-h-12 text-sm"
               >
                 {submitting
-                  ? '⚙️ Đang khởi tạo quán...'
+                  ? 'Đang khởi tạo quán...'
                   : form.goiCuoc === 'FREE'
-                  ? '🆓 Mở quán FREE vĩnh viễn ngay (0đ)'
-                  : '🎁 Bắt đầu dùng thử miễn phí 30 ngày'}
+                  ? 'Mở quán FREE vĩnh viễn ngay (0đ)'
+                  : 'Bắt đầu dùng thử miễn phí 30 ngày'}
               </button>
             </div>
           </form>
@@ -361,11 +381,11 @@ export default function OnboardingPage() {
         {/* BƯỚC 3: Hoàn tất & Đường dẫn đăng nhập riêng cho nhân viên */}
         {step === 3 && createdInfo && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
-              <h3 className="text-base font-black text-emerald-900">
-                🎉 Quán &ldquo;{createdInfo.user?.tenQuan}&rdquo; đã sẵn sàng bán hàng!
+            <div className="p-4 rounded-lg bg-surface-1 border border-border-strong space-y-2 text-xs">
+              <h3 className="font-display text-base font-bold text-ink-primary">
+                Quán &ldquo;{createdInfo.user?.tenQuan}&rdquo; đã sẵn sàng bán hàng!
               </h3>
-              <p className="text-emerald-800">
+              <p className="text-ink-secondary">
                 {createdInfo.seededSummary?.isFreePlan ? (
                   <>
                     Gói <b>FREE Vĩnh viễn (0đ/tháng — 350 đơn/tháng)</b> đã kích hoạt. Hệ thống đã nạp sẵn mô hình{' '}
@@ -384,57 +404,57 @@ export default function OnboardingPage() {
                 )}
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                <div className="bg-white p-2.5 rounded-xl text-center border border-emerald-200">
-                  <p className="text-lg font-black text-amber-700">{createdInfo.seededSummary?.soMon}</p>
-                  <p className="text-[11px] text-gray-500">Món + BOM</p>
+                <div className="bg-surface-2 p-2.5 rounded-lg text-center border border-border-subtle">
+                  <p className="font-mono-num text-lg font-bold text-accent">{createdInfo.seededSummary?.soMon}</p>
+                  <p className="text-[11px] text-ink-muted">Món + BOM</p>
                 </div>
-                <div className="bg-white p-2.5 rounded-xl text-center border border-emerald-200">
-                  <p className="text-lg font-black text-amber-700">{createdInfo.seededSummary?.soNguyenLieu}</p>
-                  <p className="text-[11px] text-gray-500">Nguyên liệu</p>
+                <div className="bg-surface-2 p-2.5 rounded-lg text-center border border-border-subtle">
+                  <p className="font-mono-num text-lg font-bold text-accent">{createdInfo.seededSummary?.soNguyenLieu}</p>
+                  <p className="text-[11px] text-ink-muted">Nguyên liệu</p>
                 </div>
-                <div className="bg-white p-2.5 rounded-xl text-center border border-emerald-200">
-                  <p className="text-lg font-black text-amber-700">{createdInfo.seededSummary?.soTopping}</p>
-                  <p className="text-[11px] text-gray-500">Topping</p>
+                <div className="bg-surface-2 p-2.5 rounded-lg text-center border border-border-subtle">
+                  <p className="font-mono-num text-lg font-bold text-accent">{createdInfo.seededSummary?.soTopping}</p>
+                  <p className="text-[11px] text-ink-muted">Topping</p>
                 </div>
-                <div className="bg-white p-2.5 rounded-xl text-center border border-emerald-200">
-                  <p className="text-lg font-black text-amber-700">{createdInfo.seededSummary?.soBan}</p>
-                  <p className="text-[11px] text-gray-500">Bàn phục vụ</p>
+                <div className="bg-surface-2 p-2.5 rounded-lg text-center border border-border-subtle">
+                  <p className="font-mono-num text-lg font-bold text-accent">{createdInfo.seededSummary?.soBan}</p>
+                  <p className="text-[11px] text-ink-muted">Bàn phục vụ</p>
                 </div>
               </div>
             </div>
 
             {/* Đường dẫn đăng nhập riêng cho nhân viên quán */}
             {fullShopLoginUrl && (
-              <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs space-y-1.5">
-                <p className="font-extrabold text-indigo-950">
-                  🔗 Đường dẫn đăng nhập riêng của quán (Lưu trên máy POS &amp; gửi nhân viên):
+              <div className="p-4 rounded-lg bg-surface-1 border border-border-subtle text-xs space-y-1.5">
+                <p className="font-bold text-ink-primary">
+                  Đường dẫn đăng nhập riêng của quán (Lưu trên máy POS &amp; gửi nhân viên):
                 </p>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 bg-white border border-indigo-200 px-3 py-2 rounded-xl font-mono text-indigo-900 break-all">
+                  <code className="flex-1 bg-surface-2 border border-border-subtle px-3 py-2 rounded-lg font-mono text-ink-primary break-all">
                     {fullShopLoginUrl}
                   </code>
                   <button
                     type="button"
                     onClick={() => copyText(fullShopLoginUrl, 'link đăng nhập quán')}
-                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer shrink-0"
+                    className="min-h-[44px] px-3 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer shrink-0 transition"
                   >
-                    📋 Sao chép
+                    Sao chép
                   </button>
                 </div>
-                <p className="text-[11px] text-indigo-700">
-                  Mã quán rút gọn: <b>{createdInfo.seededSummary?.maTienTo}</b> • Chủ quán có thể đăng nhập trực tiếp bằng Email/SĐT ở bất kỳ đâu.
+                <p className="text-[11px] text-ink-secondary">
+                  Mã quán rút gọn: <b className="font-mono text-ink-primary">{createdInfo.seededSummary?.maTienTo}</b> • Chủ quán có thể đăng nhập trực tiếp bằng Email/SĐT ở bất kỳ đâu.
                 </p>
               </div>
             )}
 
-            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
-              <p className="font-bold text-stone-800">
-                👥 3 tài khoản nhân sự tạo sẵn (dùng chung mật khẩu bạn vừa đặt — tên đăng nhập riêng biệt theo quán):
+            <div className="p-4 rounded-lg bg-surface-1 border border-border-subtle text-xs space-y-1.5">
+              <p className="font-bold text-ink-primary">
+                3 tài khoản nhân sự tạo sẵn (dùng chung mật khẩu bạn vừa đặt — tên đăng nhập riêng biệt theo quán):
               </p>
               {createdInfo.demoAccounts?.map((acc) => (
-                <div key={acc.username} className="flex justify-between py-1 border-b border-stone-200 last:border-0">
-                  <span className="font-semibold text-stone-700">{acc.role}</span>
-                  <code className="font-mono font-bold text-amber-800">{acc.username}</code>
+                <div key={acc.username} className="flex justify-between py-1 border-b border-border-subtle last:border-0">
+                  <span className="font-semibold text-ink-secondary">{acc.role}</span>
+                  <code className="font-mono font-bold text-accent">{acc.username}</code>
                 </div>
               ))}
             </div>
@@ -443,9 +463,9 @@ export default function OnboardingPage() {
               <button
                 type="button"
                 onClick={() => navigate('/pos', { replace: true })}
-                className="min-h-12 bg-amber-700 hover:bg-amber-800 text-white font-extrabold rounded-xl text-sm shadow cursor-pointer"
+                className="btn btn-primary min-h-12 text-sm"
               >
-                🚀 Bán đơn đầu tiên ngay (/pos)
+                Bán đơn đầu tiên ngay (/pos)
               </button>
               <button
                 type="button"
