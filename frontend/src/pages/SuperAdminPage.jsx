@@ -30,23 +30,23 @@ const FORBIDDEN_PLATFORM_PASSWORDS = new Set([
 ])
 
 const HEALTH_BADGE = {
-  GREEN: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  YELLOW: 'bg-amber-100 text-amber-900 border-amber-300',
-  RED: 'bg-red-100 text-red-800 border-red-300',
+  GREEN: 'bg-status-success-bg text-status-success border-status-success/40',
+  YELLOW: 'bg-status-warning-bg text-status-warning border-status-warning/40',
+  RED: 'bg-status-danger-bg text-status-danger border-status-danger/40',
 }
 
 const HEALTH_DOT = {
-  GREEN: '🟢',
-  YELLOW: '🟡',
-  RED: '🔴',
+  GREEN: '●',
+  YELLOW: '◐',
+  RED: '○',
 }
 
 const STATUS_BADGE = {
-  ACTIVE: 'bg-emerald-100 text-emerald-800',
-  TRIAL: 'bg-amber-100 text-amber-900',
-  GRACE_PERIOD: 'bg-orange-100 text-orange-800',
-  EXPIRED: 'bg-red-100 text-red-800',
-  SUSPENDED: 'bg-slate-200 text-slate-800',
+  ACTIVE: 'bg-status-success-bg text-status-success',
+  TRIAL: 'bg-status-warning-bg text-status-warning',
+  GRACE_PERIOD: 'bg-accent-soft text-accent-soft-text',
+  EXPIRED: 'bg-status-danger-bg text-status-danger',
+  SUSPENDED: 'bg-surface-3 text-ink-secondary',
 }
 
 const STATUS_LABEL = {
@@ -589,17 +589,17 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 setTab('tenants')
                 setHealthFilter((cur) => (cur === 'GREEN' ? 'ALL' : 'GREEN'))
               }}
-              className={`p-3.5 rounded-xl border-2 text-left transition cursor-pointer ${
+              className={`p-3.5 rounded-lg border-2 text-left transition cursor-pointer ${
                 healthFilter === 'GREEN'
-                  ? 'border-emerald-600 bg-emerald-50 shadow-sm'
-                  : 'border-emerald-200 bg-emerald-50/50 hover:border-emerald-400'
+                  ? 'border-status-success bg-status-success-bg shadow-sm'
+                  : 'border-border-subtle bg-surface-2 hover:border-border-strong'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-extrabold text-emerald-900">🟢 Khỏe mạnh</span>
-                <span className="text-xl font-black text-emerald-700">{healthSummary.GREEN || 0}</span>
+                <span className="font-bold text-status-success">● Khỏe mạnh</span>
+                <span className="font-mono-num text-xl font-bold text-status-success">{healthSummary.GREEN || 0}</span>
               </div>
-              <p className="text-[11px] text-emerald-800/80 mt-1">
+              <p className="text-[11px] text-ink-secondary mt-1">
                 Có đơn đều, không kẹt Offline Queue.
               </p>
             </button>
@@ -610,17 +610,17 @@ export default function SuperAdminPage({ mode = 'console' }) {
                 setTab('tenants')
                 setHealthFilter((cur) => (cur === 'UPSELL' ? 'ALL' : 'UPSELL'))
               }}
-              className={`p-3.5 rounded-xl border-2 text-left transition cursor-pointer ${
+              className={`p-3.5 rounded-lg border-2 text-left transition cursor-pointer ${
                 healthFilter === 'UPSELL'
-                  ? 'border-indigo-600 bg-indigo-50 shadow-sm'
-                  : 'border-indigo-200 bg-indigo-50/50 hover:border-indigo-400'
+                  ? 'border-accent bg-accent-soft shadow-sm'
+                  : 'border-border-subtle bg-surface-2 hover:border-border-strong'
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-extrabold text-indigo-900">🔥 Cơ hội Upsell</span>
-                <span className="text-xl font-black text-indigo-700">{healthSummary.UPSELL || 0}</span>
+                <span className="font-bold text-accent">Cơ hội Upsell</span>
+                <span className="font-mono-num text-xl font-bold text-accent">{healthSummary.UPSELL || 0}</span>
               </div>
-              <p className="text-[11px] text-indigo-800/80 mt-1">
+              <p className="text-[11px] text-ink-secondary mt-1">
                 Quán FREE/STARTER chạm ≥80% quota hoặc bán khỏe → Gọi nâng PRO!
               </p>
             </button>
@@ -708,16 +708,16 @@ export default function SuperAdminPage({ mode = 'console' }) {
                         type="button"
                         disabled={creatingRenewalId === c.tenantId}
                         onClick={() => void handleCreateRenewalLink(c)}
-                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                        className="btn btn-primary flex-1 min-h-[36px] px-2.5 py-1.5 text-[11px]"
                       >
-                        {creatingRenewalId === c.tenantId ? 'Đang tạo...' : '🎁 VietQR 12T (-20%)'}
+                        {creatingRenewalId === c.tenantId ? 'Đang tạo...' : 'VietQR 12T (-20%)'}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleImpersonate(c)}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] cursor-pointer"
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[11px] cursor-pointer"
                       >
-                        🕵️ Hỗ trợ
+                        Hỗ trợ
                       </button>
                     </div>
                   </div>
@@ -762,7 +762,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
             >
               🧩 Phần Cứng / Zalo ZNS / Fintech
               {expansionRequests.length > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-indigo-500 text-white text-[10px]">
+                <span className="px-2 py-0.5 rounded-full bg-accent text-accent-text font-mono-num text-[10px]">
                   {expansionRequests.length}
                 </span>
               )}
@@ -772,7 +772,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
 
         {/* TAB 1: TENANTS & FEATURE FLAGS */}
         {tab === 'tenants' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div className="bg-surface-2 rounded-lg border border-border-subtle shadow-sm p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <input
                 type="text"
@@ -781,8 +781,8 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   setSearch(e.target.value)
                   setTenantPage(1)
                 }}
-                placeholder="🔍 Tìm theo tên quán, TenantId, slug..."
-                className="w-full sm:w-80 px-3.5 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-indigo-500"
+                placeholder="Tìm theo tên quán, TenantId, slug..."
+                className="input w-full sm:w-80 min-h-[44px] text-xs"
               />
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {['ALL', 'ACTIVE', 'TRIAL', 'GRACE_PERIOD', 'EXPIRED', 'SUSPENDED'].map((st) => (
@@ -793,10 +793,10 @@ export default function SuperAdminPage({ mode = 'console' }) {
                       setStatusFilter(st)
                       setTenantPage(1)
                     }}
-                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition ${
                       statusFilter === st
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        ? 'bg-ink-primary text-surface-1'
+                        : 'bg-surface-1 border border-border-subtle text-ink-secondary hover:bg-surface-3'
                     }`}
                   >
                     {st === 'ALL' ? 'Tất cả' : STATUS_LABEL[st]}
@@ -853,8 +853,8 @@ export default function SuperAdminPage({ mode = 'console' }) {
                             {h.healthLabel || 'Khỏe mạnh'}
                           </p>
                           {h.upsellOpportunity && (
-                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">
-                              🔥 UPSELL → {h.upsellTargetPlan}
+                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-accent-soft text-accent-soft-text text-[9px] font-bold">
+                              UPSELL → {h.upsellTargetPlan}
                             </span>
                           )}
                           {Number(h.offlineFailedCount || 0) > 0 && (
@@ -878,10 +878,10 @@ export default function SuperAdminPage({ mode = 'console' }) {
                           )}
                         </td>
                         <td className="p-2.5">
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-extrabold">
+                          <span className="px-2 py-0.5 rounded bg-accent-soft text-accent-soft-text font-mono text-[11px] font-bold">
                             {t.goiCuoc}
                           </span>
-                          <p className="text-[10px] text-slate-500 mt-0.5">
+                          <p className="text-[10px] text-ink-muted mt-0.5 font-mono-num">
                             {limit > 0
                               ? `Tháng này: ${t.soDonThangNay}/${limit} (${h.quotaUsagePct || 0}%)`
                               : `Tháng này: ${t.soDonThangNay} đơn (∞)`}
@@ -895,33 +895,33 @@ export default function SuperAdminPage({ mode = 'console' }) {
                                 title={f.label}
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                   flags[f.key]
-                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                    : 'bg-slate-100 text-slate-400 line-through'
+                                    ? 'bg-status-success-bg text-status-success border border-status-success/40'
+                                    : 'bg-surface-3 text-ink-muted line-through'
                                 }`}
                               >
                                 {f.key.replace('_importer', '').replace('_webhook', '')}
                               </span>
                             ))}
                           </div>
-                          <p className="text-[10px] text-slate-400 mt-0.5">
+                          <p className="text-[10px] text-ink-muted mt-0.5 font-mono-num">
                             {enabledCount}/{FLAG_LIST.length} cờ bật{flags.receipt_watermark ? ' • Bill QR' : ''}
                           </p>
                         </td>
-                        <td className="p-2.5 text-right">
-                          <span className="font-extrabold text-emerald-700">{t.soDon3Ngay ?? 0}</span>
-                          <span className="text-slate-400"> / </span>
-                          <span className="font-extrabold text-indigo-700">{t.soDon7Ngay}</span>
-                          <span className="text-slate-400"> / {t.soDon}</span>
+                        <td className="p-2.5 text-right font-mono-num">
+                          <span className="font-bold text-status-success">{t.soDon3Ngay ?? 0}</span>
+                          <span className="text-ink-muted"> / </span>
+                          <span className="font-bold text-accent">{t.soDon7Ngay}</span>
+                          <span className="text-ink-muted"> / {t.soDon}</span>
                           {h.dailyAvg14d > 0 && (
-                            <p className="text-[10px] text-slate-400">
+                            <p className="text-[10px] text-ink-muted">
                               TB 3N: {h.dailyAvg3d} vs 14N: {h.dailyAvg14d}
                             </p>
                           )}
                         </td>
-                        <td className="p-2.5 text-right font-extrabold text-emerald-700">
+                        <td className="p-2.5 text-right font-mono-num font-bold text-ink-primary">
                           {formatVND(t.tongDoanhThu)}
                         </td>
-                        <td className="p-2.5 text-slate-500 text-[10px]">
+                        <td className="p-2.5 text-ink-secondary text-[10px] font-mono-num">
                           <p>ĐN: {h.lastLoginAt ? formatDateTime(h.lastLoginAt) : 'Chưa rõ'}</p>
                           <p>Bán: {t.lanBanCuoi ? formatDateTime(t.lanBanCuoi) : 'Chưa có đơn'}</p>
                         </td>
@@ -932,26 +932,28 @@ export default function SuperAdminPage({ mode = 'console' }) {
                                 type="button"
                                 disabled={creatingRenewalId === t.tenantId}
                                 onClick={() => void handleCreateRenewalLink(t, h.upsellTargetPlan || null)}
-                                className="px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                                className="px-2 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer"
                                 title="Tạo mã VietQR gia hạn / nâng cấp 12 tháng (-20%)"
                               >
-                                🎁 QR -20%
+                                QR -20%
                               </button>
                             )}
                             <button
                               type="button"
+                              aria-label="⚙️ Gói"
                               onClick={() => openEditTenant(t)}
-                              className="px-2 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                              className="btn btn-primary px-2.5 py-1.5 text-xs"
                             >
-                              ⚙️ Gói
+                              Gói
                             </button>
                             <button
                               type="button"
+                              aria-label="🕵️ 15p"
                               onClick={() => void handleImpersonate(t)}
-                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold cursor-pointer"
+                              className="px-2 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer"
                               title="Mở phiên hỗ trợ kỹ thuật 15 phút (ghi Audit Log)"
                             >
-                              🕵️ 15p
+                              15p
                             </button>
                           </div>
                         </td>
@@ -1035,18 +1037,18 @@ export default function SuperAdminPage({ mode = 'console' }) {
                       </td>
                       <td className="p-2.5">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             o.trangThai === 'PAID'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
+                              ? 'bg-status-success-bg text-status-success'
+                              : 'bg-status-warning-bg text-status-warning'
                           }`}
                         >
                           {o.trangThai === 'PAID' ? 'ĐÃ KÍCH HOẠT' : 'CHỜ ĐỐI SOÁT'}
                         </span>
                       </td>
-                      <td className="p-2.5 text-[11px] text-slate-500">
+                      <td className="p-2.5 text-[11px] text-ink-secondary font-mono-num">
                         {o.maGiaoDichNgoai && (
-                          <p className="font-mono font-bold text-slate-700">{o.maGiaoDichNgoai}</p>
+                          <p className="font-mono font-bold text-ink-primary">{o.maGiaoDichNgoai}</p>
                         )}
                         <p>{formatDateTime(o.thoiGianThanhToan || o.thoiGianTao)}</p>
                       </td>
@@ -1059,9 +1061,9 @@ export default function SuperAdminPage({ mode = 'console' }) {
                               setBankTxRef('')
                               setApproveNote('')
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                            className="btn btn-primary px-3 py-1.5 text-xs"
                           >
-                            ✅ Đối soát & Duyệt
+                            Đối soát & Duyệt
                           </button>
                         )}
                       </td>
@@ -1133,12 +1135,12 @@ export default function SuperAdminPage({ mode = 'console' }) {
                         <p className="font-mono text-[10px] text-slate-400">{r.tenantId}</p>
                       </td>
                       <td className="p-2.5">
-                        <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-extrabold text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-accent-soft text-accent-soft-text font-bold text-[10px]">
                           {r.loaiDichVu}
                         </span>
                       </td>
-                      <td className="p-2.5 font-semibold text-slate-800">{r.goiQuanTam}</td>
-                      <td className="p-2.5 font-mono text-emerald-700 font-bold">{r.lienHe || '-'}</td>
+                      <td className="p-2.5 font-semibold text-ink-primary">{r.goiQuanTam}</td>
+                      <td className="p-2.5 font-mono text-accent font-bold">{r.lienHe || '-'}</td>
                       <td className="p-2.5 text-slate-500">{formatDateTime(r.thoiGianTao)}</td>
                     </tr>
                   ))}
@@ -1237,8 +1239,8 @@ export default function SuperAdminPage({ mode = 'console' }) {
             </div>
 
             {(editForm.goiCuoc === 'CHAIN' || editForm.goiCuoc === 'ENTERPRISE') && (
-              <div className="text-xs bg-indigo-50 border border-indigo-200 rounded-xl p-3">
-                <label htmlFor="chain-branch-count" className="block font-bold text-indigo-900 mb-1">
+              <div className="text-xs bg-surface-1 border border-border-strong rounded-lg p-3">
+                <label htmlFor="chain-branch-count" className="block font-bold text-ink-primary mb-1">
                   Số chi nhánh gói {editForm.goiCuoc} (tối thiểu 3)
                 </label>
                 <input
@@ -1247,7 +1249,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   min={3}
                   value={editForm.branchCount}
                   onChange={(e) => setEditForm({ ...editForm, branchCount: e.target.value, branchCountEdited: true })}
-                  className="w-full sm:w-40 px-3 py-2 rounded-xl border border-indigo-300 bg-white font-bold"
+                  className="input w-full sm:w-40 font-mono-num font-bold"
                 />
               </div>
             )}
@@ -1272,10 +1274,10 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   return (
                     <label
                       key={f.key}
-                      className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 text-xs ${
+                      className={`p-3 rounded-lg border cursor-pointer flex items-start gap-2.5 text-xs transition ${
                         checked
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                          ? 'bg-accent-soft border-accent text-ink-primary'
+                          : 'bg-surface-1 border-border-subtle text-ink-secondary'
                       }`}
                     >
                       <input
@@ -1326,9 +1328,9 @@ export default function SuperAdminPage({ mode = 'console' }) {
               <button
                 type="submit"
                 disabled={savingEdit}
-                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="btn btn-primary px-5 py-2 text-xs"
               >
-                {savingEdit ? 'Đang lưu...' : '💾 Lưu & Áp dụng tức thì'}
+                {savingEdit ? 'Đang lưu...' : 'Lưu & Áp dụng tức thì'}
               </button>
             </div>
           </form>
@@ -1394,9 +1396,9 @@ export default function SuperAdminPage({ mode = 'console' }) {
               <button
                 type="submit"
                 disabled={approving}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer disabled:opacity-50"
+                className="btn btn-primary px-5 py-2 text-xs"
               >
-                {approving ? 'Đang kích hoạt...' : '✅ Xác nhận & Kích hoạt'}
+                {approving ? 'Đang kích hoạt...' : 'Xác nhận & Kích hoạt'}
               </button>
             </div>
           </form>
@@ -1467,9 +1469,9 @@ export default function SuperAdminPage({ mode = 'console' }) {
                   navigator.clipboard?.writeText(renewalOffer.zaloMessage)
                   toast.success('Đã sao chép tin nhắn ưu đãi VietQR gửi Zalo!')
                 }}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+                className="btn btn-primary px-4 py-2 text-xs"
               >
-                📋 Sao chép tin nhắn Zalo
+                Sao chép tin nhắn Zalo
               </button>
               <button
                 type="button"
@@ -1534,7 +1536,7 @@ export default function SuperAdminPage({ mode = 'console' }) {
               <button
                 type="submit"
                 disabled={savingPwd}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold cursor-pointer"
+                className="btn btn-primary px-4 py-2 text-xs"
               >
                 {savingPwd ? 'Đang lưu...' : 'Cập nhật mật khẩu'}
               </button>

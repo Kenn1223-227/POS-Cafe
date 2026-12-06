@@ -280,19 +280,22 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-        <div className="p-4 border-b flex items-center justify-between bg-stone-900 text-white">
+      <div className="bg-surface-1 text-ink-primary border border-border-subtle rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <div className="p-4 border-b border-border-subtle flex items-center justify-between bg-surface-2">
           <div>
-            <h3 className="font-extrabold text-base text-amber-400">
-              🖨️ Local Print Bridge — In Không Hộp Thoại &amp; Két Tiền RJ11
+            <h3 className="font-display font-semibold text-lg text-ink-primary flex items-center gap-2">
+              <svg className="w-5 h-5 text-accent shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659M18 10.5h.008v.008H18V10.5zm-3 0h.008v.008H15V10.5z" />
+              </svg>
+              <span>Local Print Bridge — In Không Hộp Thoại &amp; Két Tiền RJ11</span>
             </h3>
-            <p className="text-xs text-stone-300">
+            <p className="text-xs text-ink-secondary">
               Trạng thái:{' '}
               {online ? (
-                <span className="text-emerald-400 font-bold">🟢 Bridge Online ({clientCfg.url})</span>
+                <span className="text-status-success font-bold">Bridge Online (<span className="font-mono-num">{clientCfg.url}</span>)</span>
               ) : (
-                <span className="text-amber-300 font-bold">
-                  ⚪ Chưa kết nối Bridge — đang tự fallback sang in trình duyệt
+                <span className="text-status-warning font-bold">
+                  Chưa kết nối Bridge — đang tự fallback sang in trình duyệt
                 </span>
               )}
             </p>
@@ -300,7 +303,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-stone-800 hover:bg-stone-700 font-bold cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
           >
             ✕
           </button>
@@ -309,13 +312,13 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
           {/* [PHÂN HỆ 6] Hàng đợi Lệnh In Bền Vững (Persistent Print Queue - IndexedDB) khi lỏng dây LAN / hết giấy */}
           {persistentJobs.length > 0 && (
-            <div className="p-4 rounded-xl bg-rose-50 border-2 border-rose-300 space-y-3">
+            <div className="p-4 rounded-xl bg-status-danger-bg border border-border-strong space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h4 className="font-extrabold text-sm text-rose-900">
-                    🚨 Hàng đợi Lệnh In Lỗi Bền Vững ({persistentJobs.filter((j) => j.status === 'FAILED').length} lỗi / {persistentJobs.length} lưu)
+                  <h4 className="font-extrabold text-sm text-status-danger">
+                    Hàng đợi Lệnh In Lỗi Bền Vững (<span className="font-mono-num">{persistentJobs.filter((j) => j.status === 'FAILED').length}</span> lỗi / <span className="font-mono-num">{persistentJobs.length}</span> lưu)
                   </h4>
-                  <p className="text-[11px] text-rose-800">
+                  <p className="text-[11px] text-ink-primary">
                     Lưu tự động trong IndexedDB khi lỏng dây LAN hoặc hết giấy — không bao giờ mất bill!
                   </p>
                 </div>
@@ -325,9 +328,9 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                       type="button"
                       disabled={loading}
                       onClick={handleRetryAllFailed}
-                      className="min-h-11 px-3.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold cursor-pointer"
+                      className="min-h-11 px-3.5 rounded-xl bg-status-danger hover:opacity-90 text-white font-extrabold cursor-pointer"
                     >
-                      ↻ In lại tất cả ({persistentJobs.filter((j) => j.status === 'FAILED').length})
+                      In lại tất cả (<span className="font-mono-num">{persistentJobs.filter((j) => j.status === 'FAILED').length}</span>)
                     </button>
                   )}
                   {persistentJobs.some((j) => j.status === 'DONE') && (
@@ -336,7 +339,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                       onClick={() => {
                         if (currentTenantId) void clearDonePersistentPrintJobs(currentTenantId).then(refreshPersistentQueue)
                       }}
-                      className="min-h-11 px-3 rounded-xl bg-white border border-rose-200 text-stone-700 font-bold cursor-pointer"
+                      className="min-h-11 px-3 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                     >
                       Dọn lệnh đã xong
                     </button>
@@ -348,22 +351,22 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                 {persistentJobs.map((pj) => (
                   <div
                     key={pj.id}
-                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                      pj.status === 'DONE' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-white border-rose-200'
+                    className={`p-3 rounded-xl border border-border-subtle flex flex-wrap items-center justify-between gap-2 ${
+                      pj.status === 'DONE' ? 'bg-status-success-bg' : 'bg-surface-1'
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="font-bold text-stone-900 flex items-center gap-1.5 flex-wrap">
+                      <p className="font-bold text-ink-primary flex items-center gap-1.5 flex-wrap">
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            pj.status === 'DONE' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                            pj.status === 'DONE' ? 'bg-status-success-bg text-status-success' : 'bg-status-danger-bg text-status-danger'
                           }`}
                         >
                           {pj.status === 'DONE' ? 'ĐÃ IN LẠI' : `LỖI (${pj.attempts} lần)`}
                         </span>
                         <span>{pj.label}</span>
                       </p>
-                      <p className="text-[11px] text-stone-500 mt-0.5">
+                      <p className="text-[11px] text-ink-secondary mt-0.5 font-mono-num">
                         {formatDateTime(pj.createdAt)}
                         {pj.error ? ` • ${pj.error}` : ''}
                       </p>
@@ -375,24 +378,24 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             type="button"
                             disabled={loading}
                             onClick={() => handleRetryPersistent(pj, false)}
-                            className="min-h-10 px-3 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                            className="min-h-[44px] px-3 rounded-xl bg-accent hover:bg-accent-hover text-accent-text font-bold cursor-pointer"
                           >
-                            ↻ In lại
+                            In lại
                           </button>
                           <button
                             type="button"
                             disabled={loading}
                             onClick={() => handleRetryPersistent(pj, true)}
-                            className="min-h-10 px-3 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold cursor-pointer"
+                            className="min-h-[44px] px-3 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                           >
-                            🖨️ In trình duyệt
+                            In trình duyệt
                           </button>
                         </>
                       )}
                       <button
                         type="button"
                         onClick={() => void deletePersistentPrintJob(pj.id).then(refreshPersistentQueue)}
-                        className="min-h-10 min-w-10 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 font-bold cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] rounded-xl bg-status-danger-bg hover:opacity-90 text-status-danger font-bold cursor-pointer"
                         title="Xóa khỏi hàng đợi"
                       >
                         ✕
@@ -405,30 +408,30 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
           )}
 
           {/* Kết nối Đa tầng: Local Print Bridge / Cloud Relay (iPad & Android HTTPS) / WebSerial / WebUSB / WebBluetooth / RawBT */}
-          <div className="p-3.5 rounded-xl bg-stone-50 border space-y-3">
+          <div className="p-3.5 rounded-xl bg-surface-2 border border-border-subtle space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 font-bold text-gray-800 cursor-pointer">
+                <label className="inline-flex items-center gap-2 font-bold text-ink-primary cursor-pointer min-h-[44px]">
                   <input
                     type="checkbox"
                     checked={clientCfg.enabled}
                     onChange={(e) => setClientCfg({ ...clientCfg, enabled: e.target.checked })}
-                    className="w-4 h-4 accent-amber-700"
+                    className="w-4 h-4 accent-[var(--accent-primary)]"
                   />
                   Bật In Không Hộp Thoại (Silent Print)
                 </label>
                 <select
                   value={clientCfg.transportMode || 'AUTO'}
                   onChange={(e) => setClientCfg({ ...clientCfg, transportMode: e.target.value })}
-                  className="min-h-11 px-3 py-1.5 border rounded-xl font-bold bg-white text-stone-800"
+                  className="min-h-11 px-3 py-1.5 border border-border-strong rounded-xl font-bold bg-surface-1 text-ink-primary"
                 >
-                  <option value="AUTO">⚡ Tự động (Local Bridge → Cloud Relay)</option>
-                  <option value="LOCAL_BRIDGE">🖥️ Local Print Bridge (PC Windows / macOS / Raspberry Pi LAN)</option>
-                  <option value="CLOUD_RELAY">☁️ Cloud Print Relay (iPad / Android Tablet chạy HTTPS)</option>
-                  <option value="WEB_BLUETOOTH">📶 WebBluetooth Trực tiếp (Máy in nhiệt Bluetooth trên Chrome Android/PC)</option>
-                  <option value="WEB_SERIAL">🔌 WebSerial Trực tiếp (Cáp USB/COM trên Chrome — 0 cài đặt)</option>
-                  <option value="WEB_USB">🔌 WebUSB Trực tiếp (Cáp USB trên Chrome — 0 cài đặt)</option>
-                  <option value="ANDROID_RAWBT">📱 Android RawBT / Sunmi POS Intent (Bluetooth/USB)</option>
+                  <option value="AUTO">Tự động (Local Bridge → Cloud Relay)</option>
+                  <option value="LOCAL_BRIDGE">Local Print Bridge (PC Windows / macOS / Raspberry Pi LAN)</option>
+                  <option value="CLOUD_RELAY">Cloud Print Relay (iPad / Android Tablet chạy HTTPS)</option>
+                  <option value="WEB_BLUETOOTH">WebBluetooth Trực tiếp (Máy in nhiệt Bluetooth trên Chrome Android/PC)</option>
+                  <option value="WEB_SERIAL">WebSerial Trực tiếp (Cáp USB/COM trên Chrome — 0 cài đặt)</option>
+                  <option value="WEB_USB">WebUSB Trực tiếp (Cáp USB trên Chrome — 0 cài đặt)</option>
+                  <option value="ANDROID_RAWBT">Android RawBT / Sunmi POS Intent (Bluetooth/USB)</option>
                 </select>
                 {(clientCfg.transportMode === 'AUTO' || clientCfg.transportMode === 'LOCAL_BRIDGE') && (
                   <>
@@ -436,14 +439,14 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                       type="text"
                       value={clientCfg.url}
                       onChange={(e) => setClientCfg({ ...clientCfg, url: e.target.value })}
-                      className="min-h-11 px-3 py-1.5 border rounded-xl font-mono w-48 bg-white"
+                      className="min-h-11 px-3 py-1.5 border border-border-strong rounded-xl font-mono-num w-48 bg-surface-1 text-ink-primary"
                       placeholder="http://127.0.0.1:9100"
                     />
                     <input
                       type="password"
                       value={clientCfg.token || ''}
                       onChange={(e) => setClientCfg({ ...clientCfg, token: e.target.value })}
-                      className="min-h-11 px-3 py-1.5 border rounded-xl font-mono w-44 bg-white"
+                      className="min-h-11 px-3 py-1.5 border border-border-strong rounded-xl font-mono-num w-44 bg-surface-1 text-ink-primary"
                       placeholder="Bridge Auth Token"
                       title="Token xác thực hiển thị khi khởi chạy Local Print Bridge (X-Print-Bridge-Token)"
                     />
@@ -454,52 +457,52 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                 <button
                   type="button"
                   onClick={handleSaveClient}
-                  className="min-h-11 px-4 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                  className="min-h-11 px-4 py-1.5 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                 >
                   Lưu &amp; Kiểm tra
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
               <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 font-semibold text-stone-700 cursor-pointer">
+                <label className="inline-flex items-center gap-2 font-semibold text-ink-primary cursor-pointer min-h-[44px]">
                   <input
                     type="checkbox"
                     checked={clientCfg.vietnameseRaster !== false}
                     onChange={(e) =>
                       setClientCfg({ ...clientCfg, vietnameseRaster: e.target.checked })
                     }
-                    className="w-4 h-4 accent-emerald-600"
+                    className="w-4 h-4 accent-[var(--accent-primary)]"
                   />
                   <span>
-                    🇻🇳 In tiếng Việt có dấu (<b>Raster ESC/POS GS v 0</b>)
+                    In tiếng Việt có dấu (<b>Raster ESC/POS GS v 0</b>)
                   </span>
                 </label>
                 <select
                   value={clientCfg.paperWidth || 'K80'}
                   onChange={(e) => setClientCfg({ ...clientCfg, paperWidth: e.target.value })}
-                  className="min-h-10 px-2.5 py-1 border rounded-xl font-bold bg-white text-stone-800"
+                  className="min-h-11 px-2.5 py-1 border border-border-strong rounded-xl font-bold bg-surface-1 text-ink-primary"
                   title="Chọn khổ giấy máy in hóa đơn (K80: 576px / K58: 384px)"
                 >
-                  <option value="K80">🧾 Khổ giấy K80 (80mm • 576px)</option>
-                  <option value="K58">🧾 Khổ giấy K58 (58mm • 384px)</option>
+                  <option value="K80">Khổ giấy K80 (80mm • 576px)</option>
+                  <option value="K58">Khổ giấy K58 (58mm • 384px)</option>
                 </select>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200">
-              <label className="inline-flex items-center gap-2 font-semibold text-stone-700 cursor-pointer">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+              <label className="inline-flex items-center gap-2 font-semibold text-ink-primary cursor-pointer min-h-[44px]">
                 <input
                   type="checkbox"
                   checked={Boolean(clientCfg.cloudRelayFallback)}
                   onChange={(e) =>
                     setClientCfg({ ...clientCfg, cloudRelayFallback: e.target.checked })
                   }
-                  className="w-4 h-4 accent-sky-600"
+                  className="w-4 h-4 accent-[var(--accent-primary)]"
                 />
                 <span>
-                  ☁️ Tự động chuyển tiếp qua <b>Cloud Print Relay (HTTPS)</b> khi dùng iPad / Android Tablet (không lo chặn Mixed Content!)
+                  Tự động chuyển tiếp qua <b>Cloud Print Relay (HTTPS)</b> khi dùng iPad / Android Tablet (không lo chặn Mixed Content!)
                 </span>
               </label>
 
@@ -508,27 +511,27 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                   <button
                     type="button"
                     onClick={handleConnectWebBluetooth}
-                    className="min-h-10 px-3 py-1 rounded-xl bg-violet-100 hover:bg-violet-200 text-violet-900 font-bold cursor-pointer"
+                    className="min-h-11 px-3 py-1 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                   >
-                    📶 Ghép máy in Bluetooth (BLE)
+                    Ghép máy in Bluetooth (BLE)
                   </button>
                 )}
                 {isWebSerialSupported() && (
                   <button
                     type="button"
                     onClick={handleConnectWebSerial}
-                    className="min-h-10 px-3 py-1 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold cursor-pointer"
+                    className="min-h-11 px-3 py-1 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                   >
-                    🔌 Ghép máy in WebSerial (COM/USB)
+                    Ghép máy in WebSerial (COM/USB)
                   </button>
                 )}
                 {isWebUsbSupported() && (
                   <button
                     type="button"
                     onClick={handleConnectWebUsb}
-                    className="min-h-10 px-3 py-1 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-bold cursor-pointer"
+                    className="min-h-11 px-3 py-1 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                   >
-                    🔌 Ghép máy in WebUSB
+                    Ghép máy in WebUSB
                   </button>
                 )}
               </div>
@@ -536,17 +539,17 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
           </div>
 
           {!online && (
-            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 space-y-2">
-              <p className="font-extrabold">💡 Giải pháp Print Hub đa nền tảng (Windows / macOS / Raspberry Pi / iPad / Android):</p>
-              <ul className="list-disc pl-5 space-y-1">
+            <div className="p-4 rounded-xl bg-status-warning-bg border border-border-subtle text-ink-primary space-y-2">
+              <p className="font-extrabold text-status-warning">Giải pháp Print Hub đa nền tảng (Windows / macOS / Raspberry Pi / iPad / Android):</p>
+              <ul className="list-disc pl-5 space-y-1 text-ink-primary">
                 <li>
-                  <b>PC Windows:</b> Nhấp đúp <code className="bg-white px-1.5 py-0.5 rounded border font-mono">local-print-bridge/start-bridge.bat</code> (hoặc <code className="font-mono">install-windows-autorun.bat</code> để tự chạy ngầm khi mở máy).
+                  <b>PC Windows:</b> Nhấp đúp <code className="bg-surface-1 px-1.5 py-0.5 rounded border border-border-subtle font-mono-num">local-print-bridge/start-bridge.bat</code> (hoặc <code className="font-mono-num">install-windows-autorun.bat</code> để tự chạy ngầm khi mở máy).
                 </li>
                 <li>
-                  <b>iPad / Android Tablet (LAN Print Hub):</b> Đặt 1 máy tính quầy hoặc <b>Raspberry Pi</b> chạy <code className="bg-white px-1.5 py-0.5 rounded border font-mono">bash local-print-bridge/start-bridge.sh</code> (kèm <code className="font-mono">CLOUD_RELAY_URL</code>) rồi chọn chế độ <b>☁️ Cloud Print Relay</b> trên mọi iPad/điện thoại phục vụ.
+                  <b>iPad / Android Tablet (LAN Print Hub):</b> Đặt 1 máy tính quầy hoặc <b>Raspberry Pi</b> chạy <code className="bg-surface-1 px-1.5 py-0.5 rounded border border-border-subtle font-mono-num">bash local-print-bridge/start-bridge.sh</code> (kèm <code className="font-mono-num">CLOUD_RELAY_URL</code>) rồi chọn chế độ <b>Cloud Print Relay</b> trên mọi iPad/điện thoại phục vụ.
                 </li>
                 <li>
-                  <b>Android / Chrome không cần PC Hub:</b> Chọn <b>📶 WebBluetooth</b>, <b>🔌 WebUSB</b> hoặc <b>📱 Android RawBT</b> ngay phía trên!
+                  <b>Android / Chrome không cần PC Hub:</b> Chọn <b>WebBluetooth</b>, <b>WebUSB</b> hoặc <b>Android RawBT</b> ngay phía trên!
                 </li>
               </ul>
             </div>
@@ -557,10 +560,10 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
             <form onSubmit={handleSavePrinters} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Máy in Bill K80 */}
-                <div className="p-4 rounded-xl border border-gray-200 space-y-2.5 bg-white">
-                  <h4 className="font-extrabold text-sm text-gray-800">🧾 Máy in Bill K80 (ESC/POS + RJ11)</h4>
+                <div className="p-4 rounded-xl border border-border-subtle space-y-2.5 bg-surface-2">
+                  <h4 className="font-extrabold text-sm text-ink-primary">Máy in Bill K80 (ESC/POS + RJ11)</h4>
                   <div>
-                    <label className="block font-bold text-gray-600 mb-1">Chế độ kết nối</label>
+                    <label className="block font-bold text-ink-secondary mb-1">Chế độ kết nối</label>
                     <select
                       value={printerCfg.receiptPrinter.mode}
                       onChange={(e) =>
@@ -569,11 +572,11 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                           receiptPrinter: { ...printerCfg.receiptPrinter, mode: e.target.value },
                         })
                       }
-                      className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                      className="w-full min-h-[44px] px-3 py-2 border border-border-strong rounded-lg bg-surface-1 text-ink-primary font-semibold"
                     >
-                      <option value="SIMULATOR">🧪 Simulator (Test không cần máy in thật)</option>
-                      <option value="LAN_TCP">🌐 Máy in mạng LAN (TCP Raw Port 9100)</option>
-                      <option value="WINDOWS_SHARE">🔌 Máy in USB chia sẻ Windows (\\localhost\Share)</option>
+                      <option value="SIMULATOR">Simulator (Test không cần máy in thật)</option>
+                      <option value="LAN_TCP">Máy in mạng LAN (TCP Raw Port 9100)</option>
+                      <option value="WINDOWS_SHARE">Máy in USB chia sẻ Windows (\\localhost\Share)</option>
                     </select>
                   </div>
                   {printerCfg.receiptPrinter.mode === 'LAN_TCP' && (
@@ -588,7 +591,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             receiptPrinter: { ...printerCfg.receiptPrinter, host: e.target.value },
                           })
                         }
-                        className="col-span-2 px-2.5 py-2 border rounded-lg font-mono"
+                        className="col-span-2 min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-lg font-mono-num"
                       />
                       <input
                         type="number"
@@ -599,7 +602,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             receiptPrinter: { ...printerCfg.receiptPrinter, port: Number(e.target.value) },
                           })
                         }
-                        className="px-2.5 py-2 border rounded-lg font-mono"
+                        className="min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-lg font-mono-num"
                       />
                     </div>
                   )}
@@ -614,11 +617,11 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                           receiptPrinter: { ...printerCfg.receiptPrinter, shareName: e.target.value },
                         })
                       }
-                      className="w-full px-2.5 py-2 border rounded-lg font-mono"
+                      className="w-full min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-lg font-mono-num"
                     />
                   )}
                   <div className="flex flex-col gap-1.5 pt-1">
-                    <label className="inline-flex items-center gap-2 font-semibold text-gray-700 cursor-pointer">
+                    <label className="inline-flex items-center gap-2 font-semibold text-ink-primary cursor-pointer min-h-[36px]">
                       <input
                         type="checkbox"
                         checked={printerCfg.receiptPrinter.autoCut !== false}
@@ -628,10 +631,11 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             receiptPrinter: { ...printerCfg.receiptPrinter, autoCut: e.target.checked },
                           })
                         }
+                        className="accent-[var(--accent-primary)]"
                       />
                       Tự động cắt giấy sau khi in (GS V 66)
                     </label>
-                    <label className="inline-flex items-center gap-2 font-semibold text-gray-700 cursor-pointer">
+                    <label className="inline-flex items-center gap-2 font-semibold text-ink-primary cursor-pointer min-h-[36px]">
                       <input
                         type="checkbox"
                         checked={printerCfg.receiptPrinter.kickDrawerOnCash !== false}
@@ -641,6 +645,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             receiptPrinter: { ...printerCfg.receiptPrinter, kickDrawerOnCash: e.target.checked },
                           })
                         }
+                        className="accent-[var(--accent-primary)]"
                       />
                       Tự động mở két tiền RJ11 khi thu Tiền mặt
                     </label>
@@ -648,10 +653,10 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                 </div>
 
                 {/* Máy in Tem 50x30mm */}
-                <div className="p-4 rounded-xl border border-gray-200 space-y-2.5 bg-white">
-                  <h4 className="font-extrabold text-sm text-gray-800">🏷️ Máy in Tem Cốc 50×30mm (TSPL2)</h4>
+                <div className="p-4 rounded-xl border border-border-subtle space-y-2.5 bg-surface-2">
+                  <h4 className="font-extrabold text-sm text-ink-primary">Máy in Tem Cốc 50×30mm (TSPL2)</h4>
                   <div>
-                    <label className="block font-bold text-gray-600 mb-1">Chế độ kết nối</label>
+                    <label className="block font-bold text-ink-secondary mb-1">Chế độ kết nối</label>
                     <select
                       value={printerCfg.labelPrinter.mode}
                       onChange={(e) =>
@@ -660,11 +665,11 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                           labelPrinter: { ...printerCfg.labelPrinter, mode: e.target.value },
                         })
                       }
-                      className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                      className="w-full min-h-[44px] px-3 py-2 border border-border-strong rounded-lg bg-surface-1 text-ink-primary font-semibold"
                     >
-                      <option value="SIMULATOR">🧪 Simulator (Test không cần máy in thật)</option>
-                      <option value="LAN_TCP">🌐 Máy in tem mạng LAN (TCP Port 9100)</option>
-                      <option value="WINDOWS_SHARE">🔌 Máy in tem USB chia sẻ Windows (\\localhost\Share)</option>
+                      <option value="SIMULATOR">Simulator (Test không cần máy in thật)</option>
+                      <option value="LAN_TCP">Máy in tem mạng LAN (TCP Port 9100)</option>
+                      <option value="WINDOWS_SHARE">Máy in tem USB chia sẻ Windows (\\localhost\Share)</option>
                     </select>
                   </div>
                   {printerCfg.labelPrinter.mode === 'LAN_TCP' && (
@@ -679,7 +684,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             labelPrinter: { ...printerCfg.labelPrinter, host: e.target.value },
                           })
                         }
-                        className="col-span-2 px-2.5 py-2 border rounded-lg font-mono"
+                        className="col-span-2 min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-lg font-mono-num"
                       />
                       <input
                         type="number"
@@ -690,7 +695,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             labelPrinter: { ...printerCfg.labelPrinter, port: Number(e.target.value) },
                           })
                         }
-                        className="px-2.5 py-2 border rounded-lg font-mono"
+                        className="min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-lg font-mono-num"
                       />
                     </div>
                   )}
@@ -705,18 +710,18 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                           labelPrinter: { ...printerCfg.labelPrinter, shareName: e.target.value },
                         })
                       }
-                      className="w-full px-2.5 py-2 border rounded-lg font-mono"
+                      className="w-full min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-lg font-mono-num"
                     />
                   )}
-                  <p className="text-[11px] text-gray-500">
+                  <p className="text-[11px] text-ink-secondary">
                     Hỗ trợ tách 1 đơn N ly thành N tem độc lập (Xprinter XP-350B / XP-365B / Gprinter / HPRT).
                   </p>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl border border-gray-200 bg-white space-y-1.5">
-                <label className="block font-extrabold text-xs text-gray-800">
-                  🌐 Danh sách Origin HTTPS được phép kết nối CORS (phân tách bằng dấu phẩy)
+              <div className="p-3.5 rounded-xl border border-border-subtle bg-surface-2 space-y-1.5">
+                <label className="block font-extrabold text-xs text-ink-primary">
+                  Danh sách Origin HTTPS được phép kết nối CORS (phân tách bằng dấu phẩy)
                 </label>
                 <input
                   type="text"
@@ -734,9 +739,9 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                     })
                   }
                   placeholder="https://*.vercel.app, https://pos.tenquancuaban.vn"
-                  className="w-full px-3 py-2 border rounded-lg font-mono text-xs bg-stone-50"
+                  className="w-full min-h-[44px] px-3 py-2 border border-border-strong rounded-lg font-mono-num text-xs bg-surface-1 text-ink-primary"
                 />
-                <p className="text-[11px] text-gray-500">
+                <p className="text-[11px] text-ink-secondary">
                   Localhost / 127.0.0.1 luôn tự động được phép. Mọi domain lạ ngoài danh sách sẽ bị chặn 403.
                 </p>
               </div>
@@ -747,33 +752,33 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                     type="button"
                     disabled={loading}
                     onClick={handleTestReceipt}
-                    className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                   >
-                    🖨️ In thử Bill K80
+                    In thử Bill K80
                   </button>
                   <button
                     type="button"
                     disabled={loading}
                     onClick={handleTestLabels}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                   >
-                    🏷️ In thử Tem 50×30
+                    In thử Tem 50×30
                   </button>
                   <button
                     type="button"
                     disabled={loading}
                     onClick={handleNoSaleKick}
-                    className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
                   >
-                    💰 Mở két (No-Sale • Có Log)
+                    Mở két (No-Sale • Có Log)
                   </button>
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer shadow"
+                  className="min-h-[44px] px-5 py-2 rounded-xl btn btn-primary font-extrabold"
                 >
-                  💾 Lưu cấu hình máy in
+                  Lưu cấu hình máy in
                 </button>
               </div>
             </form>
@@ -783,40 +788,40 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
           {online && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <h4 className="font-extrabold text-sm text-gray-800">
-                  📋 Hàng đợi lệnh in gần đây ({jobs.length})
+                <h4 className="font-extrabold text-sm text-ink-primary">
+                  Hàng đợi lệnh in gần đây (<span className="font-mono-num">{jobs.length}</span>)
                 </h4>
                 <button
                   type="button"
                   onClick={() => void refreshBridge()}
-                  className="text-amber-700 font-bold hover:underline cursor-pointer"
+                  className="min-h-[36px] text-accent font-bold hover:underline cursor-pointer"
                 >
-                  ↻ Làm mới
+                  Làm mới
                 </button>
               </div>
               {jobs.length === 0 ? (
-                <p className="text-gray-400 italic py-4 text-center border rounded-xl">
+                <p className="text-ink-muted italic py-4 text-center border border-border-subtle rounded-xl bg-surface-2">
                   Chưa có lệnh in nào trong phiên này — bấm &ldquo;In thử Bill K80&rdquo; để kiểm tra!
                 </p>
               ) : (
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                   {jobs.map((j) => (
-                    <div key={j.id} className="p-3 rounded-xl border bg-stone-50 space-y-1.5">
+                    <div key={j.id} className="p-3 rounded-xl border border-border-subtle bg-surface-2 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                               j.status === 'DONE'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-red-100 text-red-700'
+                                ? 'bg-status-success-bg text-status-success'
+                                : 'bg-status-danger-bg text-status-danger'
                             }`}
                           >
                             {j.status}
                           </span>
-                          <span className="font-bold text-gray-800">
-                            #{j.id} • {j.label}
+                          <span className="font-bold text-ink-primary">
+                            <span className="font-mono-num">#{j.id}</span> • {j.label}
                           </span>
-                          <span className="text-[10px] text-gray-400">
+                          <span className="text-[10px] text-ink-muted font-mono-num">
                             {j.transport} ({j.bytes || 0}B)
                           </span>
                         </div>
@@ -824,7 +829,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                           <button
                             type="button"
                             onClick={() => setExpandedJobId(expandedJobId === j.id ? null : j.id)}
-                            className="px-2 py-1 rounded bg-white border text-gray-700 font-bold cursor-pointer"
+                            className="min-h-[36px] px-2.5 py-1 rounded bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer"
                           >
                             {expandedJobId === j.id ? 'Ẩn' : 'Xem lệnh'}
                           </button>
@@ -832,15 +837,15 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
                             type="button"
                             disabled={loading}
                             onClick={() => handleRetryJob(j.id)}
-                            className="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                            className="min-h-[36px] px-2.5 py-1 rounded bg-accent hover:bg-accent-hover text-accent-text font-bold cursor-pointer"
                           >
-                            ↻ In lại
+                            In lại
                           </button>
                         </div>
                       </div>
-                      {j.error && <p className="text-red-600 font-semibold">Lỗi: {j.error}</p>}
+                      {j.error && <p className="text-status-danger font-semibold">Lỗi: {j.error}</p>}
                       {expandedJobId === j.id && j.previewText && (
-                        <pre className="p-2.5 rounded-lg bg-stone-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                        <pre className="p-2.5 rounded-lg bg-surface-3 text-ink-primary border border-border-subtle font-mono-num text-[11px] overflow-x-auto whitespace-pre-wrap">
                           {j.previewText}
                         </pre>
                       )}
@@ -855,7 +860,7 @@ export default function PrintBridgeModal({ isOpen, onClose, user, onStatusChange
       <ConfirmPinModal
         open={noSaleModalOpen}
         mode="input"
-        title="💰 Mở két tiền không bán hàng (No-Sale RJ11)"
+        title="Mở két tiền không bán hàng (No-Sale RJ11)"
         message="Nhập lý do mở két tiền không bán hàng (bắt buộc ghi Audit Log):"
         placeholder="VD: Đổi tiền lẻ đầu ca..."
         minLength={3}

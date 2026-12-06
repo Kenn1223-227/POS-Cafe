@@ -8,21 +8,21 @@ import { caService } from '../../../services/caService'
 import CartItemList from './CartItemList'
 
 const TRANG_THAI_PHA_CHE_LABEL = {
-  ChoPhaChe: '⏳ Chờ pha',
-  DangLam: '🔥 Đang pha',
-  DaXong: '✅ Đã xong',
-  DaPhucVu: '🍽️ Đã phục vụ',
-  DaHuy: '🚫 Đã hủy',
+  ChoPhaChe: 'Chờ pha',
+  DangLam: 'Đang pha',
+  DaXong: 'Đã xong',
+  DaPhucVu: 'Đã phục vụ',
+  DaHuy: 'Đã hủy',
 }
 
 const PTTT_BADGE = {
-  TIEN_MAT: '💵 Tiền mặt',
-  CHUYEN_KHOAN: '📱 VietQR',
-  THE: '💳 Thẻ',
-  VOUCHER: '🎟️ Voucher',
-  VI_KHACH: '👛 Ví thành viên',
-  VI_DIEN_TU: '📲 Ví điện tử',
-  SAN_GIAO_HANG: '🛵 App Sàn',
+  TIEN_MAT: 'Tiền mặt',
+  CHUYEN_KHOAN: 'VietQR',
+  THE: 'Thẻ',
+  VOUCHER: 'Voucher',
+  VI_KHACH: 'Ví thành viên',
+  VI_DIEN_TU: 'Ví điện tử',
+  SAN_GIAO_HANG: 'App Sàn',
 }
 
 const Cart = memo(function Cart({
@@ -158,17 +158,17 @@ const Cart = memo(function Cart({
     if (!hasDetails) return null
     const vatModeLabel = totals.cachTinhThue === 'EXCLUDED' ? '+VAT' : 'Đã gồm VAT'
     return (
-      <div className="space-y-0.5 text-[11px] text-gray-600" data-testid={`${testPrefix}-fee-tax-breakdown`}>
+      <div className="space-y-0.5 text-[11px] text-ink-secondary" data-testid={`${testPrefix}-fee-tax-breakdown`}>
         {totals.tienPhiPhucVu > 0 && (
           <div className="flex justify-between">
             <span>Phí phục vụ ({totals.phiPhucVuPhanTram}%):</span>
-            <span className="font-semibold text-gray-800">+{formatVND(totals.tienPhiPhucVu)}</span>
+            <span className="font-semibold font-mono-num text-ink-primary">+{formatVND(totals.tienPhiPhucVu)}</span>
           </div>
         )}
         {totals.phiDongGoi > 0 && (
           <div className="flex justify-between">
             <span>Phí đóng gói:</span>
-            <span className="font-semibold text-gray-800">+{formatVND(totals.phiDongGoi)}</span>
+            <span className="font-semibold font-mono-num text-ink-primary">+{formatVND(totals.phiDongGoi)}</span>
           </div>
         )}
         {totals.tienThueVAT > 0 && (
@@ -176,7 +176,7 @@ const Cart = memo(function Cart({
             <span>
               Thuế VAT ({totals.thueVATPhanTram}% • {vatModeLabel}):
             </span>
-            <span className="font-semibold text-gray-800">
+            <span className="font-semibold font-mono-num text-ink-primary">
               {totals.cachTinhThue === 'EXCLUDED' ? `+${formatVND(totals.tienThueVAT)}` : formatVND(totals.tienThueVAT)}
             </span>
           </div>
@@ -184,7 +184,7 @@ const Cart = memo(function Cart({
         {totals.tienLamTron !== 0 && (
           <div className="flex justify-between">
             <span>Làm tròn:</span>
-            <span className="font-semibold text-gray-800">
+            <span className="font-semibold font-mono-num text-ink-primary">
               {totals.tienLamTron > 0 ? `+${formatVND(totals.tienLamTron)}` : formatVND(totals.tienLamTron)}
             </span>
           </div>
@@ -330,16 +330,17 @@ const Cart = memo(function Cart({
       : null
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm p-4 border border-gray-200 flex flex-col h-full space-y-3">
+    <div className="bg-surface-2 rounded-lg shadow-sm p-4 border border-border-subtle flex flex-col h-full space-y-3">
       {/* Banner cảnh báo ghi đè đồng thời (Optimistic Locking 409 ORDER_CONCURRENT_MODIFIED) */}
       {concurrencyBanner && (
-        <div className="p-2.5 rounded-xl bg-red-600 text-white text-xs font-bold flex items-center justify-between gap-2 shadow">
-          <span>⚠️ {concurrencyBanner}</span>
+        <div className="p-2.5 rounded-lg bg-status-danger text-white text-xs font-bold flex items-center justify-between gap-2">
+          <span>{concurrencyBanner}</span>
           {onDismissConcurrencyBanner && (
             <button
               type="button"
               onClick={onDismissConcurrencyBanner}
-              className="px-2 py-0.5 rounded bg-red-800 hover:bg-red-900 cursor-pointer shrink-0"
+              aria-label="Đóng cảnh báo"
+              className="min-w-8 min-h-8 px-2 py-0.5 rounded bg-black/20 hover:bg-black/30 cursor-pointer shrink-0"
             >
               ✕
             </button>
@@ -349,20 +350,20 @@ const Cart = memo(function Cart({
 
       {/* Nút chuyển nhanh 1 chạm Order Type: Tại bàn / Mang đi / Giao hàng */}
       {onChangeOrderType && (
-        <div className="grid grid-cols-3 gap-1 bg-stone-100 p-1 rounded-xl text-[11px] font-extrabold">
+        <div className="grid grid-cols-3 gap-1 bg-surface-3 p-1 rounded-lg text-[11px] font-bold">
           {[
-            { id: 'TAI_QUAN', label: '🪑 Tại bàn' },
-            { id: 'MANG_DI', label: '🛍️ Mang đi' },
-            { id: 'GIAO_HANG', label: '🛵 Giao hàng' },
+            { id: 'TAI_QUAN', label: 'Tại bàn' },
+            { id: 'MANG_DI', label: 'Mang đi' },
+            { id: 'GIAO_HANG', label: 'Giao hàng' },
           ].map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => onChangeOrderType(opt.id)}
-              className={`py-2 px-1.5 rounded-lg cursor-pointer transition ${
+              className={`min-h-11 py-2 px-1.5 rounded-md cursor-pointer transition ${
                 (selectedTable ? 'TAI_QUAN' : orderType) === opt.id
-                  ? 'bg-amber-700 text-white shadow-xs'
-                  : 'text-stone-700 hover:bg-white'
+                  ? 'bg-accent text-accent-text'
+                  : 'text-ink-secondary hover:bg-surface-1 hover:text-ink-primary'
               }`}
             >
               {opt.label}
@@ -377,18 +378,18 @@ const Cart = memo(function Cart({
           type="text"
           value={tenKhachVangLai}
           onChange={(e) => onChangeTenKhachVangLai(e.target.value)}
-          placeholder="🏷️ Tên khách in tem cốc (VD: Anh Huy)..."
-          className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-stone-50 text-xs font-semibold outline-none focus:ring-2 focus:ring-amber-600"
+          placeholder="Tên khách in tem cốc (VD: Anh Huy)..."
+          className="w-full min-h-11 px-3 py-2 rounded-lg border border-border-strong bg-surface-1 text-ink-primary text-xs font-semibold outline-none focus:border-accent"
         />
       )}
 
       {/* Header Bàn */}
-      <div className="flex items-center justify-between border-b pb-2.5">
+      <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
         <div>
-          <h3 className="font-extrabold text-base text-gray-800">
-            {selectedTable ? `🪑 ${selectedTable.tenBan}` : '🛍️ Đơn Mang Đi (Counter)'}
+          <h3 className="font-bold text-base text-ink-primary">
+            {selectedTable ? selectedTable.tenBan : 'Đơn Mang Đi (Counter)'}
           </h3>
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-ink-secondary">
             {selectedTable
               ? `Mã: ${selectedTable.maBan} • ${
                   Number(selectedTable.trangThai) === 2 ? 'Đang có khách' : 'Bàn trống'
@@ -402,16 +403,16 @@ const Cart = memo(function Cart({
               <button
                 type="button"
                 onClick={onHoldOrder}
-                className="min-h-12 px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-extrabold cursor-pointer"
+                className="min-h-11 px-3.5 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-semibold cursor-pointer"
                 title="Lưu tạm giỏ hàng để phục vụ khách sau (F4)"
               >
-                ⏸️ Lưu tạm [F4]
+                Lưu tạm [F4]
               </button>
             )}
             <button
               type="button"
               onClick={onClearCart}
-              className="min-h-12 px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-xs text-red-700 font-bold cursor-pointer"
+              className="min-h-11 px-3 py-2 rounded-lg bg-status-danger-bg hover:bg-status-danger/20 text-xs text-status-danger font-semibold cursor-pointer"
             >
               Xóa giỏ
             </button>
@@ -421,17 +422,17 @@ const Cart = memo(function Cart({
 
       {/* Hóa đơn đang mở */}
       {activeInvoice && (
-        <div className="p-3 rounded-xl bg-orange-50 border border-orange-200 space-y-2.5 text-xs">
-          <div className="flex items-center justify-between font-bold text-orange-950 gap-2">
+        <div className="p-3 rounded-lg bg-surface-1 border border-border-strong space-y-2.5 text-xs">
+          <div className="flex items-center justify-between font-bold text-ink-primary gap-2">
             <span className="flex items-center gap-1.5 flex-wrap">
               {Number(activeInvoice.soThuTuNgay) > 0 && (
-                <span className="px-2 py-0.5 rounded-md bg-stone-900 text-amber-300 font-black text-xs">
+                <span className="px-2 py-0.5 rounded bg-ink-primary text-surface-1 font-bold font-mono-num text-xs">
                   SỐ #{String(activeInvoice.soThuTuNgay).padStart(2, '0')}
                 </span>
               )}
-              <span>🧾 HĐ #{activeInvoice.maHoaDon}</span>
+              <span className="font-mono-num">HĐ #{activeInvoice.maHoaDon}</span>
               {activeInvoice.daInTamTinh && (
-                <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
+                <span className="px-1.5 py-0.5 rounded bg-status-danger-bg text-status-danger text-[10px] font-semibold">
                   Đã in tạm tính
                 </span>
               )}
@@ -445,19 +446,19 @@ const Cart = memo(function Cart({
                   <button
                     type="button"
                     onClick={onOpenSplitBill}
-                    className="min-h-12 px-3.5 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-900 text-xs font-extrabold cursor-pointer"
+                    className="min-h-11 px-3.5 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-semibold cursor-pointer"
                     title="Tách lẻ theo số lượng ly hoặc chuyển ghép món sang bàn khác"
                   >
-                    ✂️ Tách đơn
+                    Tách đơn
                   </button>
                 )}
-              <span className="text-sm font-black text-orange-800">
+              <span className="text-sm font-bold font-mono-num text-accent">
                 {formatVND(invoiceTotals?.tongPhaiTra ?? invoiceTotal)}
               </span>
             </div>
           </div>
 
-          <div className="max-h-36 overflow-y-auto divide-y divide-orange-200/60 pr-1">
+          <div className="max-h-36 overflow-y-auto divide-y divide-border-subtle pr-1">
             {activeInvoice.danhSachMon?.map((m) => {
               const isVoided = m.daHuy || m.trangThaiPhaChe === 'DaHuy'
               return (
@@ -468,34 +469,34 @@ const Cart = memo(function Cart({
                   }`}
                 >
                   <div className="min-w-0">
-                    <span className="font-semibold text-gray-800">
-                      {m.tenMon} ({m.kichThuoc}) x{m.soLuong}
+                    <span className="font-semibold text-ink-primary">
+                      {m.tenMon} ({m.kichThuoc}) <span className="font-mono-num">x{m.soLuong}</span>
                     </span>
-                    <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-white border text-gray-600">
+                    <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-surface-2 border border-border-subtle text-ink-secondary">
                       {TRANG_THAI_PHA_CHE_LABEL[m.trangThaiPhaChe] || m.trangThaiPhaChe}
                     </span>
                     {m.toppings?.length > 0 && (
-                      <p className="text-[11px] text-amber-800">
+                      <p className="text-[11px] text-accent">
                         + {m.toppings.map((t) => `${t.tenTopping} (x${t.soLuong})`).join(', ')}
                       </p>
                     )}
                     {m.ghiChu && (
-                      <p className="text-[11px] text-gray-500 italic">Ghi chú: {m.ghiChu}</p>
+                      <p className="text-[11px] text-ink-muted italic">Ghi chú: {m.ghiChu}</p>
                     )}
                     {isVoided && m.lyDoHuy && (
-                      <p className="text-[10px] text-red-600 no-underline">Lý do: {m.lyDoHuy}</p>
+                      <p className="text-[10px] text-status-danger no-underline">Lý do: {m.lyDoHuy}</p>
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-bold text-gray-800">{formatVND(m.thanhTien)}</span>
+                    <span className="font-bold font-mono-num text-ink-primary">{formatVND(m.thanhTien)}</span>
                     {!isVoided && canPay && onVoidInvoiceItem && (
                       <button
                         type="button"
                         onClick={() => onVoidInvoiceItem(m)}
-                        className={`min-h-12 px-3 py-1.5 rounded-xl font-bold text-xs cursor-pointer ${
+                        className={`min-h-11 px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer ${
                           (activeInvoice.daInTamTinh || m.trangThaiPhaChe !== 'ChoPhaChe') && !isManager
-                            ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300'
-                            : 'bg-red-100 hover:bg-red-200 text-red-700'
+                            ? 'bg-status-warning-bg text-status-warning border border-status-warning/40'
+                            : 'bg-status-danger-bg text-status-danger'
                         }`}
                         title={
                           (activeInvoice.daInTamTinh || m.trangThaiPhaChe !== 'ChoPhaChe') && !isManager
@@ -504,7 +505,7 @@ const Cart = memo(function Cart({
                         }
                       >
                         {(activeInvoice.daInTamTinh || m.trangThaiPhaChe !== 'ChoPhaChe') && !isManager
-                          ? '🔒 Hủy (PIN)'
+                          ? 'Hủy (PIN)'
                           : 'Hủy'}
                       </button>
                     )}
@@ -519,20 +520,20 @@ const Cart = memo(function Cart({
               invoiceTotals.phiDongGoi > 0 ||
               invoiceTotals.tienThueVAT > 0 ||
               invoiceTotals.tienLamTron !== 0) && (
-              <div className="p-2 rounded-xl bg-white/80 border border-orange-200 space-y-1 text-[11px]">
-                <div className="flex justify-between text-gray-600">
+              <div className="p-2 rounded-lg bg-surface-2 border border-border-subtle space-y-1 text-[11px]">
+                <div className="flex justify-between text-ink-secondary">
                   <span>Tạm tính món:</span>
-                  <span className="font-semibold text-gray-800">{formatVND(invoiceTotals.tamTinhMon)}</span>
+                  <span className="font-semibold font-mono-num text-ink-primary">{formatVND(invoiceTotals.tamTinhMon)}</span>
                 </div>
                 {renderFeeTaxRows(invoiceTotals, 'invoice')}
-                <div className="flex justify-between font-extrabold text-orange-950 border-t border-orange-100 pt-1">
+                <div className="flex justify-between font-bold text-ink-primary border-t border-border-subtle pt-1">
                   <span>Tổng hóa đơn:</span>
-                  <span>{formatVND(invoiceTotals.tongPhaiTra)}</span>
+                  <span className="font-mono-num">{formatVND(invoiceTotals.tongPhaiTra)}</span>
                 </div>
               </div>
             )}
 
-          {/* Nút 🔥 Báo bếp ra Đợt 2 (Course Firing) nếu hóa đơn có món đang HELD */}
+          {/* Nút Báo bếp ra Đợt 2 (Course Firing) nếu hóa đơn có món đang HELD */}
           {onFireCourse &&
             (activeInvoice.danhSachMon || []).some(
               (m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy' && m.fireStatus === 'HELD'
@@ -541,13 +542,13 @@ const Cart = memo(function Cart({
                 type="button"
                 disabled={firingCourse}
                 onClick={() => onFireCourse(activeInvoice.maHoaDon)}
-                className="w-full min-h-11 px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs shadow cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full min-h-11 px-3 py-2 rounded-lg bg-status-warning text-white font-bold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {firingCourse ? (
-                  '⏳ Đang báo bếp ra Đợt 2...'
+                  'Đang báo bếp ra Đợt 2...'
                 ) : (
                   <>
-                    🔥 Báo bếp ra Đợt 2 (
+                    Báo bếp ra Đợt 2 (
                     {
                       (activeInvoice.danhSachMon || []).filter(
                         (m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy' && m.fireStatus === 'HELD'
@@ -561,17 +562,17 @@ const Cart = memo(function Cart({
 
           {/* Bảng Chia tiền Hóa đơn (Kiểu 2 Chia đều / Kiểu 3 Số tiền tùy ý — Thanh toán từng phần riêng biệt) */}
           {activeInvoice.danhSachChiaTien?.length > 0 && (
-            <div className="p-2.5 rounded-xl bg-purple-50 border border-purple-200 space-y-1.5 text-[11px]">
-              <p className="font-extrabold text-purple-900">➗ Bảng chia tiền ({activeInvoice.danhSachChiaTien.length} phần):</p>
+            <div className="p-2.5 rounded-lg bg-surface-2 border border-border-subtle space-y-1.5 text-[11px]">
+              <p className="font-bold text-ink-primary">Bảng chia tiền ({activeInvoice.danhSachChiaTien.length} phần):</p>
               {activeInvoice.danhSachChiaTien.map((sh) => (
-                <div key={sh.id} className="flex items-center justify-between gap-2 bg-white px-2 py-1.5 rounded-lg border border-purple-100">
+                <div key={sh.id} className="flex items-center justify-between gap-2 bg-surface-1 px-2 py-1.5 rounded-lg border border-border-subtle">
                   <div>
-                    <span className="font-bold text-gray-800">{sh.nhanChia}</span>
-                    <span className="ml-2 font-black text-purple-800">{formatVND(sh.soTienPhaiTra)}</span>
+                    <span className="font-bold text-ink-primary">{sh.nhanChia}</span>
+                    <span className="ml-2 font-bold font-mono-num text-accent">{formatVND(sh.soTienPhaiTra)}</span>
                   </div>
                   {sh.trangThai === 'PAID' ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold text-[10px]">
-                      ✅ ĐÃ THU
+                    <span className="px-2 py-0.5 rounded bg-status-success-bg text-status-success font-bold text-[10px]">
+                      ĐÃ THU
                     </span>
                   ) : (
                     canPay && (
@@ -587,9 +588,9 @@ const Cart = memo(function Cart({
                               choPhepThuMotPhan: true,
                             })
                           }
-                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] cursor-pointer"
+                          className="min-h-11 px-2.5 py-1 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[10px] cursor-pointer"
                         >
-                          💵 TM
+                          TM
                         </button>
                         <button
                           type="button"
@@ -602,9 +603,9 @@ const Cart = memo(function Cart({
                               choPhepThuMotPhan: true,
                             })
                           }
-                          className="px-2 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white font-bold text-[10px] cursor-pointer"
+                          className="min-h-11 px-2.5 py-1 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[10px] cursor-pointer"
                         >
-                          📱 QR
+                          QR
                         </button>
                       </div>
                     )
@@ -616,68 +617,68 @@ const Cart = memo(function Cart({
 
           {/* Hiển thị lịch sử các khoản đã thu trước (Split / Partial Payment) */}
           {activeInvoice.danhSachThanhToan?.length > 0 && (
-            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1 text-[11px]">
-              <p className="font-extrabold text-emerald-900">✅ Đã ghi nhận thanh toán 1 phần:</p>
+            <div className="p-2.5 rounded-lg bg-status-success-bg border border-status-success/30 space-y-1 text-[11px]">
+              <p className="font-bold text-status-success">Đã ghi nhận thanh toán 1 phần:</p>
               {activeInvoice.danhSachThanhToan.map((p) => (
-                <div key={p.id} className="flex justify-between text-emerald-800">
+                <div key={p.id} className="flex justify-between text-ink-primary">
                   <span>
                     {PTTT_BADGE[p.phuongThucTT] || p.phuongThucTT}{' '}
                     {p.nguonXacNhan?.includes('WEBHOOK') && (
-                      <span className="px-1 py-0.5 rounded bg-emerald-200 text-[9px] font-bold">AUTO</span>
+                      <span className="px-1 py-0.5 rounded bg-surface-1 border border-border-subtle text-[9px] font-bold">AUTO</span>
                     )}
                   </span>
-                  <b>{formatVND(p.soTien)}</b>
+                  <b className="font-mono-num">{formatVND(p.soTien)}</b>
                 </div>
               ))}
-              <div className="pt-1 border-t border-emerald-200 flex justify-between font-extrabold text-xs text-red-700">
+              <div className="pt-1 border-t border-status-success/30 flex justify-between font-bold text-xs text-status-danger">
                 <span>Còn lại cần thu:</span>
-                <span>{formatVND(conLaiCanThu)}</span>
+                <span className="font-mono-num">{formatVND(conLaiCanThu)}</span>
               </div>
             </div>
           )}
 
           {/* Khu vực Thanh toán (4 chế độ: Tiền mặt / VietQR Auto / Thẻ / Hỗn hợp Split Tender) */}
           {canPay ? (
-            <div className="pt-2 border-t border-orange-200 space-y-2.5">
+            <div className="pt-2 border-t border-border-subtle space-y-2.5">
               {/* Khuyến mãi (Happy Hour / Mã giảm giá) & Đổi điểm Loyalty cho Hóa đơn đang mở */}
               {Number(activeInvoice.tongGiamGia || 0) > 0 ? (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 space-y-1">
+                <div className="p-2.5 rounded-lg bg-status-success-bg border border-status-success/30 text-[11px] text-ink-primary space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-extrabold text-emerald-950">✅ Đã khóa ưu đãi lên hóa đơn (khớp VietQR):</span>
+                    <span className="font-bold text-status-success">Đã khóa ưu đãi lên hóa đơn (khớp VietQR):</span>
                     {daThanhToan === 0 && onClearPromo && (
                       <button
                         type="button"
                         onClick={onClearPromo}
-                        className="px-2 py-0.5 rounded bg-white hover:bg-red-50 text-red-600 border border-red-200 font-bold text-[10px] cursor-pointer"
+                        className="px-2 py-0.5 rounded bg-surface-1 hover:bg-status-danger-bg text-status-danger border border-status-danger/30 font-semibold text-[10px] cursor-pointer"
                         title="Gỡ khuyến mãi & hoàn lại điểm tạm giữ trên hóa đơn"
                       >
-                        ✕ Gỡ ưu đãi
+                        Gỡ ưu đãi
                       </button>
                     )}
                   </div>
                   {Number(activeInvoice.tienGiamKM || 0) > 0 && (
                     <div className="flex justify-between">
-                      <span>🎁 {activeInvoice.tenKhuyenMai || (activeInvoice.maKhuyenMai ? `KM (${activeInvoice.maKhuyenMai})` : 'Khuyến mãi')}:</span>
-                      <b>-{formatVND(activeInvoice.tienGiamKM)}</b>
+                      <span>{activeInvoice.tenKhuyenMai || (activeInvoice.maKhuyenMai ? `KM (${activeInvoice.maKhuyenMai})` : 'Khuyến mãi')}:</span>
+                      <b className="font-mono-num">-{formatVND(activeInvoice.tienGiamKM)}</b>
                     </div>
                   )}
                   {Number(activeInvoice.tienGiamDiem || 0) > 0 && (
                     <div className="flex justify-between">
-                      <span>⭐ Đổi {activeInvoice.diemSuDung} điểm Loyalty:</span>
-                      <b>-{formatVND(activeInvoice.tienGiamDiem)}</b>
+                      <span>Đổi {activeInvoice.diemSuDung} điểm Loyalty:</span>
+                      <b className="font-mono-num">-{formatVND(activeInvoice.tienGiamDiem)}</b>
                     </div>
                   )}
-                  <div className="flex justify-between border-t border-emerald-200 pt-1 font-extrabold text-xs">
+                  <div className="flex justify-between border-t border-status-success/30 pt-1 font-bold text-xs">
                     <span>Còn phải thu:</span>
-                    <span className="text-emerald-800">{formatVND(conLaiCanThu)}</span>
+                    <span className="text-status-success font-mono-num">{formatVND(conLaiCanThu)}</span>
                   </div>
                 </div>
               ) : (
                 onApplyPromo && (
-                  <div className="p-2.5 rounded-xl bg-white border border-amber-200 space-y-2 text-[11px]">
+                  <div className="p-2.5 rounded-lg bg-surface-2 border border-border-subtle space-y-2 text-[11px]">
                     {activeHappyHours.length > 0 && !promoCodeSach && (
-                      <div className="px-2 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold">
-                        ⏰ Happy Hour đang tự động áp dụng: {activeHappyHours[0].tenChuongTrinh}
+                      <div className="px-2 py-1 rounded bg-status-warning-bg text-status-warning font-bold">
+                        Happy Hour đang tự động áp dụng: {activeHappyHours[0].tenChuongTrinh}
                       </div>
                     )}
                     <div className="flex items-center gap-1.5">
@@ -686,7 +687,7 @@ const Cart = memo(function Cart({
                         value={promoCodeInput}
                         onChange={(e) => onChangePromoCode?.(e.target.value.toUpperCase())}
                         placeholder="Mã giảm giá (VD: CAFE15)..."
-                        className="flex-1 min-h-8 px-2 py-1 border border-gray-200 rounded-lg font-mono font-bold uppercase text-xs"
+                        className="flex-1 min-h-11 px-2.5 py-1 bg-surface-1 text-ink-primary border border-border-strong rounded-lg font-mono-num font-bold uppercase text-xs outline-none focus:border-accent"
                       />
                       <button
                         type="button"
@@ -698,7 +699,7 @@ const Cart = memo(function Cart({
                             diemSuDung: diemMuonDoiNum,
                           })
                         }
-                        className="px-2.5 min-h-8 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                        className="min-h-11 px-3 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer"
                       >
                         Áp dụng
                       </button>
@@ -706,7 +707,8 @@ const Cart = memo(function Cart({
                         <button
                           type="button"
                           onClick={onClearPromo}
-                          className="px-2 min-h-8 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold cursor-pointer"
+                          aria-label="Xóa mã giảm giá"
+                          className="min-h-11 px-2.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-secondary font-bold cursor-pointer"
                           title="Xóa mã / điểm đang chọn"
                         >
                           ✕
@@ -714,9 +716,9 @@ const Cart = memo(function Cart({
                       )}
                     </div>
                     {diemKhachCo > 0 && (
-                      <div className="flex items-center justify-between gap-1.5 bg-indigo-50/70 border border-indigo-200 rounded-lg px-2 py-1">
-                        <span className="font-bold text-indigo-950">
-                          ⭐ Có {diemKhachCo} điểm ({formatVND(diemKhachCo * 1000)})
+                      <div className="flex items-center justify-between gap-1.5 bg-accent-soft border border-accent/30 rounded-lg px-2 py-1.5">
+                        <span className="font-bold text-accent-soft-text font-mono-num">
+                          Có {diemKhachCo} điểm ({formatVND(diemKhachCo * 1000)})
                         </span>
                         <div className="flex items-center gap-1">
                           <input
@@ -726,7 +728,7 @@ const Cart = memo(function Cart({
                             value={diemSuDungInput}
                             onChange={(e) => onChangeDiemSuDung?.(e.target.value.replace(/\D/g, ''))}
                             placeholder="Điểm đổi"
-                            className="w-16 px-1.5 py-0.5 bg-white border border-indigo-300 rounded text-center font-extrabold text-xs"
+                            className="w-16 min-h-11 px-1.5 py-0.5 bg-surface-1 text-ink-primary border border-border-strong rounded text-center font-bold font-mono-num text-xs"
                           />
                           <button
                             type="button"
@@ -739,7 +741,7 @@ const Cart = memo(function Cart({
                                 diemSuDung: maxDiemCoTheDoi,
                               })
                             }}
-                            className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] cursor-pointer"
+                            className="min-h-11 px-2.5 py-0.5 rounded bg-accent text-accent-text font-semibold text-[10px] cursor-pointer"
                           >
                             Dùng tối đa
                           </button>
@@ -747,22 +749,22 @@ const Cart = memo(function Cart({
                       </div>
                     )}
                     {previewAppliesToInvoice && (
-                      <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-0.5">
+                      <div className="p-2 rounded-lg bg-status-success-bg border border-status-success/30 text-ink-primary space-y-0.5">
                         {promoPreview.tienGiamKM > 0 && (
                           <div className="flex justify-between">
-                            <span>🎁 {promoPreview.tenKhuyenMai || promoPreview.maKhuyenMai}:</span>
-                            <b>-{formatVND(promoPreview.tienGiamKM)}</b>
+                            <span>{promoPreview.tenKhuyenMai || promoPreview.maKhuyenMai}:</span>
+                            <b className="font-mono-num">-{formatVND(promoPreview.tienGiamKM)}</b>
                           </div>
                         )}
                         {promoPreview.tienGiamDiem > 0 && (
                           <div className="flex justify-between">
-                            <span>⭐ Đổi {promoPreview.diemSuDung} điểm:</span>
-                            <b>-{formatVND(promoPreview.tienGiamDiem)}</b>
+                            <span>Đổi {promoPreview.diemSuDung} điểm:</span>
+                            <b className="font-mono-num">-{formatVND(promoPreview.tienGiamDiem)}</b>
                           </div>
                         )}
-                        <div className="flex justify-between border-t border-emerald-200 pt-1 font-extrabold text-xs">
+                        <div className="flex justify-between border-t border-status-success/30 pt-1 font-bold text-xs">
                           <span>Còn phải thu sau ưu đãi:</span>
-                          <span className="text-emerald-800">{formatVND(conLaiCanThu)}</span>
+                          <span className="text-status-success font-mono-num">{formatVND(conLaiCanThu)}</span>
                         </div>
                       </div>
                     )}
@@ -772,19 +774,19 @@ const Cart = memo(function Cart({
 
               <div className="grid grid-cols-4 gap-2">
                 {[
-                  { id: 'TIEN_MAT', label: '💵 Mặt' },
-                  { id: 'CHUYEN_KHOAN', label: '📱 VietQR' },
-                  { id: 'THE', label: '💳 Thẻ' },
-                  { id: 'HON_HOP', label: '🔀 Hỗn hợp' },
+                  { id: 'TIEN_MAT', label: 'Mặt' },
+                  { id: 'CHUYEN_KHOAN', label: 'VietQR' },
+                  { id: 'THE', label: 'Thẻ' },
+                  { id: 'HON_HOP', label: 'Hỗn hợp' },
                 ].map((pt) => (
                   <button
                     type="button"
                     key={pt.id}
                     onClick={() => setPhuongThucTT(pt.id)}
-                    className={`min-h-12 py-2 rounded-xl font-bold text-xs border cursor-pointer ${
+                    className={`min-h-12 py-2 rounded-lg font-bold text-xs border cursor-pointer transition ${
                       phuongThucTT === pt.id
-                        ? 'bg-orange-700 text-white border-orange-700 shadow-sm'
-                        : 'bg-white text-gray-700 border-gray-300'
+                        ? 'bg-accent text-accent-text border-accent'
+                        : 'bg-surface-2 hover:bg-surface-3 text-ink-primary border-border-strong'
                     }`}
                   >
                     {pt.label}
@@ -796,16 +798,16 @@ const Cart = memo(function Cart({
               {phuongThucTT === 'TIEN_MAT' && (
                 <div className="space-y-2">
                   {cashSuggestions.length > 0 && (
-                    <div className="flex flex-wrap gap-2.5">
+                    <div className="flex flex-wrap gap-2">
                       {cashSuggestions.map((val, idx) => (
                         <button
                           type="button"
                           key={val}
                           onClick={() => setTienKhachDua(String(val))}
-                          className={`min-h-[52px] px-3.5 py-2 rounded-xl text-xs font-extrabold border cursor-pointer active:scale-95 ${
+                          className={`min-h-12 px-3.5 py-2 rounded-lg text-xs font-bold font-mono-num border cursor-pointer active:translate-y-[1px] ${
                             Number(tienKhachDua) === val
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-200'
+                              ? 'bg-status-success text-white border-status-success'
+                              : 'bg-surface-2 hover:bg-surface-3 text-ink-primary border-border-strong'
                           }`}
                         >
                           {idx === 0 ? `Vừa đủ (${val / 1000}k)` : `${val / 1000}k`}
@@ -820,21 +822,21 @@ const Cart = memo(function Cart({
                       value={tienKhachDua}
                       onChange={(e) => setTienKhachDua(e.target.value)}
                       placeholder="Tiền khách đưa (VND)..."
-                      className="w-full min-h-[52px] px-3 py-2 bg-white border rounded-xl text-sm font-bold"
+                      className="w-full min-h-12 px-3 py-2 bg-surface-2 text-ink-primary border border-border-strong rounded-lg text-sm font-bold font-mono-num outline-none focus:border-accent"
                     />
                     {tienThuaDuKien !== null && (
                       <div
                         data-testid="cash-change-due"
-                        className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border-2 ${
+                        className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border ${
                           tienThuaDuKien >= 0
-                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-                            : 'bg-rose-50 border-rose-400 text-rose-800'
+                            ? 'bg-status-success-bg border-status-success text-status-success'
+                            : 'bg-status-danger-bg border-status-danger text-status-danger'
                         }`}
                       >
-                        <span className="text-xs font-extrabold uppercase tracking-wide">
-                          {tienThuaDuKien >= 0 ? '💵 Tiền thối lại khách' : '⚠️ Tiền khách đưa còn thiếu'}
+                        <span className="text-xs font-bold uppercase tracking-wide">
+                          {tienThuaDuKien >= 0 ? 'Tiền thối lại khách' : 'Tiền khách đưa còn thiếu'}
                         </span>
-                        <span className="text-xl font-black">
+                        <span className="text-xl font-bold font-mono-num">
                           {formatVND(Math.abs(tienThuaDuKien))}
                         </span>
                       </div>
@@ -845,9 +847,9 @@ const Cart = memo(function Cart({
 
               {/* 2. VietQR Động + Auto Webhook */}
               {phuongThucTT === 'CHUYEN_KHOAN' && (
-                <div className="bg-white rounded-xl border border-emerald-300 p-3 text-center space-y-2">
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                <div className="bg-surface-2 rounded-lg border border-border-strong p-3 text-center space-y-2">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-success-bg border border-status-success/30 text-status-success text-[10px] font-bold">
+                    <span className="w-2 h-2 rounded-full bg-status-success animate-ping" />
                     Tự động chốt đơn khi nhận tiền (SePay / PayOS)
                   </div>
                   {vietQrUrl ? (
@@ -855,88 +857,88 @@ const Cart = memo(function Cart({
                       <img
                         src={vietQrUrl}
                         alt="Mã thanh toán VietQR"
-                        className="w-40 h-40 mx-auto object-contain rounded-lg"
+                        className="w-40 h-40 mx-auto object-contain rounded-lg bg-white p-1"
                       />
-                      <p className="text-[11px] text-gray-700">
-                        Số tiền: <b className="text-amber-800">{formatVND(conLaiCanThu)}</b> • ND CK:{' '}
-                        <b className="font-mono bg-amber-50 px-1.5 py-0.5 rounded">{transferMemo}</b>
+                      <p className="text-[11px] text-ink-secondary">
+                        Số tiền: <b className="text-accent font-mono-num">{formatVND(conLaiCanThu)}</b> • ND CK:{' '}
+                        <b className="font-mono-num bg-accent-soft text-accent-soft-text px-1.5 py-0.5 rounded">{transferMemo}</b>
                       </p>
                       {emvcoPayload && (
-                        <p className="text-[9px] text-emerald-700 font-mono truncate" title={emvcoPayload}>
-                          ✓ EMVCo Napas247 cục bộ sẵn sàng (CRC16: {emvcoPayload.slice(-4)})
+                        <p className="text-[9px] text-status-success font-mono-num truncate" title={emvcoPayload}>
+                          EMVCo Napas247 cục bộ sẵn sàng (CRC16: {emvcoPayload.slice(-4)})
                         </p>
                       )}
                     </>
                   ) : (
                     <div className="py-2 space-y-1.5">
-                      <p className="text-[11px] text-gray-500">
-                        Chưa cấu hình STK hiển thị QR (Nội dung CK tự khớp: <b>{transferMemo}</b>)
+                      <p className="text-[11px] text-ink-secondary">
+                        Chưa cấu hình STK hiển thị QR (Nội dung CK tự khớp: <b className="font-mono-num">{transferMemo}</b>)
                       </p>
                       {onOpenBankConfig && (
                         <button
                           type="button"
                           onClick={onOpenBankConfig}
-                          className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg font-bold text-xs cursor-pointer"
+                          className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg font-semibold text-xs cursor-pointer"
                         >
-                          ⚙️ Cấu hình STK VietQR
+                          Cấu hình STK VietQR
                         </button>
                       )}
                     </div>
                   )}
 
                   {/* [Phân hệ 3 - Trụ cột 2] Hộp thư Khớp tay 1 chạm (Manual Bank Match Queue) cho khách xóa nhầm nội dung CK */}
-                  <div className="pt-1 border-t border-emerald-100 space-y-1.5 text-left">
+                  <div className="pt-1 border-t border-border-subtle space-y-1.5 text-left">
                     <button
                       type="button"
                       onClick={handleLoadUnmatchedQr}
                       disabled={loadingUnmatched}
-                      className="w-full py-1.5 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[11px] cursor-pointer"
+                      className="w-full min-h-11 py-1.5 px-2.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[11px] cursor-pointer"
                     >
-                      {loadingUnmatched ? '⏳ Đang kiểm tra biến động ngân hàng...' : '📥 Tiền vừa về chưa khớp (30 phút)'}
+                      {loadingUnmatched ? 'Đang kiểm tra biến động ngân hàng...' : 'Tiền vừa về chưa khớp (30 phút)'}
                     </button>
                     {showUnmatchedQueue && (
                       <div className="space-y-1 max-h-32 overflow-y-auto">
                         {unmatchedQrList.length === 0 ? (
-                          <p className="text-[10px] text-gray-500 italic text-center py-1">
+                          <p className="text-[10px] text-ink-muted italic text-center py-1">
                             Chưa có giao dịch chuyển khoản chưa khớp nào trong 30 phút qua.
                           </p>
                         ) : (
                           unmatchedQrList.map((ev) => (
                             <div
                               key={ev.id}
-                              className="p-2 rounded-lg bg-stone-50 border border-stone-200 space-y-1.5 text-[10px]"
+                              className="p-2 rounded-lg bg-surface-1 border border-border-subtle space-y-1.5 text-[10px]"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="min-w-0">
-                                  <p className="font-extrabold text-emerald-700">
+                                  <p className="font-bold font-mono-num text-status-success">
                                     +{formatVND(ev.soTien)}
                                     {Number(ev.soTienConLai || 0) > 0 && (
-                                      <span className="ml-1 text-amber-700">
+                                      <span className="ml-1 text-status-warning">
                                         (Dư: {formatVND(ev.soTienConLai)})
                                       </span>
                                     )}
                                   </p>
-                                  <p className="text-gray-600 truncate">{ev.noiDungCK || ev.maGiaoDichNgoai}</p>
+                                  <p className="text-ink-secondary truncate">{ev.noiDungCK || ev.maGiaoDichNgoai}</p>
                                 </div>
                                 {ev.trangThaiXuLy === 'UNMATCHED' && (
                                   <button
                                     type="button"
                                     onClick={() => handleMatchUnmatchedToCurrent(ev)}
-                                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0 cursor-pointer"
+                                    className="min-h-11 px-2.5 py-1 rounded bg-status-success text-white font-bold shrink-0 cursor-pointer"
                                   >
-                                    ✓ Khớp HĐ
+                                    Khớp HĐ
                                   </button>
                                 )}
                               </div>
                               {(ev.trangThaiXuLyDu === 'PENDING_ACTION' || Number(ev.soTienConLai || 0) > 0) && (
-                                <div className="space-y-1 pt-1 border-t border-stone-200">
+                                <div className="space-y-1 pt-1 border-t border-border-subtle">
                                   {!isManager && (
                                     <input
                                       type="password"
                                       value={overpayManagerPin}
                                       onChange={(e) => setOverpayManagerPin(e.target.value)}
                                       placeholder="PIN Quản lý (bắt buộc cho Thối tiền / Nạp ví)..."
-                                      className="w-full px-2 py-1 border border-rose-300 rounded bg-white text-[10px] font-mono"
+                                      className="w-full min-h-11 px-2 py-1 border border-status-danger/40 rounded bg-surface-2 text-ink-primary text-[10px] font-mono-num"
                                     />
                                   )}
                                   <div className="flex flex-wrap gap-1">
@@ -944,25 +946,25 @@ const Cart = memo(function Cart({
                                       type="button"
                                       disabled={resolvingOverpayId === ev.id}
                                       onClick={() => handleResolveOverpayment(ev, 'CASH_RETURNED')}
-                                      className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                                      className="min-h-11 px-2.5 py-1 rounded bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer disabled:opacity-50"
                                     >
-                                      💵 Thối tiền mặt (THOI_CK_DU)
+                                      Thối tiền mặt (THOI_CK_DU)
                                     </button>
                                     <button
                                       type="button"
                                       disabled={resolvingOverpayId === ev.id}
                                       onClick={() => handleResolveOverpayment(ev, 'TIP')}
-                                      className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                                      className="min-h-11 px-2.5 py-1 rounded bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer disabled:opacity-50"
                                     >
-                                      🎉 Ghi nhận Tip
+                                      Ghi nhận Tip
                                     </button>
                                     <button
                                       type="button"
                                       disabled={resolvingOverpayId === ev.id}
                                       onClick={() => handleResolveOverpayment(ev, 'WALLET_CREDITED')}
-                                      className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                                      className="min-h-11 px-2.5 py-1 rounded bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer disabled:opacity-50"
                                     >
-                                      👛 Bảo lưu ví khách
+                                      Bảo lưu ví khách
                                     </button>
                                   </div>
                                 </div>
@@ -975,15 +977,15 @@ const Cart = memo(function Cart({
                   </div>
 
                   {/* [Wave 2 — P0-02] Bắt buộc đính kèm ảnh chụp chứng từ khi xác nhận chuyển khoản thủ công (POS_MANUAL_PROVISIONAL) */}
-                  <div className="pt-1.5 border-t border-emerald-100 text-left space-y-1.5">
+                  <div className="pt-1.5 border-t border-border-subtle text-left space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[11px] cursor-pointer">
+                      <label className="inline-flex items-center gap-1.5 min-h-11 px-2.5 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[11px] cursor-pointer">
                         <span>
                           {uploadingManualQr
-                            ? '⏳ Đang tải ảnh CK...'
+                            ? 'Đang tải ảnh CK...'
                             : manualQrIdChungTu
-                            ? '📷 Đổi ảnh chứng từ CK'
-                            : '📷 Ảnh chụp CK từ khách (Bắt buộc xác nhận tay)'}
+                            ? 'Đổi ảnh chứng từ CK'
+                            : 'Ảnh chụp CK từ khách (Bắt buộc xác nhận tay)'}
                         </span>
                         <input
                           type="file"
@@ -998,13 +1000,13 @@ const Cart = memo(function Cart({
                         <img
                           src={manualQrPreview}
                           alt="Chứng từ CK"
-                          className="w-9 h-9 rounded-lg object-cover border border-emerald-300"
+                          className="w-9 h-9 rounded-lg object-cover border border-status-success"
                         />
                       )}
                     </div>
                     {manualQrIdChungTu && (
-                      <p className="text-[10px] text-emerald-700 font-semibold">
-                        ✅ Đã lưu chứng từ xác nhận tạm: {manualQrIdChungTu}
+                      <p className="text-[10px] text-status-success font-semibold font-mono-num">
+                        Đã lưu chứng từ xác nhận tạm: {manualQrIdChungTu}
                       </p>
                     )}
                   </div>
@@ -1014,9 +1016,9 @@ const Cart = memo(function Cart({
                       type="button"
                       disabled={paying}
                       onClick={() => onSimulateVietQr(activeInvoice.maHoaDon, conLaiCanThu)}
-                      className="w-full py-2 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 font-bold text-[11px] cursor-pointer"
+                      className="w-full min-h-11 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[11px] cursor-pointer"
                     >
-                      🧪 Giả lập Webhook đã nhận CK ({formatVND(conLaiCanThu)})
+                      Giả lập Webhook đã nhận CK ({formatVND(conLaiCanThu)})
                     </button>
                   )}
                 </div>
@@ -1024,17 +1026,17 @@ const Cart = memo(function Cart({
 
               {/* 3. Thanh toán Hỗn hợp (Split Tender & Chia đều hóa đơn N người) */}
               {phuongThucTT === 'HON_HOP' && (
-                <div className="bg-white rounded-xl border border-orange-200 p-2.5 space-y-2">
+                <div className="bg-surface-2 rounded-lg border border-border-subtle p-2.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-gray-700 text-[11px]">
-                      Chia nhiều phương thức (Cần thu: {formatVND(conLaiCanThu)})
+                    <span className="font-bold text-ink-secondary text-[11px]">
+                      Chia nhiều phương thức (Cần thu: <span className="font-mono-num text-ink-primary">{formatVND(conLaiCanThu)}</span>)
                     </span>
                     <button
                       type="button"
                       onClick={() =>
                         setSplitRows((prev) => [...prev, { phuongThucTT: 'VOUCHER', soTien: '' }])
                       }
-                      className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
+                      className="text-[11px] font-bold text-accent hover:underline cursor-pointer"
                     >
                       + Thêm dòng
                     </button>
@@ -1042,9 +1044,9 @@ const Cart = memo(function Cart({
 
                   {/* Chia đều hóa đơn cho N người (Equal Bill Split) */}
                   {conLaiCanThu > 0 && (
-                    <div className="flex flex-wrap items-center gap-1 bg-orange-50/70 border border-orange-200/80 rounded-lg px-2 py-1.5">
-                      <span className="text-[10px] font-extrabold text-orange-900 mr-0.5">
-                        👥 Chia đều:
+                    <div className="flex flex-wrap items-center gap-1 bg-surface-1 border border-border-subtle rounded-lg px-2 py-1.5">
+                      <span className="text-[10px] font-bold text-ink-secondary mr-0.5">
+                        Chia đều:
                       </span>
                       {[2, 3, 4, 5, 6].map((n) => {
                         const per = Math.floor(conLaiCanThu / n)
@@ -1061,7 +1063,7 @@ const Cart = memo(function Cart({
                               }))
                               setSplitRows(rows)
                             }}
-                            className="px-2 py-0.5 rounded bg-white hover:bg-orange-100 border border-orange-300 text-orange-950 font-bold text-[10px] cursor-pointer"
+                            className="min-h-11 px-2.5 py-0.5 rounded bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-[10px] cursor-pointer"
                             title={`Chia đều ${formatVND(conLaiCanThu)} cho ${n} người (~${formatVND(per)}/người)`}
                           >
                             {n} người
@@ -1080,15 +1082,15 @@ const Cart = memo(function Cart({
                             prev.map((r, i) => (i === idx ? { ...r, phuongThucTT: e.target.value } : r))
                           )
                         }
-                        className="px-2 py-2 bg-stone-50 border rounded-lg text-[11px] font-bold"
+                        className="min-h-11 px-2 py-2 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-[11px] font-bold"
                       >
-                        <option value="TIEN_MAT">💵 Tiền mặt</option>
-                        <option value="CHUYEN_KHOAN">📱 VietQR</option>
-                        <option value="THE">💳 Thẻ EDC</option>
-                        <option value="VI_KHACH">👛 Ví thành viên</option>
-                        <option value="VI_DIEN_TU">📲 Ví điện tử (MoMo/ZaloPay)</option>
-                        <option value="SAN_GIAO_HANG">🛵 App Giao hàng</option>
-                        <option value="VOUCHER">🎟️ Voucher</option>
+                        <option value="TIEN_MAT">Tiền mặt</option>
+                        <option value="CHUYEN_KHOAN">VietQR</option>
+                        <option value="THE">Thẻ EDC</option>
+                        <option value="VI_KHACH">Ví thành viên</option>
+                        <option value="VI_DIEN_TU">Ví điện tử (MoMo/ZaloPay)</option>
+                        <option value="SAN_GIAO_HANG">App Giao hàng</option>
+                        <option value="VOUCHER">Voucher</option>
                       </select>
                       <input
                         type="number"
@@ -1100,7 +1102,7 @@ const Cart = memo(function Cart({
                             prev.map((r, i) => (i === idx ? { ...r, soTien: e.target.value } : r))
                           )
                         }
-                        className="flex-1 min-h-9 px-2.5 py-1.5 border rounded-lg text-xs font-bold"
+                        className="flex-1 min-h-11 px-2.5 py-1.5 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-xs font-bold font-mono-num"
                       />
                       {splitRemaining > 0 && (
                         <button
@@ -1114,7 +1116,7 @@ const Cart = memo(function Cart({
                               )
                             )
                           }
-                          className="px-2 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-[10px] cursor-pointer shrink-0"
+                          className="min-h-11 px-2.5 py-1.5 rounded-lg bg-accent-soft text-accent-soft-text font-bold text-[10px] cursor-pointer shrink-0"
                           title="Điền nhanh phần tiền còn thiếu"
                         >
                           +Đủ
@@ -1124,7 +1126,8 @@ const Cart = memo(function Cart({
                         <button
                           type="button"
                           onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
-                          className="px-1.5 text-red-500 font-bold cursor-pointer"
+                          aria-label="Xóa dòng thanh toán"
+                          className="min-h-11 min-w-11 px-1.5 text-status-danger font-bold cursor-pointer"
                         >
                           ✕
                         </button>
@@ -1133,9 +1136,9 @@ const Cart = memo(function Cart({
                   ))}
 
                   {!isManager && splitRows.some((r) => r.phuongThucTT === 'VOUCHER') && (
-                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 space-y-1">
-                      <label className="block text-[11px] font-bold text-rose-800">
-                        🔐 Mã PIN Quản lý duyệt Voucher (bắt buộc cho Thu ngân) *
+                    <div className="p-2 rounded-lg bg-status-danger-bg border border-status-danger/40 space-y-1">
+                      <label className="block text-[11px] font-bold text-status-danger">
+                        Mã PIN Quản lý duyệt Voucher (bắt buộc cho Thu ngân) *
                       </label>
                       <input
                         type="password"
@@ -1145,7 +1148,7 @@ const Cart = memo(function Cart({
                         onChange={(e) => setVoucherManagerPin(e.target.value)}
                         data-testid="split-voucher-manager-pin"
                         placeholder="Nhập PIN Quản lý..."
-                        className="w-full px-2.5 py-1.5 bg-white border border-rose-300 rounded-lg text-xs font-bold"
+                        className="w-full min-h-11 px-2.5 py-1.5 bg-surface-1 text-ink-primary border border-status-danger/40 rounded-lg text-xs font-bold font-mono-num"
                       />
                     </div>
                   )}
@@ -1153,21 +1156,21 @@ const Cart = memo(function Cart({
                   {splitEnteredTotal > conLaiCanThu && splitRows.some((r) => r.phuongThucTT === 'TIEN_MAT') && (
                     <div
                       data-testid="split-cash-change-due"
-                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-emerald-900"
+                      className="flex items-center justify-between px-3 py-2 rounded-lg bg-status-success-bg border border-status-success text-status-success"
                     >
-                      <span className="text-xs font-extrabold uppercase tracking-wide">
-                        💵 Tiền thối lại khách (Hỗn hợp)
+                      <span className="text-xs font-bold uppercase tracking-wide">
+                        Tiền thối lại khách (Hỗn hợp)
                       </span>
-                      <span className="text-xl font-black">
+                      <span className="text-xl font-bold font-mono-num">
                         {formatVND(splitEnteredTotal - conLaiCanThu)}
                       </span>
                     </div>
                   )}
 
-                  <div className="flex justify-between text-[11px] pt-1 border-t">
-                    <span>Đã nhập: <b>{formatVND(splitEnteredTotal)}</b></span>
-                    <span className={splitRemaining <= 0 ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}>
-                      {splitRemaining <= 0 ? '✓ Đủ chốt đơn' : `Còn thiếu: ${formatVND(splitRemaining)}`}
+                  <div className="flex justify-between text-[11px] pt-1 border-t border-border-subtle">
+                    <span>Đã nhập: <b className="font-mono-num">{formatVND(splitEnteredTotal)}</b></span>
+                    <span className={`font-bold font-mono-num ${splitRemaining <= 0 ? 'text-status-success' : 'text-status-danger'}`}>
+                      {splitRemaining <= 0 ? 'Đủ chốt đơn' : `Còn thiếu: ${formatVND(splitRemaining)}`}
                     </span>
                   </div>
                 </div>
@@ -1178,17 +1181,17 @@ const Cart = memo(function Cart({
                 <button
                   type="button"
                   onClick={() => onPrintInvoice(activeInvoice)}
-                  className="min-h-14 px-3.5 bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 rounded-xl font-bold text-xs cursor-pointer"
+                  className="min-h-14 px-3.5 bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong rounded-lg font-semibold text-xs cursor-pointer"
                 >
-                  🖨️ Bill
+                  Bill
                 </button>
                 {onPrintLabels && (
                   <button
                     type="button"
                     onClick={() => onPrintLabels(activeInvoice)}
-                    className="min-h-14 px-3.5 bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 rounded-xl font-bold text-xs cursor-pointer"
+                    className="min-h-14 px-3.5 bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong rounded-lg font-semibold text-xs cursor-pointer"
                   >
-                    🏷️ Tem
+                    Tem
                   </button>
                 )}
 
@@ -1228,19 +1231,15 @@ const Cart = memo(function Cart({
                         ...(voucherManagerPin.trim() ? { managerPin: voucherManagerPin.trim() } : {}),
                       })
                     }}
-                    className={`flex-1 min-h-14 rounded-xl font-extrabold text-sm text-white shadow cursor-pointer disabled:bg-gray-300 ${
-                      splitEnough || conLaiCanThu === 0
-                        ? 'bg-emerald-600 hover:bg-emerald-700'
-                        : 'bg-sky-600 hover:bg-sky-700'
-                    }`}
+                    className="btn btn-primary flex-1 min-h-14 text-sm font-mono-num"
                   >
                     {paying
                       ? 'Đang xử lý...'
                       : conLaiCanThu === 0
-                      ? '✅ Chốt đơn 0đ (Ưu đãi/Điểm)'
+                      ? 'Chốt đơn 0đ (Ưu đãi/Điểm)'
                       : splitEnough
-                      ? `✅ Thu hỗn hợp & Chốt (${formatVND(splitEnteredTotal)})`
-                      : `⏳ Thu trước ${formatVND(splitEnteredTotal)} (Chờ QR phần còn lại)`}
+                      ? `Thu hỗn hợp & Chốt (${formatVND(splitEnteredTotal)})`
+                      : `Thu trước ${formatVND(splitEnteredTotal)} (Chờ QR phần còn lại)`}
                   </button>
                 ) : (
                   <button
@@ -1265,12 +1264,12 @@ const Cart = memo(function Cart({
                           : {}),
                       })
                     }}
-                    className="flex-1 min-h-14 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white rounded-xl font-extrabold text-sm shadow cursor-pointer"
+                    className="btn btn-primary flex-1 min-h-14 text-sm font-mono-num"
                   >
                     {paying
                       ? 'Đang thu tiền...'
                       : conLaiCanThu === 0
-                      ? '✅ Chốt đơn 0đ (Ưu đãi/Điểm)'
+                      ? 'Chốt đơn 0đ (Ưu đãi/Điểm)'
                       : phuongThucTT === 'CHUYEN_KHOAN'
                       ? `Xác nhận tay (${formatVND(conLaiCanThu)})`
                       : `Thanh toán (${formatVND(conLaiCanThu)})`}
@@ -1279,8 +1278,8 @@ const Cart = memo(function Cart({
               </div>
             </div>
           ) : (
-            <p className="text-[11px] text-amber-800 italic border-t border-orange-200 pt-2">
-              🔒 Chỉ Thu ngân / Quản lý mới có quyền thanh toán hóa đơn.
+            <p className="text-[11px] text-status-warning italic border-t border-border-subtle pt-2">
+              Chỉ Thu ngân / Quản lý mới có quyền thanh toán hóa đơn.
             </p>
           )}
         </div>
@@ -1300,28 +1299,28 @@ const Cart = memo(function Cart({
       />
 
       {/* Footer gửi Order & Counter 1-Tap Quick Checkout */}
-      <div className="border-t pt-3 space-y-2">
+      <div className="border-t border-border-subtle pt-3 space-y-2">
         <div className="space-y-1">
           <div className="flex justify-between items-center">
-            <span className="text-xs font-bold text-gray-600">
-              Tạm tính giỏ ({cart.reduce((s, i) => s + i.soLuong, 0)} ly):
+            <span className="text-xs font-bold text-ink-secondary">
+              Tạm tính giỏ (<span className="font-mono-num">{cart.reduce((s, i) => s + i.soLuong, 0)}</span> ly):
             </span>
-            <span className="text-sm font-bold text-gray-800">{formatVND(cartTotal)}</span>
+            <span className="text-sm font-bold font-mono-num text-ink-primary">{formatVND(cartTotal)}</span>
           </div>
           {renderFeeTaxRows(cartTotals, 'cart')}
           <div className="flex justify-between items-center pt-0.5">
-            <span className="text-xs font-extrabold text-gray-900">Tổng thanh toán giỏ:</span>
-            <span className="text-xl font-black text-amber-700" data-testid="cart-final-total">
+            <span className="text-xs font-bold text-ink-primary">Tổng thanh toán giỏ:</span>
+            <span className="text-xl font-bold font-mono-num text-accent" data-testid="cart-final-total">
               {formatVND(cartFinalTotal)}
             </span>
           </div>
         </div>
 
         {!activeInvoice && cart.length > 0 && onApplyPromo && canPay && (
-          <div className="p-2 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5 text-[11px]">
+          <div className="p-2 rounded-lg bg-surface-1 border border-border-subtle space-y-1.5 text-[11px]">
             {activeHappyHours.length > 0 && !promoCodeSach && (
-              <div className="px-2 py-1 rounded-lg bg-amber-100 text-amber-950 font-bold">
-                ⏰ Happy Hour tự động: {activeHappyHours[0].tenChuongTrinh}
+              <div className="px-2 py-1 rounded bg-status-warning-bg text-status-warning font-bold">
+                Happy Hour tự động: {activeHappyHours[0].tenChuongTrinh}
               </div>
             )}
             <div className="flex items-center gap-1.5">
@@ -1330,7 +1329,7 @@ const Cart = memo(function Cart({
                 value={promoCodeInput}
                 onChange={(e) => onChangePromoCode?.(e.target.value.toUpperCase())}
                 placeholder="Mã giảm giá (nếu có)..."
-                className="flex-1 px-2 py-1 bg-white border border-gray-200 rounded-lg font-mono font-bold uppercase text-xs"
+                className="flex-1 min-h-11 px-2.5 py-1 bg-surface-2 text-ink-primary border border-border-strong rounded-lg font-mono-num font-bold uppercase text-xs outline-none focus:border-accent"
               />
               <button
                 type="button"
@@ -1342,15 +1341,15 @@ const Cart = memo(function Cart({
                     diemSuDung: diemMuonDoiNum,
                   })
                 }
-                className="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                className="min-h-11 px-3 py-1 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold cursor-pointer"
               >
                 Kiểm tra
               </button>
             </div>
             {diemKhachCo > 0 && (
-              <div className="flex items-center justify-between gap-1.5 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1">
-                <span className="font-bold text-indigo-950">
-                  ⭐ Đổi điểm ({diemKhachCo}đ = {formatVND(diemKhachCo * 1000)})
+              <div className="flex items-center justify-between gap-1.5 bg-accent-soft border border-accent/30 rounded-lg px-2 py-1.5">
+                <span className="font-bold text-accent-soft-text font-mono-num">
+                  Đổi điểm ({diemKhachCo}đ = {formatVND(diemKhachCo * 1000)})
                 </span>
                 <div className="flex items-center gap-1">
                   <input
@@ -1360,7 +1359,7 @@ const Cart = memo(function Cart({
                     value={diemSuDungInput}
                     onChange={(e) => onChangeDiemSuDung?.(e.target.value.replace(/\D/g, ''))}
                     placeholder="0"
-                    className="w-14 px-1 py-0.5 bg-white border border-indigo-300 rounded text-center font-extrabold text-xs"
+                    className="w-14 min-h-11 px-1 py-0.5 bg-surface-1 text-ink-primary border border-border-strong rounded text-center font-bold font-mono-num text-xs"
                   />
                   <button
                     type="button"
@@ -1373,7 +1372,7 @@ const Cart = memo(function Cart({
                         diemSuDung: maxDiemCoTheDoi,
                       })
                     }}
-                    className="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px] cursor-pointer"
+                    className="min-h-11 px-2.5 py-0.5 rounded bg-accent text-accent-text font-semibold text-[10px] cursor-pointer"
                   >
                     Max
                   </button>
@@ -1381,7 +1380,7 @@ const Cart = memo(function Cart({
               </div>
             )}
             {promoPreview && promoPreview.tongGiamGia > 0 && (
-              <div className="flex justify-between font-extrabold text-emerald-800 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-200">
+              <div className="flex justify-between font-bold font-mono-num text-status-success bg-status-success-bg px-2 py-1 rounded-lg border border-status-success/30">
                 <span>Giảm ưu đãi/điểm: -{formatVND(promoPreview.tongGiamGia)}</span>
                 <span>Thu: {formatVND(promoPreview.tongSauGiam)}</span>
               </div>
@@ -1390,9 +1389,9 @@ const Cart = memo(function Cart({
         )}
 
         {upsellSuggestions.length > 0 && onQuickAddUpsell && (
-          <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-2 space-y-1.5">
-            <p className="text-[10px] font-extrabold uppercase text-amber-900">
-              ✨ AI Smart Upsell — Gợi ý bán kèm 1 chạm
+          <div className="bg-surface-1 border border-border-subtle rounded-lg p-2 space-y-1.5">
+            <p className="text-[10px] font-bold uppercase text-ink-secondary">
+              AI Smart Upsell — Gợi ý bán kèm 1 chạm
             </p>
             <div className="flex flex-wrap gap-1.5">
               {upsellSuggestions.slice(0, 3).map((u) => (
@@ -1400,12 +1399,12 @@ const Cart = memo(function Cart({
                   key={u.maMon}
                   type="button"
                   onClick={() => onQuickAddUpsell(u)}
-                  className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-left text-[11px] font-extrabold text-amber-950 shadow-xs cursor-pointer transition"
+                  className="min-h-11 px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-left text-[11px] font-bold text-ink-primary cursor-pointer transition"
                   title={u.lyDo}
                 >
                   {u.badgeText}
                   {u.dangGiamGiaBanh && (
-                    <span className="ml-1 px-1 py-0.5 rounded bg-red-600 text-white text-[9px]">
+                    <span className="ml-1 px-1 py-0.5 rounded bg-status-danger text-white text-[9px] font-mono-num">
                       -{u.phanTramGiam}%
                     </span>
                   )}
@@ -1416,8 +1415,8 @@ const Cart = memo(function Cart({
         )}
 
         {!activeInvoice && cart.length > 0 && onChangeSoTheRung && (
-          <div className="flex items-center justify-between gap-2 bg-amber-50/70 border border-amber-200 rounded-xl px-2.5 py-1.5 text-xs">
-            <span className="font-bold text-amber-950 shrink-0">🔔 Thẻ rung / STT:</span>
+          <div className="flex items-center justify-between gap-2 bg-surface-1 border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs">
+            <span className="font-bold text-ink-secondary shrink-0">Thẻ rung / STT:</span>
             <div className="flex items-center gap-1.5">
               <input
                 type="number"
@@ -1426,13 +1425,14 @@ const Cart = memo(function Cart({
                 value={soTheRung}
                 onChange={(e) => onChangeSoTheRung(e.target.value.replace(/\D/g, '').slice(0, 3))}
                 placeholder="Tự động 01→99"
-                className="w-28 px-2 py-1 bg-white border border-amber-300 rounded-lg text-xs font-extrabold text-center text-stone-900"
+                className="w-28 min-h-11 px-2 py-1 bg-surface-2 text-ink-primary border border-border-strong rounded-lg text-xs font-bold font-mono-num text-center"
               />
               {soTheRung && (
                 <button
                   type="button"
                   onClick={() => onChangeSoTheRung('')}
-                  className="text-stone-400 hover:text-red-600 font-bold px-1 cursor-pointer"
+                  aria-label="Xóa số thẻ rung"
+                  className="min-h-11 min-w-11 text-ink-muted hover:text-status-danger font-bold px-1 cursor-pointer"
                   title="Xóa để tự động đánh số 01→99"
                 >
                   ✕
@@ -1448,19 +1448,20 @@ const Cart = memo(function Cart({
               type="button"
               onClick={() => onQuickCheckout('TIEN_MAT')}
               disabled={submitting || paying || cart.length === 0}
-              className="min-h-14 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-98 disabled:bg-gray-300 text-white font-extrabold text-sm shadow cursor-pointer"
+              className="btn btn-primary min-h-14 px-3 text-sm"
               title="Bán nhanh 2 chạm: Thu tiền mặt vừa đủ, tự in bill + tem + đá két RJ11 (Phím tắt F9)"
             >
-              💵 Tiền mặt nhanh [F9]
+              Tiền mặt nhanh [F9]
             </button>
             <button
               type="button"
+              aria-label="📱 VietQR"
               onClick={() => (onStartVietQrOrder ? onStartVietQrOrder() : onSubmitOrder())}
               disabled={submitting || paying || cart.length === 0}
-              className="min-h-14 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-98 disabled:bg-gray-300 text-white font-extrabold text-sm shadow cursor-pointer"
+              className="min-h-14 px-3 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               title="Tạo đơn và hiện mã VietQR chờ Webhook ngân hàng tự động xác nhận (Phím tắt F10)"
             >
-              📱 Tạo QR chờ tiền [F10]
+              Tạo QR chờ tiền [F10]
             </button>
           </div>
         )}
@@ -1469,15 +1470,21 @@ const Cart = memo(function Cart({
           type="button"
           onClick={onSubmitOrder}
           disabled={submitting || cart.length === 0}
-          className="w-full min-h-14 rounded-xl bg-amber-700 hover:bg-amber-800 active:scale-98 disabled:bg-gray-300 text-white font-extrabold text-sm shadow-md transition cursor-pointer"
+          className={
+            !selectedTable && !activeInvoice && canPay && onQuickCheckout
+              ? 'w-full min-h-14 px-3 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+              : activeInvoice && canPay
+              ? 'w-full min-h-14 px-3 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+              : 'btn btn-primary w-full min-h-14 text-sm'
+          }
         >
           {submitting
             ? 'Đang xử lý & trừ kho...'
             : activeInvoice
-            ? '➕ Gọi thêm món vào Hóa đơn này'
+            ? '+ Gọi thêm món vào Hóa đơn này'
             : selectedTable
-            ? '🚀 Gửi Pha chế (Trả tiền sau tại bàn)'
-            : '🚀 Tạo đơn chờ thanh toán / Quét VietQR Auto'}
+            ? 'Gửi Pha chế (Trả tiền sau tại bàn)'
+            : 'Tạo đơn chờ thanh toán / Quét VietQR Auto'}
         </button>
       </div>
     </div>

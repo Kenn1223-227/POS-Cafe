@@ -172,156 +172,193 @@ export default function WaiterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-amber-50 flex flex-col">
-      <header className="bg-amber-800 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow">
+    <div className="min-h-screen bg-surface-1 text-ink-primary flex flex-col">
+      <header className="bg-surface-2 border-b border-border-subtle text-ink-primary px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">🏃 Màn hình Phục Vụ (Waiter)</h1>
-          <p className="text-xs text-amber-200">
-            Nhân viên: {user?.tenNV} • {readyList.length} món chờ bưng •{' '}
+          <h1 className="font-display text-xl font-bold text-ink-primary">Màn hình Phục Vụ (Waiter)</h1>
+          <p className="text-xs text-ink-secondary flex flex-wrap items-center gap-1.5 mt-0.5">
+            <span>Nhân viên: {user?.tenNV}</span>
+            <span>•</span>
+            <span className="font-mono-num font-semibold text-ink-primary">{readyList.length}</span>
+            <span>món chờ bưng</span>
+            <span>•</span>
             {loiDongBo ? (
-              <span className="text-red-200 font-semibold">
-                ⚠️ Mất đồng bộ với máy chủ, đang thử lại...
+              <span className="inline-flex items-center gap-1 text-status-danger font-semibold">
+                <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+                </svg>
+                Mất đồng bộ với máy chủ, đang thử lại...
               </span>
             ) : (
-              <span className="text-emerald-200">
-                ● Đồng bộ {lanDongBoCuoi ? lanDongBoCuoi.toLocaleTimeString('vi-VN') : '...'}
+              <span className="inline-flex items-center gap-1.5 text-status-success font-mono-num">
+                <span className="w-2 h-2 rounded-full bg-status-success" aria-hidden="true" />
+                Đồng bộ {lanDongBoCuoi ? lanDongBoCuoi.toLocaleTimeString('vi-VN') : '...'}
               </span>
             )}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             onClick={() => navigate('/pos')}
-            className="px-4 py-2 bg-amber-950/60 hover:bg-amber-950 rounded-xl text-xs font-semibold cursor-pointer"
+            className="btn bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary px-4 text-xs gap-1.5"
           >
-            🖥️ Về màn hình Order (/pos)
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25" />
+            </svg>
+            Về màn hình Order (/pos)
           </button>
           <button
+            type="button"
             onClick={dongBo}
-            className="px-4 py-2 bg-amber-700 hover:bg-amber-600 rounded-xl text-xs font-semibold cursor-pointer"
+            className="btn bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary px-4 text-xs gap-1.5"
           >
-            ↻ Tải lại
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+            Tải lại
           </button>
           <button
+            type="button"
             onClick={() => {
               logout()
               navigate('/login', { replace: true })
             }}
-            className="px-4 py-2 bg-red-600 hover:bg-red-700 rounded-xl text-xs font-semibold cursor-pointer"
+            className="btn bg-status-danger-bg hover:bg-status-danger text-status-danger hover:text-white border border-status-danger/30 px-4 text-xs gap-1.5"
           >
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9" />
+            </svg>
             Đăng xuất
           </button>
         </div>
       </header>
 
-      <main className="flex-1 p-6 max-w-6xl w-full mx-auto">
+      <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">
         {!daTai ? (
-          <div className="bg-white rounded-2xl p-12 text-center shadow-sm border border-amber-100">
-            <p className="text-4xl mb-2">⏳</p>
-            <p className="text-gray-600 font-medium">
+          <div className="card p-12 text-center">
+            <svg className="w-10 h-10 mx-auto mb-3 text-ink-muted animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+            <p className="text-ink-secondary font-medium">
               {loiDongBo ? 'Chưa tải được danh sách món, đang thử lại...' : 'Đang tải danh sách món chờ bưng...'}
             </p>
           </div>
         ) : readyList.length === 0 ? (
-          <div className="bg-white rounded-2xl p-12 text-center shadow-sm border border-amber-100">
-            <p className="text-4xl mb-2">🛎️</p>
-            <p className="text-gray-600 font-medium">
+          <div className="card p-12 text-center">
+            <svg className="w-10 h-10 mx-auto mb-3 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
+            </svg>
+            <p className="text-ink-secondary font-medium">
               Hiện chưa có món nào chờ bưng. Thông báo sẽ hiện tức thời khi Barista hoàn tất!
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {readyList.map((item) => (
-              <div
-                key={item.maCTHD}
-                className="bg-white rounded-2xl p-5 shadow-md border-l-8 border-emerald-500 flex flex-col justify-between gap-4"
-              >
-                <div>
-                  <div className="flex items-center justify-between text-xs text-gray-500 pb-2 border-b">
-                    <span className="font-extrabold text-amber-800 text-sm">
-                      {item.tenBan || '🛍️ Mang đi'}
-                    </span>
-                    <span>
-                      {gioHienThi(item.thoiGianGoi)} • #{item.maHoaDon}
-                    </span>
-                  </div>
-
-                  <div className="mt-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="text-lg font-extrabold text-gray-800">{item.tenMon}</h3>
-                      <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-xs shrink-0">
-                        Size {item.kichThuoc}
+            {readyList.map((item) => {
+              const isItemRush = Boolean(item.isRush) || Number(item.mucDoUuTien || 0) >= 2
+              return (
+                <div
+                  key={item.maCTHD}
+                  className="card p-5 border-l-4 border-l-status-success flex flex-col justify-between gap-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between text-xs text-ink-secondary pb-2.5 border-b border-border-subtle">
+                      <span className="font-bold text-accent text-sm">
+                        {item.tenBan || 'Mang đi'}
+                      </span>
+                      <span className="font-mono-num">
+                        {gioHienThi(item.thoiGianGoi)} • #{item.maHoaDon}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between mt-1">
-                      <p className="text-xl font-extrabold text-emerald-700">
-                        Số lượng: ×{item.soLuong}
-                      </p>
-                      {item.isRemake || item.remakeOfCTHD ? (
-                        <span className="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-fuchsia-600 text-white">
-                          ⚡ LÀM LẠI / REMAKE
+                    <div className="mt-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="font-display text-lg font-bold text-ink-primary">{item.tenMon}</h3>
+                        <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent-soft-text font-bold text-xs shrink-0">
+                          Size {item.kichThuoc}
                         </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRush(item)}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
-                            Boolean(item.isRush) || Number(item.mucDoUuTien || 0) >= 2
-                              ? 'bg-orange-600 text-white'
-                              : 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                          }`}
-                        >
-                          🔥 {Boolean(item.isRush) || Number(item.mucDoUuTien || 0) >= 2 ? 'ĐANG GẤP / RUSH' : 'GẤP'}
-                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between mt-2 gap-2">
+                        <p className="font-mono-num text-xl font-extrabold text-status-success">
+                          Số lượng: ×{item.soLuong}
+                        </p>
+                        {item.isRemake || item.remakeOfCTHD ? (
+                          <span className="px-2.5 py-1 rounded-md text-xs font-extrabold bg-status-danger-bg text-status-danger border border-status-danger/30">
+                            LÀM LẠI / REMAKE
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRush(item)}
+                            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 transition ${
+                              isItemRush
+                                ? 'bg-status-warning text-white'
+                                : 'bg-surface-3 hover:bg-surface-1 border border-border-strong text-ink-primary'
+                            }`}
+                          >
+                            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M15.362 5.214A8.252 8.252 0 0 1 12 21 8.25 8.25 0 0 1 6.038 7.047 8.287 8.287 0 0 0 9 9.601a8.983 8.983 0 0 1 3.361-6.867 8.21 8.21 0 0 0 3 2.48Z" />
+                            </svg>
+                            {isItemRush ? 'ĐANG GẤP / RUSH' : 'GẤP'}
+                          </button>
+                        )}
+                      </div>
+
+                      {Array.isArray(item.modifiersSnapshot) && item.modifiersSnapshot.length > 0 && (
+                        <div className="mt-2.5 p-2.5 rounded-lg bg-surface-3 border border-border-subtle text-xs text-ink-primary flex flex-wrap gap-1.5">
+                          {item.modifiersSnapshot.map((m, idx) => {
+                            const mQty = Number(m.qty ?? m.soLuong ?? 1)
+                            return (
+                              <span
+                                key={`${m.optionId || idx}`}
+                                className="px-2 py-0.5 rounded bg-surface-1 border border-border-subtle font-semibold font-mono-num"
+                              >
+                                {m.tenInNgan || m.tenOption}
+                                {mQty > 1 ? ` x${mQty}` : ''}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {item.toppings?.length > 0 && (
+                        <div className="mt-2.5 p-2.5 rounded-lg bg-accent-soft/60 border border-border-subtle text-xs text-ink-primary space-y-0.5">
+                          {item.toppings.map((t) => (
+                            <p key={t.maTopping} className="font-semibold font-mono-num">
+                              + {t.tenTopping} ×{t.soLuong}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+
+                      {item.ghiChu && (
+                        <p className="mt-2.5 p-2.5 rounded-lg bg-surface-3 border border-border-subtle text-ink-secondary text-xs italic flex items-start gap-1.5">
+                          <svg className="w-3.5 h-3.5 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125" />
+                          </svg>
+                          <span>{item.ghiChu}</span>
+                        </p>
                       )}
                     </div>
-
-                    {Array.isArray(item.modifiersSnapshot) && item.modifiersSnapshot.length > 0 && (
-                      <div className="mt-2 p-2 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 flex flex-wrap gap-1">
-                        {item.modifiersSnapshot.map((m, idx) => {
-                          const mQty = Number(m.qty ?? m.soLuong ?? 1)
-                          return (
-                            <span
-                              key={`${m.optionId || idx}`}
-                              className="px-2 py-0.5 rounded bg-sky-100 font-bold"
-                            >
-                              {m.tenInNgan || m.tenOption}
-                              {mQty > 1 ? ` x${mQty}` : ''}
-                            </span>
-                          )
-                        })}
-                      </div>
-                    )}
-
-                    {item.toppings?.length > 0 && (
-                      <div className="mt-2 p-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-0.5">
-                        {item.toppings.map((t) => (
-                          <p key={t.maTopping} className="font-semibold">
-                            + {t.tenTopping} ×{t.soLuong}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-
-                    {item.ghiChu && (
-                      <p className="mt-2 p-2 rounded-xl bg-stone-100 text-stone-700 text-xs italic">
-                        📝 {item.ghiChu}
-                      </p>
-                    )}
                   </div>
-                </div>
 
-                <button
-                  onClick={() => handleDelivered(item)}
-                  disabled={dangXuLy.has(item.maCTHD)}
-                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white font-bold rounded-xl text-sm shadow cursor-pointer transition"
-                >
-                  {dangXuLy.has(item.maCTHD) ? 'Đang cập nhật...' : '✓ Đã bưng cho khách'}
-                </button>
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    onClick={() => handleDelivered(item)}
+                    disabled={dangXuLy.has(item.maCTHD)}
+                    className="btn btn-primary w-full text-sm font-bold gap-2"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                    </svg>
+                    {dangXuLy.has(item.maCTHD) ? 'Đang cập nhật...' : 'Đã bưng cho khách'}
+                  </button>
+                </div>
+              )
+            })}
           </div>
         )}
       </main>

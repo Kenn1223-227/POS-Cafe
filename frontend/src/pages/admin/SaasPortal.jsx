@@ -86,7 +86,6 @@ const FEATURE_ITEMS = [
 const EXPANSION_OFFERS = [
   {
     loaiDichVu: 'HARDWARE_BUNDLE',
-    icon: '🖨️',
     title: 'Combo Phần Cứng Cắm-Là-Chạy (Upfront Bundle)',
     priceLabel: 'Chỉ 7.990.000đ trọn gói (Tiết kiệm 1.800.000đ)',
     goiQuanTam: 'Combo 1 năm PRO + Máy in Bill K80 LAN + Máy in Tem 50x30 + Két tiền RJ11 + Print Bridge',
@@ -95,11 +94,10 @@ const EXPANSION_OFFERS = [
       'Máy in bill nhiệt K80 LAN + Máy in tem cốc 50×30mm + Két tiền tự bật RJ11',
       'Cài đặt sẵn Local Print Bridge — cắm điện & dây mạng là in ngầm tức thì',
     ],
-    cta: '📦 Đặt mua / Nhận báo giá Combo',
+    cta: 'Đặt mua / Nhận báo giá Combo',
   },
   {
     loaiDichVu: 'ZALO_ZNS_CREDITS',
-    icon: '💬',
     title: 'Gói Tin Nhắn Zalo ZNS Credits (Chăm Sóc & Tích Điểm)',
     priceLabel: 'Từ 350đ / tin ZNS — Nạp theo gói 1.000 / 5.000 / 20.000 tin',
     goiQuanTam: 'Gói 5.000 tin Zalo ZNS Tích điểm & Gửi hóa đơn điện tử',
@@ -108,11 +106,10 @@ const EXPANSION_OFFERS = [
       'Hiển thị tên thương hiệu quán (Zalo OA) giúp tăng tỷ lệ quay lại 25–40%',
       'Thanh toán linh hoạt theo mức tiêu thụ (Pay-as-you-go Credits)',
     ],
-    cta: '💬 Đăng ký nạp Zalo ZNS Credits',
+    cta: 'Đăng ký nạp Zalo ZNS Credits',
   },
   {
     loaiDichVu: 'FINTECH_SOUNDBOX',
-    icon: '🔊',
     title: 'Embedded Fintech & Loa Thông Báo Tiền Về (Soundbox)',
     priceLabel: 'Miễn phí mở TK doanh nghiệp + Ưu đãi Soundbox SePay / PayOS',
     goiQuanTam: 'Mở tài khoản doanh nghiệp + Tích hợp Soundbox SePay / PayOS tự động',
@@ -121,7 +118,7 @@ const EXPANSION_OFFERS = [
       'Loa Soundbox đọc to số tiền khách chuyển chống chụp ảnh bill giả giờ cao điểm',
       'Tự động đóng bàn & in bill ngay khi tiền về tài khoản',
     ],
-    cta: '🔊 Đăng ký Soundbox & Tài khoản Ngân hàng',
+    cta: 'Đăng ký Soundbox & Tài khoản Ngân hàng',
   },
 ]
 
@@ -284,10 +281,10 @@ export default function SaasPortal() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-ink-primary tracking-tight">
-            🏢 Bản Quyền, Gói Cước &amp; Hệ Sinh Thái Mở Rộng
+            Bản Quyền, Gói Cước &amp; Hệ Sinh Thái Mở Rộng
           </h1>
-          <p className="text-xs text-gray-500">
-            Kiến trúc Multi-Tenant (TenantId + PostgreSQL RLS) • Mã quán: <b>{tenant?.tenantId || '...'}</b> • Tiền tố: <b>{tenant?.maTienTo || '...'}</b>
+          <p className="text-xs text-ink-secondary">
+            Kiến trúc Multi-Tenant (TenantId + PostgreSQL RLS) • Mã quán: <b className="font-mono-num text-ink-primary">{tenant?.tenantId || '...'}</b> • Tiền tố: <b className="font-mono-num text-ink-primary">{tenant?.maTienTo || '...'}</b>
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
@@ -298,22 +295,25 @@ export default function SaasPortal() {
                 navigator.clipboard?.writeText(shopLoginUrl)
                 toast.success('Đã sao chép đường dẫn đăng nhập riêng của quán!')
               }}
-              className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold rounded-xl cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold rounded-xl cursor-pointer inline-flex items-center gap-1.5"
             >
-              🔗 Link NV: /login?shop={tenant?.slug}
+              <svg className="w-4 h-4 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+              </svg>
+              Link NV: <span className="font-mono-num">/login?shop={tenant?.slug}</span>
             </button>
           )}
           <Link
             to="/onboarding"
-            className="px-4 py-2.5 bg-amber-700 hover:bg-amber-800 text-white font-bold rounded-xl shadow"
+            className="btn btn-primary px-4 text-xs font-bold"
           >
             + Tạo quán mới (FREE / Thử 30N)
           </Link>
           <Link
             to="/sandbox"
-            className="px-4 py-2.5 bg-stone-800 hover:bg-stone-900 text-white font-bold rounded-xl"
+            className="min-h-[44px] px-4 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold rounded-xl inline-flex items-center gap-1.5"
           >
-            🎮 Mở Live Sandbox
+            Mở Live Sandbox
           </Link>
         </div>
       </div>
@@ -321,14 +321,14 @@ export default function SaasPortal() {
       {/* Thẻ trạng thái Bản quyền / Gói FREE / Đếm ngược 30 ngày dùng thử */}
       {tenant && (
         <div
-          className={`p-5 rounded-2xl border-2 flex flex-wrap items-center justify-between gap-4 ${
+          className={`p-5 rounded-2xl border flex flex-wrap items-center justify-between gap-4 ${
             sub?.hetHan
-              ? 'bg-red-50 border-red-300'
+              ? 'bg-status-danger-bg border-status-danger/40'
               : sub?.trongAnHan
-              ? 'bg-orange-50 border-orange-300'
+              ? 'bg-status-warning-bg border-status-warning/40'
               : sub?.laDungThu
-              ? 'bg-amber-50 border-amber-300'
-              : 'bg-emerald-50 border-emerald-300'
+              ? 'bg-accent-soft border-accent/40'
+              : 'bg-status-success-bg border-status-success/40'
           }`}
         >
           <div className="space-y-1">
@@ -336,12 +336,12 @@ export default function SaasPortal() {
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
                   sub?.hetHan
-                    ? 'bg-red-600 text-white'
+                    ? 'bg-status-danger text-accent-text'
                     : sub?.trongAnHan
-                    ? 'bg-orange-600 text-white'
+                    ? 'bg-status-warning text-accent-text'
                     : sub?.laDungThu
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-emerald-600 text-white'
+                    ? 'bg-accent text-accent-text'
+                    : 'bg-status-success text-accent-text'
                 }`}
               >
                 {isDefaultTenant
@@ -356,12 +356,12 @@ export default function SaasPortal() {
                   ? `DÙNG THỬ MIỄN PHÍ — CÒN ${sub.soNgayConLai} NGÀY`
                   : 'BẢN CHÍNH THỨC ĐÃ KÍCH HOẠT'}
               </span>
-              <span className="text-xs font-bold text-gray-600">
-                Gói hiện tại: <b className="text-gray-900">{tenant.goiCuoc}</b>
+              <span className="text-xs font-bold text-ink-secondary">
+                Gói hiện tại: <b className="text-ink-primary">{tenant.goiCuoc}</b>
               </span>
             </div>
-            <p className="text-sm font-bold text-gray-900">{tenant.tenQuan}</p>
-            <p className="text-xs text-gray-600">
+            <p className="text-sm font-bold text-ink-primary">{tenant.tenQuan}</p>
+            <p className="text-xs text-ink-secondary">
               {isDefaultTenant
                 ? 'Quán vận hành mặc định với đầy đủ tính năng gói PRO. (Quản trị toàn nền tảng nằm tại cổng /super-admin độc lập.)'
                 : sub?.isFreeForever
@@ -379,18 +379,18 @@ export default function SaasPortal() {
                 type="button"
                 disabled={processing}
                 onClick={() => handleStartCheckout(tenant.goiCuoc === 'FREE' ? 'STARTER' : tenant.goiCuoc || 'PRO')}
-                className="px-5 py-3 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold text-xs shadow cursor-pointer"
+                className="btn btn-primary px-5 text-xs font-extrabold"
               >
-                💳 {sub?.isFreeForever ? 'Nâng cấp STARTER (169k/tháng)' : 'Thanh toán kích hoạt ngay'}
+                {sub?.isFreeForever ? 'Nâng cấp STARTER (169k/tháng)' : 'Thanh toán kích hoạt ngay'}
               </button>
               {!sub?.isFreeForever && (
                 <button
                   type="button"
                   disabled={processing}
                   onClick={handleSwitchFree}
-                  className="px-4 py-3 rounded-xl bg-white border border-stone-300 hover:bg-stone-100 text-stone-700 font-bold text-xs cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold text-xs cursor-pointer"
                 >
-                  🆓 Về gói FREE (0đ)
+                  Về gói FREE (0đ)
                 </button>
               )}
             </div>
@@ -399,33 +399,33 @@ export default function SaasPortal() {
       )}
 
       {/* Ma trận Quyền Tính Năng & Hạn Mức Gói Cước */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-4">
+      <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-extrabold text-base text-gray-800">
-              🎛️ Quyền Tính Năng &amp; Hạn Mức Của Quán (Gói {tenant?.goiCuoc || user?.goiCuoc || 'PRO'})
+            <h3 className="font-display font-bold text-lg text-ink-primary">
+              Quyền Tính Năng &amp; Hạn Mức Của Quán (Gói {tenant?.goiCuoc || user?.goiCuoc || 'PRO'})
             </h3>
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-ink-secondary">
               Đồng bộ 100% giữa Backend Entitlement API, Máy in Bill K80 và Giao diện Quản trị
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-xs font-bold">
-            <div className="text-gray-700 bg-stone-50 border rounded-xl px-3 py-2">
+            <div className="text-ink-primary bg-surface-1 border border-border-subtle rounded-xl px-3 py-2">
               Đơn tháng này:{' '}
-              <b className={maxOrders > 0 && quotaPct >= 80 ? 'text-red-600' : 'text-emerald-700'}>
+              <b className={`font-mono-num ${maxOrders > 0 && quotaPct >= 80 ? 'text-status-danger' : 'text-status-success'}`}>
                 {formatNumber(usedOrdersMonth)}
               </b>
-              {maxOrders > 0 ? ` / ${formatNumber(maxOrders)}` : ' / ∞'}
+              <span className="font-mono-num">{maxOrders > 0 ? ` / ${formatNumber(maxOrders)}` : ' / ∞'}</span>
             </div>
-            <div className="text-gray-700 bg-stone-50 border rounded-xl px-3 py-2">
+            <div className="text-ink-primary bg-surface-1 border border-border-subtle rounded-xl px-3 py-2">
               Lịch sử báo cáo:{' '}
-              <b className={reportHistoryDays > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+              <b className={`font-mono-num ${reportHistoryDays > 0 ? 'text-status-warning' : 'text-status-success'}`}>
                 {reportHistoryDays > 0 ? `${reportHistoryDays} ngày` : 'Toàn bộ'}
               </b>
             </div>
-            <div className="text-gray-700 bg-stone-50 border rounded-xl px-3 py-2">
+            <div className="text-ink-primary bg-surface-1 border border-border-subtle rounded-xl px-3 py-2">
               Hóa đơn K80:{' '}
-              <b className={hasWatermark ? 'text-amber-700' : 'text-emerald-700'}>
+              <b className={hasWatermark ? 'text-status-warning' : 'text-status-success'}>
                 {hasWatermark ? 'Có Watermark QR' : 'Sạch (Không Watermark)'}
               </b>
             </div>
@@ -434,16 +434,16 @@ export default function SaasPortal() {
 
         {maxOrders > 0 && (
           <div className="space-y-1">
-            <div className="h-2.5 bg-stone-100 rounded-full overflow-hidden">
+            <div className="h-2.5 bg-surface-3 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all ${
-                  quotaPct >= 90 ? 'bg-red-600' : quotaPct >= 80 ? 'bg-amber-500' : 'bg-emerald-600'
+                  quotaPct >= 90 ? 'bg-status-danger' : quotaPct >= 80 ? 'bg-status-warning' : 'bg-status-success'
                 }`}
                 style={{ width: `${quotaPct}%` }}
               />
             </div>
-            <p className="text-[11px] text-gray-500">
-              Đã dùng <b>{quotaPct}%</b> hạn mức {formatNumber(maxOrders)} đơn/tháng của gói {tenant?.goiCuoc}. Nâng cấp <b>STARTER (169k/tháng)</b> để bán không giới hạn đơn!
+            <p className="text-[11px] text-ink-secondary">
+              Đã dùng <b className="font-mono-num">{quotaPct}%</b> hạn mức <span className="font-mono-num">{formatNumber(maxOrders)}</span> đơn/tháng của gói {tenant?.goiCuoc}. Nâng cấp <b>STARTER (169k/tháng)</b> để bán không giới hạn đơn!
             </p>
           </div>
         )}
@@ -456,19 +456,28 @@ export default function SaasPortal() {
                 key={item.key}
                 className={`p-3.5 rounded-xl border text-xs flex items-start justify-between gap-2 ${
                   enabled
-                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                    : 'bg-stone-50 border-stone-200 text-stone-500'
+                    ? 'bg-status-success-bg border-status-success/30 text-ink-primary'
+                    : 'bg-surface-1 border-border-subtle text-ink-muted'
                 }`}
               >
                 <div className="space-y-0.5">
-                  <p className="font-extrabold">
-                    {enabled ? '✅' : '🔒'} {item.label}
+                  <p className="font-extrabold flex items-center gap-1.5">
+                    {enabled ? (
+                      <svg className="w-3.5 h-3.5 text-status-success shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                      </svg>
+                    ) : (
+                      <svg className="w-3.5 h-3.5 text-ink-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                      </svg>
+                    )}
+                    {item.label}
                   </p>
                   <p className="text-[11px] opacity-80">{item.desc}</p>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                    enabled ? 'bg-emerald-200/80 text-emerald-900' : 'bg-amber-100 text-amber-900'
+                    enabled ? 'bg-status-success text-accent-text' : 'bg-accent-soft text-accent-soft-text'
                   }`}
                 >
                   {enabled ? 'MỞ' : item.minPlan}
@@ -481,63 +490,63 @@ export default function SaasPortal() {
 
       {/* Khung thanh toán VietQR khi vừa tạo đơn nâng cấp */}
       {activeOrder && (
-        <div className="bg-white p-5 rounded-2xl border-2 border-emerald-500 shadow-lg grid grid-cols-1 md:grid-cols-3 gap-5 items-center">
+        <div className="bg-surface-2 p-5 rounded-2xl border-2 border-status-success grid grid-cols-1 md:grid-cols-3 gap-5 items-center">
           <div className="flex flex-col items-center">
             <img
               src={activeOrder.vietQrUrl}
               alt="VietQR nâng cấp bản chính thức"
-              className="w-52 h-52 rounded-xl border p-1 bg-white object-contain"
+              className="w-52 h-52 rounded-xl border border-border-subtle p-1 bg-surface-1 object-contain"
             />
-            <span className="text-[11px] text-gray-500 mt-1.5">Quét bằng ứng dụng ngân hàng bất kỳ</span>
+            <span className="text-[11px] text-ink-secondary mt-1.5">Quét bằng ứng dụng ngân hàng bất kỳ</span>
           </div>
           <div className="md:col-span-2 space-y-2.5 text-xs">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-emerald-800">
-                💳 Đơn nâng cấp Bản chính thức #{activeOrder.maDonThanhToan}
+              <h3 className="font-display text-base font-bold text-status-success">
+                Đơn nâng cấp Bản chính thức #{activeOrder.maDonThanhToan}
               </h3>
               <button
                 type="button"
                 onClick={() => setActiveOrder(null)}
-                className="text-gray-400 hover:text-gray-700 font-bold cursor-pointer"
+                className="min-h-[44px] px-3 text-ink-muted hover:text-ink-primary font-bold cursor-pointer"
               >
-                ✕ Đóng
+                Đóng
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 bg-stone-50 p-3 rounded-xl border">
+            <div className="grid grid-cols-2 gap-2 bg-surface-1 p-3 rounded-xl border border-border-subtle">
               <div>
-                <p className="text-gray-500">Gói &amp; Chu kỳ</p>
-                <p className="font-extrabold text-gray-900">
-                  {activeOrder.tenGoi} • {activeOrder.soThang} tháng
+                <p className="text-ink-secondary">Gói &amp; Chu kỳ</p>
+                <p className="font-extrabold text-ink-primary">
+                  {activeOrder.tenGoi} • <span className="font-mono-num">{activeOrder.soThang}</span> tháng
                   {activeOrder.extraBranches > 0 ? ` (+${activeOrder.extraBranches} CN)` : ''}
                   {activeOrder.giamGiaPhanTram > 0 ? ` (Giảm ${activeOrder.giamGiaPhanTram}%)` : ''}
                 </p>
               </div>
               <div>
-                <p className="text-gray-500">Số tiền cần thanh toán</p>
-                <p className="text-base font-black text-emerald-700">{formatVND(activeOrder.soTien)}</p>
+                <p className="text-ink-secondary">Số tiền cần thanh toán</p>
+                <p className="text-base font-black text-status-success font-mono-num">{formatVND(activeOrder.soTien)}</p>
               </div>
               <div>
-                <p className="text-gray-500">Ngân hàng / STK</p>
-                <p className="font-bold text-gray-900">
+                <p className="text-ink-secondary">Ngân hàng / STK</p>
+                <p className="font-bold text-ink-primary font-mono-num">
                   {activeOrder.bank?.bankId} • {activeOrder.bank?.accountNo} ({activeOrder.bank?.accountName})
                 </p>
               </div>
               <div>
-                <p className="text-gray-500">Nội dung chuyển khoản</p>
-                <p className="font-mono font-extrabold text-amber-800">{activeOrder.noiDungCK}</p>
+                <p className="text-ink-secondary">Nội dung chuyển khoản</p>
+                <p className="font-mono font-extrabold text-accent">{activeOrder.noiDungCK}</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
-                ⏳ Hệ thống tự động kích hoạt ngay khi Webhook VietQR nhận đúng số tiền &amp; nội dung{' '}
+              <span className="px-3 py-2 rounded-xl bg-status-warning-bg border border-status-warning/30 text-status-warning font-semibold">
+                Hệ thống tự động kích hoạt ngay khi Webhook VietQR nhận đúng số tiền &amp; nội dung{' '}
                 <b>{activeOrder.noiDungCK}</b> (hoặc sau khi Platform Super Admin đối soát sao kê).
               </span>
               <button
                 type="button"
                 onClick={() => void loadData()}
-                className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-900 text-white font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer"
               >
-                🔄 Kiểm tra trạng thái thanh toán
+                Kiểm tra trạng thái thanh toán
               </button>
             </div>
           </div>
@@ -547,23 +556,23 @@ export default function SaasPortal() {
       {/* Bảng 4 gói giá tối ưu cho thị trường Việt Nam */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-extrabold text-base text-gray-800">
-            💎 Bảng Giá 4 Gói Cước Tối Ưu Cho Thị Trường F&amp;B Việt Nam
+          <h3 className="font-display font-bold text-lg text-ink-primary">
+            Bảng Giá 4 Gói Cước Tối Ưu Cho Thị Trường F&amp;B Việt Nam
           </h3>
-          <div className="inline-flex bg-white border rounded-xl p-1 gap-1 text-xs">
+          <div className="inline-flex bg-surface-2 border border-border-subtle rounded-xl p-1 gap-1 text-xs">
             {CYCLE_OPTIONS.map((opt) => (
               <button
                 key={opt.months}
                 type="button"
                 onClick={() => setBillingMonths(opt.months)}
-                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                className={`min-h-[44px] px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
                   billingMonths === opt.months
-                    ? 'bg-amber-700 text-white'
-                    : 'text-gray-600 hover:bg-stone-100'
+                    ? 'bg-accent text-accent-text'
+                    : 'text-ink-secondary hover:bg-surface-3'
                 }`}
               >
                 {opt.label}
-                {opt.badge && <span className="ml-1 text-[10px] opacity-90">({opt.badge})</span>}
+                {opt.badge && <span className="ml-1 text-[10px] opacity-90 font-mono-num">({opt.badge})</span>}
               </button>
             ))}
           </div>
@@ -581,22 +590,22 @@ export default function SaasPortal() {
             return (
               <div
                 key={p.id}
-                className={`p-5 rounded-2xl border-2 flex flex-col justify-between space-y-4 bg-white relative ${
+                className={`p-5 rounded-2xl border-2 flex flex-col justify-between space-y-4 bg-surface-2 relative ${
                   isCurrent
-                    ? 'border-amber-700 shadow-md ring-2 ring-amber-200'
+                    ? 'border-accent'
                     : p.highlight
-                    ? 'border-emerald-500 shadow-md'
-                    : 'border-gray-200'
+                    ? 'border-status-success'
+                    : 'border-border-subtle'
                 }`}
               >
                 {p.badge && (
                   <span
                     className={`absolute -top-2.5 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
                       p.highlight
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-status-success text-accent-text'
                         : isFree
-                        ? 'bg-stone-800 text-white'
-                        : 'bg-indigo-600 text-white'
+                        ? 'bg-surface-3 text-ink-primary border border-border-strong'
+                        : 'bg-accent text-accent-text'
                     }`}
                   >
                     {p.badge}
@@ -604,43 +613,46 @@ export default function SaasPortal() {
                 )}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="font-black text-base text-gray-900">{p.name}</span>
+                    <span className="font-display font-bold text-base text-ink-primary">{p.name}</span>
                     {isCurrent && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent-soft-text text-[10px] font-extrabold shrink-0">
                         {sub?.laDungThu ? 'DÙNG THỬ' : 'HIỆN TẠI'}
                       </span>
                     )}
                   </div>
                   <div>
-                    <p className="text-xl font-black text-amber-700">
+                    <p className="text-xl font-black text-accent font-mono-num">
                       {isFree ? '0đ / tháng' : `${formatVND(monthlyAfterDiscount)} / tháng`}
                     </p>
                     {!isFree && billingMonths > 1 && (
-                      <p className="text-[11px] text-emerald-700 font-bold">
+                      <p className="text-[11px] text-status-success font-bold font-mono-num">
                         Thanh toán {billingMonths} tháng: {formatVND(totalCycle)}
                       </p>
                     )}
                     {isFree && (
-                      <p className="text-[11px] text-emerald-700 font-bold">Miễn phí trọn đời • 350 đơn/tháng</p>
+                      <p className="text-[11px] text-status-success font-bold">Miễn phí trọn đời • 350 đơn/tháng</p>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">{p.desc}</p>
+                  <p className="text-xs text-ink-secondary">{p.desc}</p>
                   {isChain && (
-                    <div className="pt-1 flex items-center justify-between gap-2 text-[11px] bg-indigo-50 px-2.5 py-1.5 rounded-lg border border-indigo-100">
-                      <span className="font-bold text-indigo-900">Số điểm bán (tối thiểu 3 • 499k/CN):</span>
+                    <div className="pt-1 flex items-center justify-between gap-2 text-[11px] bg-surface-1 px-2.5 py-1.5 rounded-lg border border-border-subtle">
+                      <span className="font-bold text-ink-primary">Số điểm bán (tối thiểu 3 • 499k/CN):</span>
                       <input
                         type="number"
                         min={3}
                         max={200}
                         value={chainBranches}
                         onChange={(e) => setChainBranches(Math.max(3, Number(e.target.value) || 3))}
-                        className="w-16 px-2 py-0.5 rounded border border-indigo-300 bg-white text-center font-bold"
+                        className="w-16 px-2 py-0.5 rounded border border-border-strong bg-surface-1 text-ink-primary text-center font-bold font-mono-num"
                       />
                     </div>
                   )}
-                  <ul className="space-y-1.5 pt-2 text-xs text-gray-700">
+                  <ul className="space-y-1.5 pt-2 text-xs text-ink-secondary">
                     {p.perks.map((perk) => (
-                      <li key={perk}>✓ {perk}</li>
+                      <li key={perk} className="flex items-start gap-1.5">
+                        <span className="text-status-success font-bold">✓</span>
+                        <span>{perk}</span>
+                      </li>
                     ))}
                   </ul>
                 </div>
@@ -650,7 +662,7 @@ export default function SaasPortal() {
                     type="button"
                     disabled={processing || isDefaultTenant || (isCurrent && !sub?.laDungThu)}
                     onClick={handleSwitchFree}
-                    className="w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer bg-stone-100 hover:bg-stone-200 disabled:opacity-50 text-stone-800 border border-stone-300"
+                    className="w-full min-h-[44px] py-2.5 rounded-xl text-xs font-extrabold cursor-pointer bg-surface-1 hover:bg-surface-3 disabled:opacity-50 text-ink-primary border border-border-strong"
                   >
                     {isCurrent && !sub?.laDungThu ? 'Đang dùng gói FREE' : 'Chuyển sang FREE (0đ)'}
                   </button>
@@ -659,11 +671,11 @@ export default function SaasPortal() {
                     type="button"
                     disabled={processing}
                     onClick={() => handleStartCheckout(p.id)}
-                    className={`w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer text-white ${
+                    className={
                       p.highlight
-                        ? 'bg-emerald-600 hover:bg-emerald-700 shadow'
-                        : 'bg-amber-700 hover:bg-amber-800'
-                    }`}
+                        ? 'btn btn-primary w-full text-xs font-extrabold'
+                        : 'w-full min-h-[44px] py-2.5 rounded-xl text-xs font-extrabold cursor-pointer bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-mono-num'
+                    }
                   >
                     {sub?.laDungThu || sub?.hetHan || sub?.isFreeForever
                       ? `Nâng cấp ${p.id} (${formatVND(totalCycle)})`
@@ -677,12 +689,12 @@ export default function SaasPortal() {
       </div>
 
       {/* Doanh thu cộng thêm (Expansion Revenue): Combo Phần cứng + Zalo ZNS Credits + Fintech Soundbox */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-4">
+      <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-4">
         <div>
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">
-            🧩 Hệ Sinh Thái Phần Cứng &amp; Dịch Vụ Mở Rộng (Expansion Add-ons)
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-accent">
+            Hệ Sinh Thái Phần Cứng &amp; Dịch Vụ Mở Rộng (Expansion Add-ons)
           </span>
-          <h3 className="font-extrabold text-base text-gray-900 mt-0.5">
+          <h3 className="font-display font-bold text-lg text-ink-primary mt-0.5">
             Combo Phần Cứng Cắm-Là-Chạy, Zalo ZNS Credits &amp; Soundbox SePay/PayOS
           </h3>
         </div>
@@ -690,15 +702,12 @@ export default function SaasPortal() {
           {EXPANSION_OFFERS.map((offer) => (
             <div
               key={offer.loaiDichVu}
-              className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between space-y-3"
+              className="p-4 rounded-2xl border border-border-subtle bg-surface-1 flex flex-col justify-between space-y-3"
             >
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-2xl">{offer.icon}</span>
-                  <h4 className="font-extrabold text-sm text-slate-900 leading-snug">{offer.title}</h4>
-                </div>
-                <p className="text-xs font-black text-emerald-700">{offer.priceLabel}</p>
-                <ul className="space-y-1 text-xs text-slate-600">
+                <h4 className="font-extrabold text-sm text-ink-primary leading-snug">{offer.title}</h4>
+                <p className="text-xs font-black text-status-success">{offer.priceLabel}</p>
+                <ul className="space-y-1 text-xs text-ink-secondary">
                   {offer.bullets.map((b) => (
                     <li key={b}>• {b}</li>
                   ))}
@@ -708,7 +717,7 @@ export default function SaasPortal() {
                 type="button"
                 disabled={submittingOffer === offer.loaiDichVu}
                 onClick={() => void handleRequestExpansion(offer)}
-                className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold text-xs cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-strong disabled:opacity-50 text-ink-primary font-extrabold text-xs cursor-pointer"
               >
                 {submittingOffer === offer.loaiDichVu ? 'Đang gửi yêu cầu...' : offer.cta}
               </button>
@@ -718,15 +727,15 @@ export default function SaasPortal() {
       </div>
 
       {/* Interactive Onboarding Checklist 5 bước */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-3">
+      <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-extrabold text-base text-gray-800">
-            🧭 Tiến Trình Thiết Lập Quán ({doneCount}/{checklist.length} bước)
+          <h3 className="font-display font-bold text-lg text-ink-primary">
+            Tiến Trình Thiết Lập Quán (<span className="font-mono-num">{doneCount}/{checklist.length}</span> bước)
           </h3>
-          <span className="text-sm font-black text-emerald-700">{progressPct}%</span>
+          <span className="text-sm font-black text-status-success font-mono-num">{progressPct}%</span>
         </div>
-        <div className="h-2.5 bg-stone-100 rounded-full overflow-hidden">
-          <div className="h-full bg-emerald-600 transition-all" style={{ width: `${progressPct}%` }} />
+        <div className="h-2.5 bg-surface-3 rounded-full overflow-hidden">
+          <div className="h-full bg-status-success transition-all" style={{ width: `${progressPct}%` }} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
           {checklist.map((item) => (
@@ -735,12 +744,19 @@ export default function SaasPortal() {
               to={item.link}
               className={`p-3 rounded-xl border text-xs flex flex-col justify-between gap-2 transition ${
                 item.done
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-stone-50 border-stone-200 hover:border-amber-500 text-stone-700'
+                  ? 'bg-status-success-bg border-status-success/40 text-ink-primary'
+                  : 'bg-surface-1 border-border-subtle hover:border-accent text-ink-secondary'
               }`}
             >
-              <span className="font-bold">
-                {item.done ? '✅' : '⬜'} {item.label}
+              <span className="font-bold flex items-center gap-1.5">
+                {item.done ? (
+                  <svg className="w-4 h-4 text-status-success shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                  </svg>
+                ) : (
+                  <span className="w-3.5 h-3.5 rounded border border-border-strong shrink-0 inline-block" />
+                )}
+                {item.label}
               </span>
               <span className="text-[11px] font-semibold opacity-75">
                 {item.done ? 'Đã hoàn thành' : 'Thực hiện ngay →'}
@@ -752,11 +768,11 @@ export default function SaasPortal() {
 
       {/* Lịch sử thanh toán gói bản quyền của quán */}
       {info?.billingHistory?.length > 0 && (
-        <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-3">
-          <h3 className="font-extrabold text-base text-gray-800">🧾 Lịch Sử Thanh Toán Bản Quyền</h3>
+        <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+          <h3 className="font-display font-bold text-lg text-ink-primary">Lịch Sử Thanh Toán Bản Quyền</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-gray-50 text-gray-600 uppercase">
+              <thead className="bg-surface-3 text-ink-secondary uppercase">
                 <tr>
                   <th className="p-2.5">Mã đơn</th>
                   <th className="p-2.5">Gói</th>
@@ -766,27 +782,27 @@ export default function SaasPortal() {
                   <th className="p-2.5">Thời gian</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-border-subtle">
                 {info.billingHistory.map((o) => (
-                  <tr key={o.maDonThanhToan} className="hover:bg-gray-50">
-                    <td className="p-2.5 font-mono font-bold">{o.maDonThanhToan}</td>
-                    <td className="p-2.5 font-bold">{o.goiCuoc}</td>
-                    <td className="p-2.5">{o.soThang} tháng</td>
-                    <td className="p-2.5 text-right font-extrabold text-emerald-700">
+                  <tr key={o.maDonThanhToan} className="hover:bg-surface-3/60">
+                    <td className="p-2.5 font-mono-num font-bold text-ink-primary">{o.maDonThanhToan}</td>
+                    <td className="p-2.5 font-bold text-ink-primary">{o.goiCuoc}</td>
+                    <td className="p-2.5 font-mono-num text-ink-secondary">{o.soThang} tháng</td>
+                    <td className="p-2.5 text-right font-extrabold text-status-success font-mono-num">
                       {formatVND(o.soTien)}
                     </td>
                     <td className="p-2.5">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                           o.trangThai === 'PAID'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
+                            ? 'bg-status-success-bg text-status-success'
+                            : 'bg-status-warning-bg text-status-warning'
                         }`}
                       >
                         {o.trangThai === 'PAID' ? 'ĐÃ THANH TOÁN' : 'CHỜ ĐỐI SOÁT'}
                       </span>
                     </td>
-                    <td className="p-2.5 text-gray-500">
+                    <td className="p-2.5 text-ink-muted font-mono-num">
                       {formatDateTime(o.thoiGianThanhToan || o.thoiGianTao)}
                     </td>
                   </tr>
@@ -798,12 +814,12 @@ export default function SaasPortal() {
       )}
 
       {/* [Wave 3B — P1-05] Migration Toolkit 1 phút: Nhập thực đơn từ KiotViet / Sapo */}
-      <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-surface-2 border border-border-subtle rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-extrabold text-emerald-950">
-            📥 Chuyển đổi dữ liệu 1 phút từ KiotViet / Sapo (Migration Toolkit)
+          <h3 className="text-sm font-extrabold text-ink-primary">
+            Chuyển đổi dữ liệu 1 phút từ KiotViet / Sapo (Migration Toolkit)
           </h3>
-          <p className="text-xs text-emerald-800">
+          <p className="text-xs text-ink-secondary">
             Tự động nhận diện cột Tên hàng, Nhóm hàng, Giá bán, ĐVT/Size, Mã hàng từ file CSV/Excel xuất từ KiotViet &amp; Sapo.
           </p>
         </div>
@@ -813,18 +829,18 @@ export default function SaasPortal() {
             setImportResult(null)
             setShowImportModal(true)
           }}
-          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-extrabold cursor-pointer"
         >
-          📥 Nhập Thực Đơn Từ KiotViet / Sapo (CSV/Excel)
+          Nhập Thực Đơn Từ KiotViet / Sapo (CSV/Excel)
         </button>
       </div>
 
       {/* Liên kết riêng cho đội vận hành nền tảng */}
-      <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-slate-900 text-slate-300 text-xs">
-        <span>🛡️ Bạn là Quản trị viên vận hành toàn nền tảng SaaS (Churn Radar, duyệt gói, bật/tắt Feature Flags)?</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-surface-2 border border-border-subtle text-ink-secondary text-xs">
+        <span>Bạn là Quản trị viên vận hành toàn nền tảng SaaS (Churn Radar, duyệt gói, bật/tắt Feature Flags)?</span>
         <Link
           to="/super-admin"
-          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold shrink-0"
+          className="min-h-[44px] px-3.5 py-2 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-extrabold shrink-0 inline-flex items-center"
         >
           Mở Platform Super Admin →
         </Link>
@@ -834,18 +850,20 @@ export default function SaasPortal() {
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleImportMenuSheet}
-            className="bg-white rounded-2xl max-w-xl w-full p-5 shadow-2xl space-y-4"
+            className="bg-surface-2 text-ink-primary border border-border-subtle rounded-2xl max-w-xl w-full p-5 space-y-4"
           >
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="text-base font-extrabold text-stone-900">
-                📥 Nhập Thực Đơn Từ KiotViet / Sapo (CSV / Excel)
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="font-display text-base font-bold text-ink-primary">
+                Nhập Thực Đơn Từ KiotViet / Sapo (CSV / Excel)
               </h3>
               <button
                 type="button"
                 onClick={() => setShowImportModal(false)}
-                className="w-9 h-9 rounded-full bg-stone-100 hover:bg-stone-200 font-bold cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-full bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer inline-flex items-center justify-center"
               >
-                ✕
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
             </div>
             <div className="space-y-2">
@@ -859,36 +877,36 @@ export default function SaasPortal() {
                   reader.onload = () => setImportCsvText(String(reader.result || ''))
                   reader.readAsText(f, 'utf-8')
                 }}
-                className="block w-full text-xs text-stone-600"
+                className="block w-full text-xs text-ink-secondary"
               />
               <textarea
                 rows={7}
                 value={importCsvText}
                 onChange={(e) => setImportCsvText(e.target.value)}
                 placeholder={'Mã hàng,Tên hàng,Nhóm hàng,Giá bán,ĐVT\nCF01,Cà Phê Sữa Đá,Cà phê,29000,M\nBX01,Bạc Xỉu Đá,Cà phê,35000,L'}
-                className="w-full rounded-xl border border-stone-300 p-3 text-xs font-mono"
+                className="w-full rounded-xl bg-surface-1 border border-border-strong text-ink-primary p-3 text-xs font-mono outline-none focus:border-accent"
               />
             </div>
             {importResult && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-                Nguồn nhận diện: <b>{importResult.detectedSource}</b> • Đã nhập: <b>{importResult.imported}</b> • Bỏ qua:{' '}
-                <b>{importResult.skipped}</b>
+              <div className="p-3 rounded-xl bg-status-success-bg border border-status-success/40 text-xs text-status-success">
+                Nguồn nhận diện: <b>{importResult.detectedSource}</b> • Đã nhập: <b className="font-mono-num">{importResult.imported}</b> • Bỏ qua:{' '}
+                <b className="font-mono-num">{importResult.skipped}</b>
               </div>
             )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowImportModal(false)}
-                className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-bold cursor-pointer"
               >
                 Đóng
               </button>
               <button
                 type="submit"
                 disabled={importingSheet}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="btn btn-primary px-4 text-xs font-extrabold"
               >
-                {importingSheet ? 'Đang nhập...' : '🚀 Nhập thực đơn ngay'}
+                {importingSheet ? 'Đang nhập...' : 'Nhập thực đơn ngay'}
               </button>
             </div>
           </form>

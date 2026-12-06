@@ -69,13 +69,13 @@ export default function ConfirmPinModal({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-stone-200 overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-surface-1 text-ink-primary shadow-2xl border border-border-subtle overflow-hidden"
       >
-        <div className={`px-5 py-4 border-b ${danger ? 'bg-red-50 border-red-100' : 'bg-amber-50/70 border-stone-100'}`}>
-          <h3 className={`text-base font-bold ${danger ? 'text-red-800' : 'text-stone-900'}`}>
+        <div className={`px-5 py-4 border-b border-border-subtle ${danger ? 'bg-status-danger-bg' : 'bg-surface-2'}`}>
+          <h3 className={`font-display text-lg font-semibold ${danger ? 'text-status-danger' : 'text-ink-primary'}`}>
             {title}
           </h3>
-          {message && <p className="mt-1 text-sm text-stone-600 whitespace-pre-line">{message}</p>}
+          {message && <p className="mt-1 text-sm text-ink-secondary whitespace-pre-line">{message}</p>}
         </div>
 
         {isInput && (
@@ -91,8 +91,8 @@ export default function ConfirmPinModal({
                 setValue(e.target.value)
               }}
               placeholder={placeholder || (isPin ? '••••' : 'Nhập nội dung...')}
-              className={`w-full rounded-xl border border-stone-300 px-4 py-3 text-base outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200 ${
-                isPin ? 'tracking-[0.4em] text-center font-bold text-lg' : ''
+              className={`w-full min-h-[48px] rounded-xl border border-border-strong bg-surface-1 text-ink-primary px-4 py-3 text-base outline-none focus:border-accent ${
+                isPin ? 'tracking-[0.4em] text-center font-bold font-mono-num text-lg' : ''
               }`}
             />
 
@@ -107,7 +107,7 @@ export default function ConfirmPinModal({
                       else if (k === '⌫') setValue((p) => p.slice(0, -1))
                       else appendDigit(k)
                     }}
-                    className="h-12 rounded-xl bg-stone-100 hover:bg-stone-200 active:scale-95 font-bold text-stone-800 text-lg transition"
+                    className="h-12 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle active:scale-95 font-bold font-mono-num text-ink-primary text-lg transition cursor-pointer"
                   >
                     {k}
                   </button>
@@ -115,24 +115,24 @@ export default function ConfirmPinModal({
               </div>
             )}
 
-            {error && <p className="text-xs font-medium text-red-600">{error}</p>}
+            {error && <p className="text-xs font-medium text-status-danger">{error}</p>}
           </div>
         )}
 
-        <div className="px-5 py-4 bg-stone-50 border-t border-stone-100 flex items-center justify-end gap-3">
+        <div className="px-5 py-4 bg-surface-2 border-t border-border-subtle flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => onCancel?.()}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-stone-300 bg-white text-stone-700 font-semibold text-sm hover:bg-stone-100 active:scale-95 transition"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-sm active:scale-95 transition cursor-pointer"
           >
             {cancelText}
           </button>
           <button
             type="submit"
-            className={`min-h-[44px] px-5 py-2 rounded-xl font-semibold text-sm text-white active:scale-95 transition ${
+            className={`min-h-[44px] px-5 py-2 rounded-xl font-semibold text-sm active:scale-95 transition cursor-pointer ${
               danger
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-amber-600 hover:bg-amber-700'
+                ? 'bg-status-danger hover:opacity-90 text-white'
+                : 'btn btn-primary'
             }`}
           >
             {confirmText}

@@ -212,9 +212,9 @@ export default function Login() {
               <button
                 type="button"
                 onClick={() => setUsePinMode(true)}
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-xs cursor-pointer transition"
+                className="min-h-[44px] w-full py-2.5 px-3 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-xs cursor-pointer transition"
               >
-                🔢 Mở khóa nhanh bằng PIN tại {deviceSession.tenQuan}
+                Mở khóa nhanh bằng PIN tại {deviceSession.tenQuan}
               </button>
             )}
 

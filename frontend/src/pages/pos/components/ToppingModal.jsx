@@ -268,20 +268,20 @@ export default function ToppingModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b pb-3">
+      <div className="bg-surface-1 text-ink-primary border border-border-subtle rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-border-subtle pb-3">
           <div>
-            <h3 className="text-lg font-extrabold text-gray-800">
-              {initialCartItem ? `⚙️ Tùy chỉnh: ${product.tenMon}` : product.tenMon}
+            <h3 className="font-display text-lg font-semibold text-ink-primary">
+              {initialCartItem ? `Tùy chỉnh: ${product.tenMon}` : product.tenMon}
             </h3>
-            <p className="text-xs text-gray-500">
-              Mã: {product.maMon} • Nhóm: {product.nhomMon}
+            <p className="text-xs text-ink-secondary">
+              Mã: <span className="font-mono-num">{product.maMon}</span> • Nhóm: {product.nhomMon}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-11 h-11 rounded-full bg-gray-100 hover:bg-gray-200 font-bold text-gray-700 cursor-pointer"
+            className="w-11 h-11 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle font-bold text-ink-primary cursor-pointer transition-colors"
           >
             ✕
           </button>
@@ -296,9 +296,9 @@ export default function ToppingModal({
 
           {/* [Wave 3B — P1-02] Món Cân Ký (GRAM/KG) & Món Thời Giá */}
           {isWeightedItem && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
-              <label className="block text-xs font-extrabold text-amber-900">
-                ⚖️ Trọng lượng cân thực tế (gram) — Đơn vị: {product.donViBanHang}
+            <div className="p-3 rounded-xl bg-status-warning-bg border border-border-subtle space-y-1.5">
+              <label className="block text-xs font-extrabold text-status-warning">
+                Trọng lượng cân thực tế (gram) — Đơn vị: {product.donViBanHang}
               </label>
               <input
                 type="number"
@@ -306,15 +306,15 @@ export default function ToppingModal({
                 step="1"
                 value={trongLuongGram}
                 onChange={(e) => setTrongLuongGram(Math.max(1, Number(e.target.value || 0)))}
-                className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-bold text-stone-900"
+                className="w-full min-h-[44px] rounded-xl border border-border-strong bg-surface-1 px-3 py-2 text-sm font-bold font-mono-num text-ink-primary"
               />
             </div>
           )}
 
           {isMarketPriceItem && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
-              <label className="block text-xs font-extrabold text-emerald-900">
-                🏷️ Giá bán thời giá (VNĐ)
+            <div className="p-3 rounded-xl bg-status-success-bg border border-border-subtle space-y-1.5">
+              <label className="block text-xs font-extrabold text-status-success">
+                Giá bán thời giá (VNĐ)
               </label>
               <input
                 type="number"
@@ -323,7 +323,7 @@ export default function ToppingModal({
                 value={giaThoiGiaInput}
                 onChange={(e) => setGiaThoiGiaInput(e.target.value)}
                 placeholder="Nhập giá bán..."
-                className="w-full rounded-xl border border-emerald-300 bg-white px-3 py-2 text-sm font-bold text-stone-900"
+                className="w-full min-h-[44px] rounded-xl border border-border-strong bg-surface-1 px-3 py-2 text-sm font-bold font-mono-num text-ink-primary"
               />
             </div>
           )}
@@ -335,16 +335,16 @@ export default function ToppingModal({
                 const grpSel = selectedMods[grp.id] || {}
                 return (
                   <div key={grp.id} className="space-y-1.5">
-                    <label className="flex items-center justify-between text-xs font-bold uppercase text-gray-700">
+                    <label className="flex items-center justify-between text-xs font-bold uppercase text-ink-secondary">
                       <span>
-                        🎛️ {grp.tenGroup}{' '}
+                        {grp.tenGroup}{' '}
                         {grp.batBuoc && (
-                          <span className="ml-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px]">
+                          <span className="ml-1 px-1.5 py-0.5 rounded bg-status-danger-bg text-status-danger text-[10px]">
                             BẮT BUỘC
                           </span>
                         )}
                       </span>
-                      <span className="text-[11px] font-normal text-gray-500 normal-case">
+                      <span className="text-[11px] font-normal text-ink-muted normal-case">
                         {grp.loai === 'SINGLE' ? 'Chọn 1' : `Tối đa ${grp.chonToiDa}`}
                         {grp.soLuongMienPhi > 0 ? ` • Miễn phí ${grp.soLuongMienPhi} đầu` : ''}
                       </span>
@@ -360,10 +360,10 @@ export default function ToppingModal({
                             key={opt.id}
                             className={`min-h-11 px-2.5 py-2 rounded-xl text-xs font-bold border text-left transition flex flex-col justify-between ${
                               isOut
-                                ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed line-through'
+                                ? 'bg-surface-3 text-ink-muted border-border-subtle cursor-not-allowed line-through'
                                 : active
-                                ? 'bg-amber-700 text-white border-amber-700 shadow-sm'
-                                : 'bg-stone-50 text-gray-700 border-gray-200 hover:bg-amber-50'
+                                ? 'bg-accent text-accent-text border-accent shadow-sm'
+                                : 'bg-surface-2 text-ink-primary border-border-subtle hover:bg-surface-3'
                             }`}
                           >
                             <button
@@ -374,11 +374,11 @@ export default function ToppingModal({
                             >
                               <div className="truncate">{opt.tenOption}</div>
                               {Number(opt.giaCongThem) > 0 && (
-                                <div className={`text-[10px] ${active ? 'text-amber-200' : 'text-amber-700'}`}>
+                                <div className={`text-[10px] font-mono-num ${active ? 'opacity-90' : 'text-accent'}`}>
                                   +{formatVND(opt.giaCongThem)}
                                 </div>
                               )}
-                              {isOut && <div className="text-[9px] text-red-600 font-extrabold no-underline">HẾT (86)</div>}
+                              {isOut && <div className="text-[9px] text-status-danger font-extrabold no-underline">HẾT (86)</div>}
                             </button>
                             {!isOut && maxQty > 1 && active && (
                               <div className="mt-1.5 flex items-center justify-between gap-1 bg-black/15 rounded-lg px-1.5 py-0.5">
@@ -392,7 +392,7 @@ export default function ToppingModal({
                                 >
                                   −
                                 </button>
-                                <span className="text-xs font-extrabold">×{qty}</span>
+                                <span className="text-xs font-extrabold font-mono-num">×{qty}</span>
                                 <button
                                   type="button"
                                   disabled={qty >= maxQty}
@@ -418,8 +418,8 @@ export default function ToppingModal({
             <>
               {/* Fallback Mức Đá */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold uppercase text-gray-600">
-                  🧊 Mức đá <span className="text-gray-400 font-normal">(Mặc định 100%)</span>
+                <label className="block text-xs font-bold uppercase text-ink-secondary">
+                  Mức đá <span className="text-ink-muted font-normal">(Mặc định 100%)</span>
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {ICE_OPTIONS.map((opt) => (
@@ -429,8 +429,8 @@ export default function ToppingModal({
                       onClick={() => setIceLevel(opt)}
                       className={`min-h-11 px-2 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         iceLevel === opt
-                          ? 'bg-sky-700 text-white border-sky-700 shadow-sm'
-                          : 'bg-sky-50/50 text-gray-700 border-gray-200 hover:bg-sky-50'
+                          ? 'bg-accent text-accent-text border-accent shadow-sm'
+                          : 'bg-surface-2 text-ink-primary border-border-subtle hover:bg-surface-3'
                       }`}
                     >
                       {opt}
@@ -441,8 +441,8 @@ export default function ToppingModal({
 
               {/* Fallback Mức Đường */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold uppercase text-gray-600">
-                  🍯 Mức đường <span className="text-gray-400 font-normal">(Mặc định 100%)</span>
+                <label className="block text-xs font-bold uppercase text-ink-secondary">
+                  Mức đường <span className="text-ink-muted font-normal">(Mặc định 100%)</span>
                 </label>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   {SUGAR_OPTIONS.map((opt) => (
@@ -452,8 +452,8 @@ export default function ToppingModal({
                       onClick={() => setSugarLevel(opt)}
                       className={`min-h-11 px-2 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         sugarLevel === opt
-                          ? 'bg-amber-700 text-white border-amber-700 shadow-sm'
-                          : 'bg-amber-50/40 text-gray-700 border-gray-200 hover:bg-amber-50'
+                          ? 'bg-accent text-accent-text border-accent shadow-sm'
+                          : 'bg-surface-2 text-ink-primary border-border-subtle hover:bg-surface-3'
                       }`}
                     >
                       {opt.replace(' Đường', '')}
@@ -466,11 +466,11 @@ export default function ToppingModal({
 
           {/* Danh sách Topping (Topping-per-Cup + Giá bậc thang + Giới hạn tối đa/ly) */}
           <div className="space-y-2">
-            <label className="block text-xs font-bold uppercase text-gray-600">
-              🧋 Topping kèm theo (định lượng trên mỗi ly)
+            <label className="block text-xs font-bold uppercase text-ink-secondary">
+              Topping kèm theo (định lượng trên mỗi ly)
             </label>
             {availableToppings.length === 0 ? (
-              <p className="text-xs text-gray-400 italic">Không có topping đang kinh doanh</p>
+              <p className="text-xs text-ink-muted italic">Không có topping đang kinh doanh</p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
                 {availableToppings.map((tp) => {
@@ -483,24 +483,24 @@ export default function ToppingModal({
                       onClick={() => toggleTopping(tp)}
                       className={`p-2.5 min-h-12 rounded-xl border flex items-center justify-between transition ${
                         isOut
-                          ? 'border-gray-200 bg-gray-100 opacity-55 cursor-not-allowed'
+                          ? 'border-border-subtle bg-surface-3 opacity-55 cursor-not-allowed'
                           : qty > 0
-                          ? 'border-amber-600 bg-amber-50/80 cursor-pointer'
-                          : 'border-gray-200 hover:bg-gray-50 cursor-pointer'
+                          ? 'border-accent bg-accent-soft cursor-pointer'
+                          : 'border-border-subtle bg-surface-2 hover:bg-surface-3 cursor-pointer'
                       }`}
                     >
                       <div className="text-xs">
-                        <p className="font-bold text-gray-800">
+                        <p className="font-bold text-ink-primary">
                           {tp.tenTopping}{' '}
                           {isOut && (
-                            <span className="ml-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-extrabold">
+                            <span className="ml-1 px-1.5 py-0.5 rounded bg-status-danger-bg text-status-danger text-[10px] font-extrabold">
                               TẠM HẾT
                             </span>
                           )}
                         </p>
-                        <p className="text-amber-700 font-semibold">
+                        <p className="text-accent font-semibold font-mono-num">
                           +{formatVND(tp.giaTopping)}{' '}
-                          <span className="text-[10px] text-gray-400 font-normal">(tối đa {maxPerCup}/ly)</span>
+                          <span className="text-[10px] text-ink-muted font-normal">(tối đa {maxPerCup}/ly)</span>
                         </p>
                       </div>
                       {qty > 0 && (
@@ -508,16 +508,16 @@ export default function ToppingModal({
                           <button
                             type="button"
                             onClick={() => changeToppingQty(tp, -1)}
-                            className="w-9 h-9 rounded-lg bg-white border font-bold text-sm cursor-pointer"
+                            className="w-11 h-11 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold text-sm cursor-pointer"
                           >
                             -
                           </button>
-                          <span className="text-xs font-bold w-5 text-center">{qty}</span>
+                          <span className="text-xs font-bold font-mono-num w-5 text-center text-ink-primary">{qty}</span>
                           <button
                             type="button"
                             disabled={qty >= maxPerCup}
                             onClick={() => changeToppingQty(tp, 1)}
-                            className="w-9 h-9 rounded-lg bg-amber-700 disabled:bg-gray-300 text-white font-bold text-sm cursor-pointer"
+                            className="w-11 h-11 rounded-lg bg-accent disabled:opacity-40 text-accent-text font-bold text-sm cursor-pointer"
                           >
                             +
                           </button>
@@ -537,41 +537,41 @@ export default function ToppingModal({
               onClick={() => setIsTakeaway((v) => !v)}
               className={`min-h-11 px-3 py-2 rounded-xl border text-xs font-extrabold cursor-pointer transition ${
                 isTakeaway
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-indigo-50 text-indigo-900 border-indigo-200'
+                  ? 'bg-accent text-accent-text border-accent'
+                  : 'bg-surface-2 hover:bg-surface-3 text-ink-primary border-border-subtle'
               }`}
             >
-              {isTakeaway ? '🛍️ ĐÓNG GÓI MANG VỀ' : '🪑 Uống tại quán'}
+              {isTakeaway ? 'ĐÓNG GÓI MANG VỀ' : 'Uống tại quán'}
             </button>
             <button
               type="button"
               onClick={() => setHoldCourse2((v) => !v)}
               className={`min-h-11 px-3 py-2 rounded-xl border text-xs font-extrabold cursor-pointer transition ${
                 holdCourse2
-                  ? 'bg-orange-600 text-white border-orange-600'
-                  : 'bg-orange-50 text-orange-900 border-orange-200'
+                  ? 'bg-status-warning text-white border-status-warning'
+                  : 'bg-surface-2 hover:bg-surface-3 text-ink-primary border-border-subtle'
               }`}
             >
-              {holdCourse2 ? '⏸️ Course 2 (Chờ báo bếp)' : '🔥 Ra ngay (Course 1)'}
+              {holdCourse2 ? 'Course 2 (Chờ báo bếp)' : 'Ra ngay (Course 1)'}
             </button>
           </div>
 
           {/* Số lượng ly */}
-          <div className="flex items-center justify-between bg-stone-100 p-3 rounded-xl">
-            <span className="text-xs font-bold uppercase text-gray-700">Số lượng ly:</span>
+          <div className="flex items-center justify-between bg-surface-2 border border-border-subtle p-3 rounded-xl">
+            <span className="text-xs font-bold uppercase text-ink-secondary">Số lượng ly:</span>
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setSoLuong((q) => Math.max(1, q - 1))}
-                className="w-12 h-12 rounded-xl bg-white border border-gray-300 font-extrabold text-lg cursor-pointer"
+                className="w-12 h-12 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-extrabold text-lg cursor-pointer"
               >
                 -
               </button>
-              <span className="w-8 text-center font-extrabold text-lg">{soLuong}</span>
+              <span className="w-8 text-center font-extrabold font-mono-num text-lg text-ink-primary">{soLuong}</span>
               <button
                 type="button"
                 onClick={() => setSoLuong((q) => q + 1)}
-                className="w-12 h-12 rounded-xl bg-amber-700 text-white font-extrabold text-lg cursor-pointer"
+                className="w-12 h-12 rounded-xl bg-accent text-accent-text font-extrabold text-lg cursor-pointer"
               >
                 +
               </button>
@@ -590,7 +590,7 @@ export default function ToppingModal({
                       prev.includes(note) ? prev : prev ? `${prev}, ${note}` : note
                     )
                   }
-                  className="px-3 py-1.5 text-xs bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 text-xs bg-surface-2 hover:bg-surface-3 border border-border-subtle text-ink-primary rounded-lg font-medium cursor-pointer transition-colors"
                 >
                   + {note}
                 </button>
@@ -601,13 +601,13 @@ export default function ToppingModal({
               value={ghiChuThem}
               onChange={(e) => setGhiChuThem(e.target.value)}
               placeholder="Ghi chú riêng thêm (VD: ít bọt, ly giấy...)"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-xs outline-none focus:ring-2 focus:ring-amber-600"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-border-strong bg-surface-1 text-ink-primary text-xs outline-none focus:border-accent"
             />
           </div>
 
           {missingRequiredGroup && (
-            <p className="text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-              ⚠️ Vui lòng chọn đầy đủ tùy chọn bắt buộc cho nhóm "{missingRequiredGroup}"!
+            <p className="text-xs font-bold text-status-danger bg-status-danger-bg border border-border-strong rounded-xl px-3 py-2">
+              Vui lòng chọn đầy đủ tùy chọn bắt buộc cho nhóm "{missingRequiredGroup}"!
             </p>
           )}
 
@@ -615,14 +615,14 @@ export default function ToppingModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-12 rounded-xl border border-gray-300 font-bold text-xs text-gray-700 cursor-pointer"
+              className="flex-1 min-h-12 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong font-bold text-xs text-ink-primary cursor-pointer transition-colors"
             >
               Đóng (ESC)
             </button>
             <button
               type="submit"
               disabled={Boolean(missingRequiredGroup)}
-              className="flex-2 min-h-12 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 disabled:bg-gray-300 text-white font-extrabold text-sm shadow-md cursor-pointer"
+              className="flex-2 min-h-12 px-4 rounded-xl btn btn-primary font-extrabold text-sm font-mono-num"
             >
               {initialCartItem ? 'Lưu tùy chỉnh' : 'Thêm vào giỏ'} • {formatVND(lineTotal)}
             </button>

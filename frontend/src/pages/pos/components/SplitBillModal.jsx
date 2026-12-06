@@ -54,57 +54,66 @@ const SplitBillModal = memo(function SplitBillModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between">
-          <h3 className="font-extrabold text-base text-purple-900">
-            ✂️ Tách / Chia Hóa Đơn #{activeInvoice.maHoaDon}
+      <div className="bg-surface-1 text-ink-primary border border-border-subtle rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+          <h3 className="font-display font-semibold text-lg text-ink-primary flex items-center gap-2">
+            <svg className="w-5 h-5 text-accent shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+            </svg>
+            <span>Tách / Chia Hóa Đơn <span className="font-mono-num">#{activeInvoice.maHoaDon}</span></span>
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] rounded-full bg-gray-100 font-bold cursor-pointer"
+            className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle text-ink-primary font-semibold text-xs cursor-pointer transition-colors"
           >
             ✕ [ESC]
           </button>
         </div>
 
         {/* 3 kiểu tách bill chuẩn F&B */}
-        <div className="grid grid-cols-3 gap-1.5 bg-gray-100 p-1 rounded-xl text-xs font-bold">
+        <div className="grid grid-cols-3 gap-1.5 bg-surface-2 border border-border-subtle p-1 rounded-xl text-xs font-bold">
           <button
             type="button"
             onClick={() => setTab('BY_ITEM')}
-            className={`py-2 px-2 rounded-lg cursor-pointer transition ${
-              tab === 'BY_ITEM' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-700 hover:bg-white'
+            className={`min-h-[44px] py-2 px-2 rounded-lg cursor-pointer transition ${
+              tab === 'BY_ITEM'
+                ? 'bg-accent text-accent-text shadow-xs'
+                : 'text-ink-secondary hover:bg-surface-1 hover:text-ink-primary'
             }`}
           >
-            ✂️ Theo món
+            Theo món
           </button>
           <button
             type="button"
             onClick={() => setTab('SPLIT_EQUAL')}
-            className={`py-2 px-2 rounded-lg cursor-pointer transition ${
-              tab === 'SPLIT_EQUAL' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-700 hover:bg-white'
+            className={`min-h-[44px] py-2 px-2 rounded-lg cursor-pointer transition ${
+              tab === 'SPLIT_EQUAL'
+                ? 'bg-accent text-accent-text shadow-xs'
+                : 'text-ink-secondary hover:bg-surface-1 hover:text-ink-primary'
             }`}
           >
-            ➗ Chia đều N
+            Chia đều N
           </button>
           <button
             type="button"
             onClick={() => setTab('SPLIT_AMOUNT')}
-            className={`py-2 px-2 rounded-lg cursor-pointer transition ${
-              tab === 'SPLIT_AMOUNT' ? 'bg-purple-600 text-white shadow-xs' : 'text-gray-700 hover:bg-white'
+            className={`min-h-[44px] py-2 px-2 rounded-lg cursor-pointer transition ${
+              tab === 'SPLIT_AMOUNT'
+                ? 'bg-accent text-accent-text shadow-xs'
+                : 'text-ink-secondary hover:bg-surface-1 hover:text-ink-primary'
             }`}
           >
-            💵 Số tiền tùy ý
+            Số tiền tùy ý
           </button>
         </div>
 
         {tab === 'BY_ITEM' && (
           <form onSubmit={onConfirm} className="space-y-3 text-xs">
-            <p className="text-gray-500">
+            <p className="text-ink-secondary">
               Chọn món và số lượng ly muốn tách (giữ nguyên định lượng topping/ly, không làm hỏng báo cáo kho):
             </p>
-            <div className="max-h-56 overflow-y-auto divide-y border rounded-xl p-2">
+            <div className="max-h-56 overflow-y-auto divide-y divide-border-subtle border border-border-subtle bg-surface-2 rounded-xl p-2">
               {(activeInvoice.danhSachMon || [])
                 .filter((m) => !m.daHuy && m.trangThaiPhaChe !== 'DaHuy')
                 .map((m) => {
@@ -115,11 +124,11 @@ const SplitBillModal = memo(function SplitBillModal({
                   return (
                     <div
                       key={m.maCTHD}
-                      className={`flex items-center justify-between gap-2 py-2 px-1.5 rounded-lg ${
-                        checked ? 'bg-purple-50/80' : 'hover:bg-gray-50'
+                      className={`flex items-center justify-between gap-2 py-2 px-1.5 rounded-lg transition-colors ${
+                        checked ? 'bg-accent-soft' : 'hover:bg-surface-3'
                       }`}
                     >
-                      <label className="flex items-center gap-2 font-semibold text-gray-800 cursor-pointer flex-1 min-w-0">
+                      <label className="flex items-center gap-2 font-semibold text-ink-primary cursor-pointer flex-1 min-w-0 min-h-[44px]">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -131,16 +140,16 @@ const SplitBillModal = memo(function SplitBillModal({
                               return next
                             })
                           }
-                          className="w-5 h-5 accent-purple-600 shrink-0"
+                          className="w-5 h-5 accent-[var(--accent-primary)] shrink-0"
                         />
                         <span className="truncate">
-                          {m.tenMon} ({m.kichThuoc}) <b className="text-purple-800">x{maxQty}</b>
+                          {m.tenMon} ({m.kichThuoc}) <b className="text-accent font-mono-num">x{maxQty}</b>
                         </span>
                       </label>
 
                       <div className="flex items-center gap-2 shrink-0">
                         {checked && maxQty > 1 && (
-                          <div className="inline-flex items-center border border-purple-300 bg-white rounded-lg overflow-hidden">
+                          <div className="inline-flex items-center border border-border-strong bg-surface-1 rounded-lg overflow-hidden">
                             <button
                               type="button"
                               onClick={() =>
@@ -149,11 +158,11 @@ const SplitBillModal = memo(function SplitBillModal({
                                   [m.maCTHD]: Math.max(1, selectedQty - 1),
                                 }))
                               }
-                              className="px-2.5 py-1 font-extrabold text-purple-800 hover:bg-purple-100 cursor-pointer"
+                              className="min-w-[36px] min-h-[36px] px-2.5 py-1 font-extrabold text-ink-primary hover:bg-surface-3 cursor-pointer"
                             >
                               −
                             </button>
-                            <span className="px-2 py-1 font-extrabold text-purple-950">
+                            <span className="px-2 py-1 font-extrabold font-mono-num text-ink-primary">
                               {selectedQty}/{maxQty} ly
                             </span>
                             <button
@@ -164,13 +173,13 @@ const SplitBillModal = memo(function SplitBillModal({
                                   [m.maCTHD]: Math.min(maxQty, selectedQty + 1),
                                 }))
                               }
-                              className="px-2.5 py-1 font-extrabold text-purple-800 hover:bg-purple-100 cursor-pointer"
+                              className="min-w-[36px] min-h-[36px] px-2.5 py-1 font-extrabold text-ink-primary hover:bg-surface-3 cursor-pointer"
                             >
                               +
                             </button>
                           </div>
                         )}
-                        <span className="font-bold text-gray-700">
+                        <span className="font-bold font-mono-num text-ink-primary">
                           {checked && selectedQty < maxQty
                             ? formatVND(unitAmount * selectedQty)
                             : formatVND(m.thanhTien)}
@@ -182,29 +191,29 @@ const SplitBillModal = memo(function SplitBillModal({
             </div>
 
             <div>
-              <label className="block font-bold text-gray-600 mb-1">Chuyển các món đã chọn sang:</label>
+              <label className="block font-bold text-ink-secondary mb-1">Chuyển các món đã chọn sang:</label>
               <select
                 value={splitDestTable}
                 onChange={(e) => onChangeSplitDestTable(e.target.value)}
-                className="w-full min-h-[48px] px-3 border rounded-xl bg-white font-semibold"
+                className="w-full min-h-[48px] px-3 border border-border-strong rounded-xl bg-surface-1 text-ink-primary font-semibold"
               >
-                <option value="">🛍️ Đơn tách thanh toán ngay (Mang đi / Quầy)</option>
-                <optgroup label="🪑 Bàn trống — Mở hóa đơn mới">
+                <option value="">Đơn tách thanh toán ngay (Mang đi / Quầy)</option>
+                <optgroup label="Bàn trống — Mở hóa đơn mới">
                   {tables
                     .filter((b) => Number(b.trangThai) !== 2)
                     .map((b) => (
                       <option key={b.maBan} value={b.maBan}>
-                        🪑 {b.tenBan} ({b.khuVuc})
+                        {b.tenBan} ({b.khuVuc})
                       </option>
                     ))}
                 </optgroup>
                 {tables.some((b) => Number(b.trangThai) === 2 && b.maBan !== activeInvoice.maBan) && (
-                  <optgroup label="🍻 Bàn đang có khách — Chuyển ghép món sang bàn này">
+                  <optgroup label="Bàn đang có khách — Chuyển ghép món sang bàn này">
                     {tables
                       .filter((b) => Number(b.trangThai) === 2 && b.maBan !== activeInvoice.maBan)
                       .map((b) => (
                         <option key={b.maBan} value={b.maBan}>
-                          🍻 {b.tenBan} ({b.khuVuc}) — Đang có khách ({formatVND(b.tongTamTinh || 0)})
+                          {b.tenBan} ({b.khuVuc}) — Đang có khách ({formatVND(b.tongTamTinh || 0)})
                         </option>
                       ))}
                   </optgroup>
@@ -216,16 +225,16 @@ const SplitBillModal = memo(function SplitBillModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 min-h-[48px] border rounded-xl font-bold cursor-pointer"
+                className="flex-1 min-h-[48px] bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl font-bold cursor-pointer transition-colors"
               >
                 Hủy [ESC]
               </button>
               <button
                 type="submit"
                 disabled={splitSubmitting || totalSelectedCups === 0}
-                className="flex-1 min-h-[48px] bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-extrabold cursor-pointer disabled:bg-gray-300"
+                className="flex-1 min-h-[48px] btn btn-primary rounded-xl font-extrabold"
               >
-                {splitSubmitting ? 'Đang xử lý...' : `✂️ Xác nhận tách (${totalSelectedCups} ly)`}
+                {splitSubmitting ? 'Đang xử lý...' : `Xác nhận tách (${totalSelectedCups} ly)`}
               </button>
             </div>
           </form>
@@ -233,20 +242,22 @@ const SplitBillModal = memo(function SplitBillModal({
 
         {tab === 'SPLIT_EQUAL' && (
           <div className="space-y-3 text-xs">
-            <p className="text-gray-600">
-              Còn phải thu: <b className="text-purple-900 text-sm">{formatVND(conLai)}</b> • Chia tròn bội số 1.000đ,
+            <p className="text-ink-secondary">
+              Còn phải thu: <b className="text-accent font-mono-num text-sm">{formatVND(conLai)}</b> • Chia tròn bội số 1.000đ,
               không tách/vỡ dòng món (bảo toàn 100% kho & báo cáo).
             </p>
-            <div className="flex items-center justify-between bg-purple-50 p-3 rounded-xl border border-purple-200">
-              <span className="font-bold text-purple-900">Số người chia:</span>
+            <div className="flex items-center justify-between bg-surface-2 p-3 rounded-xl border border-border-subtle">
+              <span className="font-bold text-ink-primary">Số người chia:</span>
               <div className="flex items-center gap-2">
                 {[2, 3, 4, 5, 6].map((n) => (
                   <button
                     key={n}
                     type="button"
                     onClick={() => setSoNguoi(n)}
-                    className={`w-10 h-10 rounded-xl font-extrabold cursor-pointer ${
-                      soNguoi === n ? 'bg-purple-600 text-white' : 'bg-white border border-purple-300 text-purple-900'
+                    className={`min-w-[44px] min-h-[44px] rounded-xl font-extrabold font-mono-num cursor-pointer transition-colors ${
+                      soNguoi === n
+                        ? 'bg-accent text-accent-text'
+                        : 'bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary'
                     }`}
                   >
                     {n}
@@ -254,12 +265,12 @@ const SplitBillModal = memo(function SplitBillModal({
                 ))}
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-stone-50 border space-y-1.5">
-              <p className="font-bold text-gray-700">Dự kiến chia ({soNguoi} phần):</p>
+            <div className="p-3 rounded-xl bg-surface-2 border border-border-subtle space-y-1.5">
+              <p className="font-bold text-ink-secondary">Dự kiến chia ({soNguoi} phần):</p>
               {equalPreview.map((amt, i) => (
-                <div key={i} className="flex justify-between font-semibold">
+                <div key={i} className="flex justify-between font-semibold text-ink-primary">
                   <span>Phần {i + 1}/{soNguoi}</span>
-                  <span className="text-purple-800 font-extrabold">{formatVND(amt)}</span>
+                  <span className="text-accent font-extrabold font-mono-num">{formatVND(amt)}</span>
                 </div>
               ))}
             </div>
@@ -267,7 +278,7 @@ const SplitBillModal = memo(function SplitBillModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 min-h-[48px] border rounded-xl font-bold cursor-pointer"
+                className="flex-1 min-h-[48px] bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl font-bold cursor-pointer transition-colors"
               >
                 Hủy
               </button>
@@ -275,9 +286,9 @@ const SplitBillModal = memo(function SplitBillModal({
                 type="button"
                 disabled={splitSubmitting || conLai <= 0 || !onConfirmSplitEqual}
                 onClick={() => onConfirmSplitEqual?.(soNguoi)}
-                className="flex-1 min-h-[48px] bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-extrabold cursor-pointer disabled:bg-gray-300"
+                className="flex-1 min-h-[48px] btn btn-primary rounded-xl font-extrabold"
               >
-                {splitSubmitting ? 'Đang chia...' : `➗ Xác nhận chia ${soNguoi} phần`}
+                {splitSubmitting ? 'Đang chia...' : `Xác nhận chia ${soNguoi} phần`}
               </button>
             </div>
           </div>
@@ -286,11 +297,11 @@ const SplitBillModal = memo(function SplitBillModal({
         {tab === 'SPLIT_AMOUNT' && (
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-gray-600">
-                Tổng cần chia: <b className="text-purple-900">{formatVND(conLai)}</b>
+              <span className="text-ink-secondary">
+                Tổng cần chia: <b className="text-ink-primary font-mono-num">{formatVND(conLai)}</b>
               </span>
-              <span className={`font-extrabold ${customDiff === 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                {customDiff === 0 ? '✅ Khớp tuyệt đối' : `Chênh: ${formatVND(customDiff)}`}
+              <span className={`font-extrabold font-mono-num ${customDiff === 0 ? 'text-status-success' : 'text-status-danger'}`}>
+                {customDiff === 0 ? 'Khớp tuyệt đối' : `Chênh: ${formatVND(customDiff)}`}
               </span>
             </div>
             <div className="space-y-2 max-h-52 overflow-y-auto">
@@ -304,7 +315,7 @@ const SplitBillModal = memo(function SplitBillModal({
                         prev.map((x, i) => (i === idx ? { ...x, nhan: e.target.value } : x))
                       )
                     }
-                    className="w-28 px-2.5 py-2 border rounded-xl font-semibold"
+                    className="w-28 min-h-[44px] px-2.5 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-xl font-semibold"
                     placeholder={`Phần ${idx + 1}`}
                   />
                   <input
@@ -317,14 +328,14 @@ const SplitBillModal = memo(function SplitBillModal({
                         prev.map((x, i) => (i === idx ? { ...x, soTien: e.target.value } : x))
                       )
                     }
-                    className="flex-1 px-3 py-2 border rounded-xl font-extrabold"
+                    className="flex-1 min-h-[44px] px-3 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-xl font-extrabold font-mono-num"
                     placeholder="Nhập số tiền..."
                   />
                   {customShares.length > 2 && (
                     <button
                       type="button"
                       onClick={() => setCustomShares((prev) => prev.filter((_, i) => i !== idx))}
-                      className="px-2.5 py-2 rounded-xl bg-red-50 text-red-600 font-bold cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] px-2.5 py-2 rounded-xl bg-status-danger-bg text-status-danger font-bold cursor-pointer"
                     >
                       ✕
                     </button>
@@ -340,7 +351,7 @@ const SplitBillModal = memo(function SplitBillModal({
                   { nhan: `Khách ${prev.length + 1}`, soTien: customDiff > 0 ? String(customDiff) : '' },
                 ])
               }
-              className="w-full py-2 rounded-xl bg-stone-100 hover:bg-stone-200 font-bold text-stone-700 cursor-pointer"
+              className="w-full min-h-[44px] py-2 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle font-bold text-ink-primary cursor-pointer transition-colors"
             >
               + Thêm phần chia
             </button>
@@ -348,7 +359,7 @@ const SplitBillModal = memo(function SplitBillModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 min-h-[48px] border rounded-xl font-bold cursor-pointer"
+                className="flex-1 min-h-[48px] bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl font-bold cursor-pointer transition-colors"
               >
                 Hủy
               </button>
@@ -360,9 +371,9 @@ const SplitBillModal = memo(function SplitBillModal({
                     customShares.map((s) => ({ nhan: s.nhan, soTien: Math.round(Number(s.soTien || 0)) }))
                   )
                 }
-                className="flex-1 min-h-[48px] bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-extrabold cursor-pointer disabled:bg-gray-300"
+                className="flex-1 min-h-[48px] btn btn-primary rounded-xl font-extrabold"
               >
-                {splitSubmitting ? 'Đang tạo...' : '💵 Lưu bảng chia tiền'}
+                {splitSubmitting ? 'Đang tạo...' : 'Lưu bảng chia tiền'}
               </button>
             </div>
           </div>

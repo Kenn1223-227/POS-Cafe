@@ -9,12 +9,12 @@ import { formatVND, formatDateTime, getTodayISO } from '../../utils/format'
 import { useAuthStore } from '../../store/authStore'
 
 const TABS = [
-  { id: 'branches', label: '🏢 Đa chi nhánh & Nhượng quyền' },
-  { id: 'omnichannel', label: '📱 QR Order & Sàn Giao Hàng' },
-  { id: 'crm', label: '👑 CRM Phân hạng, Ví & Zalo ZNS' },
-  { id: 'horizontal', label: '🎱 Tính giờ & Lô bánh Bakery 19h' },
-  { id: 'chain_ops', label: '💼 Bảng giá đa kênh, Đối soát & B2B' },
-  { id: 'ai', label: '🤖 AI Dự báo Kho (60 ngày) & Upsell' },
+  { id: 'branches', label: 'Đa chi nhánh & Nhượng quyền' },
+  { id: 'omnichannel', label: 'QR Order & Sàn Giao Hàng' },
+  { id: 'crm', label: 'CRM Phân hạng, Ví & Zalo ZNS' },
+  { id: 'horizontal', label: 'Tính giờ & Lô bánh Bakery 19h' },
+  { id: 'chain_ops', label: 'Bảng giá đa kênh, Đối soát & B2B' },
+  { id: 'ai', label: 'AI Dự báo Kho (60 ngày) & Upsell' },
 ]
 
 export default function HeSinhThai() {
@@ -427,22 +427,22 @@ export default function HeSinhThai() {
 
   return (
     <div className="space-y-5">
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-gray-800">
-            🚀 Hệ Sinh Thái Mở Rộng & Tăng Trưởng (Phân hệ 8)
+          <h1 className="font-display text-2xl font-bold text-ink-primary tracking-tight">
+            Hệ Sinh Thái Mở Rộng &amp; Tăng Trưởng (Phân hệ 8)
           </h1>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Đa chi nhánh & Nhượng quyền • QR Order Anti-Spam 3 lớp • CRM Phân hạng/Zalo ZNS • Grab/Shopee/Be • Bida/Bakery • AI Dự báo 60 ngày
+          <p className="text-xs text-ink-secondary mt-0.5">
+            Đa chi nhánh &amp; Nhượng quyền • QR Order Anti-Spam 3 lớp • CRM Phân hạng/Zalo ZNS • Grab/Shopee/Be • Bida/Bakery • AI Dự báo 60 ngày
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadTabData(activeTab)}
           disabled={loading}
-          className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-900 text-white text-xs font-bold cursor-pointer"
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-bold cursor-pointer"
         >
-          {loading ? 'Đang tải...' : '↻ Làm mới'}
+          {loading ? 'Đang tải...' : 'Làm mới'}
         </button>
       </div>
 
@@ -453,10 +453,10 @@ export default function HeSinhThai() {
             key={t.id}
             type="button"
             onClick={() => setActiveTab(t.id)}
-            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
               activeTab === t.id
-                ? 'bg-amber-700 text-white shadow'
-                : 'bg-white border border-gray-200 text-gray-700 hover:bg-stone-50'
+                ? 'bg-accent text-accent-text'
+                : 'bg-surface-2 border border-border-subtle text-ink-secondary hover:bg-surface-3'
             }`}
           >
             {t.label}
@@ -469,34 +469,34 @@ export default function HeSinhThai() {
         <div className="space-y-5">
           {consolidated && (
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div className="bg-white p-4 rounded-2xl border-l-4 border-amber-600 shadow-xs">
-                <p className="text-[11px] font-bold text-gray-400 uppercase">Tổng Chi Nhánh</p>
-                <p className="text-xl font-black text-gray-900 mt-1">{consolidated.tongSoChiNhanh} cơ sở</p>
+              <div className="bg-surface-2 p-4 rounded-2xl border border-border-subtle border-l-4 border-l-accent">
+                <p className="text-[11px] font-bold text-ink-muted uppercase">Tổng Chi Nhánh</p>
+                <p className="text-xl font-black text-ink-primary mt-1 font-mono-num">{consolidated.tongSoChiNhanh} cơ sở</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border-l-4 border-emerald-600 shadow-xs">
-                <p className="text-[11px] font-bold text-gray-400 uppercase">Doanh Thu Gộp Chuỗi</p>
-                <p className="text-xl font-black text-emerald-700 mt-1">{formatVND(consolidated.tongDoanhThuChuoi)}</p>
+              <div className="bg-surface-2 p-4 rounded-2xl border border-border-subtle border-l-4 border-l-status-success">
+                <p className="text-[11px] font-bold text-ink-muted uppercase">Doanh Thu Gộp Chuỗi</p>
+                <p className="text-xl font-black text-status-success mt-1 font-mono-num">{formatVND(consolidated.tongDoanhThuChuoi)}</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border-l-4 border-blue-600 shadow-xs">
-                <p className="text-[11px] font-bold text-gray-400 uppercase">Tổng Số Đơn</p>
-                <p className="text-xl font-black text-blue-700 mt-1">{consolidated.tongSoDon} đơn</p>
+              <div className="bg-surface-2 p-4 rounded-2xl border border-border-subtle border-l-4 border-l-border-strong">
+                <p className="text-[11px] font-bold text-ink-muted uppercase">Tổng Số Đơn</p>
+                <p className="text-xl font-black text-ink-primary mt-1 font-mono-num">{consolidated.tongSoDon} đơn</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border-l-4 border-purple-600 shadow-xs">
-                <p className="text-[11px] font-bold text-gray-400 uppercase">Phí Nhượng Quyền Tự Động</p>
-                <p className="text-xl font-black text-purple-700 mt-1">{formatVND(consolidated.tongPhiNhuongQuyen)}</p>
+              <div className="bg-surface-2 p-4 rounded-2xl border border-border-subtle border-l-4 border-l-status-warning">
+                <p className="text-[11px] font-bold text-ink-muted uppercase">Phí Nhượng Quyền Tự Động</p>
+                <p className="text-xl font-black text-accent mt-1 font-mono-num">{formatVND(consolidated.tongPhiNhuongQuyen)}</p>
               </div>
             </div>
           )}
 
           {/* Báo cáo hợp nhất + Tạo chi nhánh */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-gray-200 space-y-3">
-              <h3 className="font-extrabold text-sm text-gray-800">
-                🏢 Phân cấp Brand/HQ → Chi nhánh → Quầy Terminal & Phí Nhượng quyền
+            <div className="lg:col-span-7 bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+              <h3 className="font-display font-bold text-base text-ink-primary">
+                Phân cấp Brand/HQ → Chi nhánh → Quầy Terminal &amp; Phí Nhượng quyền
               </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-gray-50 text-gray-600 uppercase text-[10px]">
+                  <thead className="bg-surface-3 text-ink-secondary uppercase text-[10px]">
                     <tr>
                       <th className="p-2">Chi nhánh</th>
                       <th className="p-2">Vùng giá</th>
@@ -505,27 +505,27 @@ export default function HeSinhThai() {
                       <th className="p-2 text-right">Phí bản quyền</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-border-subtle">
                     {(consolidated?.branches || branches).map((b) => (
-                      <tr key={b.branchId} className="hover:bg-gray-50">
-                        <td className="p-2 font-bold text-gray-800">
+                      <tr key={b.branchId} className="hover:bg-surface-3/60">
+                        <td className="p-2 font-bold text-ink-primary">
                           {b.tenChiNhanh}
                           {b.laKhoTong && (
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-accent-soft text-accent-soft-text text-[9px] font-extrabold">
                               KHO TỔNG
                             </span>
                           )}
                         </td>
                         <td className="p-2">
-                          <span className="px-2 py-0.5 rounded-full bg-stone-100 font-bold text-[10px]">
+                          <span className="px-2 py-0.5 rounded-full bg-surface-1 border border-border-subtle text-ink-secondary font-bold text-[10px]">
                             {b.khuVucGia}
                           </span>
                         </td>
-                        <td className="p-2 text-right font-bold text-emerald-700">
+                        <td className="p-2 text-right font-bold text-status-success font-mono-num">
                           {formatVND(b.doanhThuThuan || 0)}
                         </td>
-                        <td className="p-2 text-right">{b.tyLePhiNhuongQuyen || 0}%</td>
-                        <td className="p-2 text-right font-black text-purple-700">
+                        <td className="p-2 text-right font-mono-num text-ink-secondary">{b.tyLePhiNhuongQuyen || 0}%</td>
+                        <td className="p-2 text-right font-black text-accent font-mono-num">
                           {formatVND(b.phiNhuongQuyen || 0)}
                         </td>
                       </tr>
@@ -535,22 +535,22 @@ export default function HeSinhThai() {
               </div>
             </div>
 
-            <form onSubmit={handleCreateBranch} className="lg:col-span-5 bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
-              <h3 className="font-extrabold text-sm text-gray-800">➕ Mở Chi nhánh Mới trong Chuỗi</h3>
+            <form onSubmit={handleCreateBranch} className="lg:col-span-5 bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3 text-xs">
+              <h3 className="font-display font-bold text-base text-ink-primary">Mở Chi nhánh Mới trong Chuỗi</h3>
               <div className="grid grid-cols-2 gap-2">
                 <input
                   required
                   value={newBranch.maChiNhanh}
                   onChange={(e) => setNewBranch({ ...newBranch, maChiNhanh: e.target.value })}
                   placeholder="Mã CN (VD: CN02)"
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 />
                 <input
                   required
                   value={newBranch.khuVucGia}
                   onChange={(e) => setNewBranch({ ...newBranch, khuVucGia: e.target.value })}
                   placeholder="Vùng giá (HCM / DA_NANG)"
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 />
               </div>
               <input
@@ -558,7 +558,7 @@ export default function HeSinhThai() {
                 value={newBranch.tenChiNhanh}
                 onChange={(e) => setNewBranch({ ...newBranch, tenChiNhanh: e.target.value })}
                 placeholder="Tên chi nhánh (VD: Cơ sở 2 - Quận 1)"
-                className="w-full px-3 py-2 border rounded-xl"
+                className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
               />
               <div className="grid grid-cols-2 gap-2 items-center">
                 <input
@@ -569,13 +569,14 @@ export default function HeSinhThai() {
                   value={newBranch.tyLePhiNhuongQuyen}
                   onChange={(e) => setNewBranch({ ...newBranch, tyLePhiNhuongQuyen: e.target.value })}
                   placeholder="% Phí nhượng quyền"
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num outline-none focus:border-accent"
                 />
-                <label className="flex items-center gap-2 font-semibold text-gray-700">
+                <label className="flex items-center gap-2 font-semibold text-ink-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newBranch.laKhoTong}
                     onChange={(e) => setNewBranch({ ...newBranch, laKhoTong: e.target.checked })}
+                    className="accent-accent"
                   />
                   Đặt làm Kho Tổng
                 </label>
@@ -583,30 +584,30 @@ export default function HeSinhThai() {
               <button
                 type="submit"
                 disabled={Boolean(busyAction)}
-                className="w-full py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn btn-primary w-full text-xs font-extrabold"
               >
-                {busyAction === 'branch:create' ? 'Đang khởi tạo...' : '🏢 Khởi tạo Chi nhánh & Quầy POS'}
+                {busyAction === 'branch:create' ? 'Đang khởi tạo...' : 'Khởi tạo Chi nhánh & Quầy POS'}
               </button>
             </form>
           </div>
 
           {/* Đẩy Menu theo Vùng giá & Điều chuyển Kho nội bộ */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
-              <h3 className="font-extrabold text-sm text-gray-800">
-                🎯 Menu Tập Trung — Đẩy Giá Theo Vùng (VD: Đà Nẵng 39k / TP.HCM 45k)
+            <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3 text-xs">
+              <h3 className="font-display font-bold text-base text-ink-primary">
+                Menu Tập Trung — Đẩy Giá Theo Vùng (VD: Đà Nẵng 39k / TP.HCM 45k)
               </h3>
               <form onSubmit={handlePushZonePrice} className="grid grid-cols-2 gap-2">
                 <input
                   value={zonePush.khuVucGia}
                   onChange={(e) => setZonePush({ ...zonePush, khuVucGia: e.target.value })}
                   placeholder="Vùng giá (DA_NANG / HCM)"
-                  className="px-3 py-2 border rounded-xl font-bold"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold outline-none focus:border-accent"
                 />
                 <select
                   value={zonePush.maMon}
                   onChange={(e) => setZonePush({ ...zonePush, maMon: e.target.value })}
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 >
                   <option value="">-- Chọn món --</option>
                   {menu.map((m) => (
@@ -616,7 +617,7 @@ export default function HeSinhThai() {
                 <select
                   value={zonePush.kichThuoc}
                   onChange={(e) => setZonePush({ ...zonePush, kichThuoc: e.target.value })}
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 >
                   <option value="S">Size S</option>
                   <option value="M">Size M</option>
@@ -628,39 +629,39 @@ export default function HeSinhThai() {
                   value={zonePush.giaBan}
                   onChange={(e) => setZonePush({ ...zonePush, giaBan: e.target.value })}
                   placeholder="Giá vùng (VNĐ)"
-                  className="px-3 py-2 border rounded-xl font-bold"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold font-mono-num outline-none focus:border-accent"
                 />
                 <button
                   type="submit"
                   disabled={Boolean(busyAction)}
-                  className="col-span-2 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="btn btn-primary col-span-2 text-xs font-extrabold"
                 >
-                  {busyAction === 'branch:zonePrice' ? 'Đang đẩy giá...' : `🚀 Đẩy giá đồng loạt xuống toàn bộ chi nhánh vùng ${zonePush.khuVucGia}`}
+                  {busyAction === 'branch:zonePrice' ? 'Đang đẩy giá...' : `Đẩy giá đồng loạt xuống toàn bộ chi nhánh vùng ${zonePush.khuVucGia}`}
                 </button>
               </form>
               {regionalPrices.length > 0 && (
-                <div className="max-h-40 overflow-y-auto divide-y border-t pt-2">
+                <div className="max-h-40 overflow-y-auto divide-y divide-border-subtle border-t border-border-subtle pt-2">
                   {regionalPrices.map((p) => (
                     <div key={p.id} className="py-1.5 flex justify-between">
-                      <span>
-                        <b className="text-sky-800">[{p.khuVucGia}]</b> {p.tenMon} ({p.kichThuoc})
+                      <span className="text-ink-primary">
+                        <b className="text-accent">[{p.khuVucGia}]</b> {p.tenMon} ({p.kichThuoc})
                       </span>
-                      <b className="text-amber-800">{formatVND(p.giaBan)}</b>
+                      <b className="text-ink-primary font-mono-num">{formatVND(p.giaBan)}</b>
                     </div>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3 text-xs">
-              <h3 className="font-extrabold text-sm text-gray-800">
-                🚚 Kho Tổng & Điều Chuyển Nội Bộ Giữa Các Chi Nhánh
+            <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3 text-xs">
+              <h3 className="font-display font-bold text-base text-ink-primary">
+                Kho Tổng &amp; Điều Chuyển Nội Bộ Giữa Các Chi Nhánh
               </h3>
               <form onSubmit={handleCreateTransfer} className="grid grid-cols-2 gap-2">
                 <select
                   value={transferForm.tuBranchId}
                   onChange={(e) => setTransferForm({ ...transferForm, tuBranchId: e.target.value })}
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 >
                   <option value="">-- Từ Kho / Chi nhánh --</option>
                   {branches.map((b) => (
@@ -670,7 +671,7 @@ export default function HeSinhThai() {
                 <select
                   value={transferForm.denBranchId}
                   onChange={(e) => setTransferForm({ ...transferForm, denBranchId: e.target.value })}
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 >
                   <option value="">-- Đến Chi nhánh --</option>
                   {branches.map((b) => (
@@ -680,7 +681,7 @@ export default function HeSinhThai() {
                 <select
                   value={transferForm.maNL}
                   onChange={(e) => setTransferForm({ ...transferForm, maNL: e.target.value })}
-                  className="px-3 py-2 border rounded-xl"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
                 >
                   <option value="">-- Nguyên liệu (VD: Hạt Cà phê) --</option>
                   {ingredients.map((nl) => (
@@ -695,17 +696,17 @@ export default function HeSinhThai() {
                   value={transferForm.soLuong}
                   onChange={(e) => setTransferForm({ ...transferForm, soLuong: e.target.value })}
                   placeholder="Số lượng điều chuyển"
-                  className="px-3 py-2 border rounded-xl font-bold"
+                  className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold font-mono-num outline-none focus:border-accent"
                 />
                 <button
                   type="submit"
                   disabled={Boolean(busyAction)}
-                  className="col-span-2 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="btn btn-primary col-span-2 text-xs font-extrabold"
                 >
-                  {busyAction === 'branch:transfer' ? 'Đang tạo phiếu...' : '📦 Tạo Phiếu Điều Chuyển Kho'}
+                  {busyAction === 'branch:transfer' ? 'Đang tạo phiếu...' : 'Tạo Phiếu Điều Chuyển Kho'}
                 </button>
               </form>
-              <div className="max-h-56 overflow-y-auto divide-y border-t pt-2 space-y-2">
+              <div className="max-h-56 overflow-y-auto divide-y divide-border-subtle border-t border-border-subtle pt-2 space-y-2">
                 {transfers.map((tr) => {
                   const canAct = tr.trangThai === 'PENDING' || tr.trangThai === 'IN_TRANSIT'
                   const recvPayload = (tr.chiTiet || []).map((c) => {
@@ -722,10 +723,10 @@ export default function HeSinhThai() {
                     <div key={tr.maPhieu} className="pt-2 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="font-bold">
-                            #{tr.maPhieu}: {tr.tenTuChiNhanh} → {tr.tenDenChiNhanh}
+                          <p className="font-bold text-ink-primary">
+                            <span className="font-mono-num">#{tr.maPhieu}</span>: {tr.tenTuChiNhanh} → {tr.tenDenChiNhanh}
                           </p>
-                          <p className="text-[11px] text-gray-500">
+                          <p className="text-[11px] text-ink-secondary">
                             {tr.chiTiet.map((c) => `${c.tenNL} (${c.soLuong} ${c.donViTinh})`).join(', ')}
                           </p>
                         </div>
@@ -742,9 +743,9 @@ export default function HeSinhThai() {
                                   // Interceptor
                                 }
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer"
+                              className="min-h-[44px] px-3 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer"
                             >
-                              🚚 Xuất chuyển
+                              Xuất chuyển
                             </button>
                           )}
                           {canAct ? (
@@ -761,12 +762,12 @@ export default function HeSinhThai() {
                                   // Interceptor
                                 }
                               }}
-                              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                              className="min-h-[44px] px-3 py-1.5 rounded-lg bg-status-success-bg hover:bg-surface-3 border border-status-success/40 text-status-success font-bold cursor-pointer"
                             >
-                              ✓ Xác nhận nhận kho
+                              Xác nhận nhận kho
                             </button>
                           ) : (
-                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                            <span className="px-2 py-0.5 rounded bg-status-success-bg text-status-success font-bold text-[10px]">
                               {tr.trangThai === 'COMPLETED' ? 'HOÀN TẤT' : tr.trangThai}
                             </span>
                           )}
@@ -778,8 +779,8 @@ export default function HeSinhThai() {
                             const key = `${tr.maPhieu}:${c.maNL}`
                             const val = transferReceiveMap[key] ?? String(c.soLuong)
                             return (
-                              <label key={key} className="inline-flex items-center gap-1 text-[11px] bg-stone-50 border rounded-lg px-2 py-0.5">
-                                <span className="text-gray-600">Thực nhận {c.tenNL}:</span>
+                              <label key={key} className="inline-flex items-center gap-1 text-[11px] bg-surface-1 border border-border-subtle rounded-lg px-2 py-0.5">
+                                <span className="text-ink-secondary">Thực nhận {c.tenNL}:</span>
                                 <input
                                   type="number"
                                   min={0}
@@ -791,9 +792,9 @@ export default function HeSinhThai() {
                                     const clamped = e.target.value === '' ? '' : String(Math.min(Number(c.soLuong), Math.max(0, Number.isFinite(num) ? num : 0)))
                                     setTransferReceiveMap((prev) => ({ ...prev, [key]: clamped }))
                                   }}
-                                  className="w-20 px-1.5 py-0.5 border rounded font-bold bg-white"
+                                  className="w-20 px-1.5 py-0.5 border border-border-strong rounded font-bold font-mono-num bg-surface-2 text-ink-primary"
                                 />
-                                <span className="text-gray-400">/ {c.soLuong}</span>
+                                <span className="text-ink-muted font-mono-num">/ {c.soLuong}</span>
                               </label>
                             )
                           })}
@@ -811,25 +812,25 @@ export default function HeSinhThai() {
       {/* ================= TAB 2: QR ORDER & AGGREGATOR HUB ================= */}
       {activeTab === 'omnichannel' && (
         <div className="space-y-5">
-          <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3">
-            <h3 className="font-extrabold text-sm text-gray-800">
-              🛡️ Quản trị QR Order Tại Bàn — Chống Phá Hoại 3 Lớp (/m/:tenantSlug/:tableToken)
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+            <h3 className="font-display font-bold text-base text-ink-primary">
+              Quản trị QR Order Tại Bàn — Chống Phá Hoại 3 Lớp (/m/:tenantSlug/:tableToken)
             </h3>
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-ink-secondary">
               Lớp 1: Bàn phải mở hoặc duyệt 1 chạm trên POS • Lớp 2: Mã QR tự xoay sau mỗi lượt thanh toán • Lớp 3: Tùy chọn bắt buộc thanh toán VietQR trước.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {tables.map((b) => {
                 const linkInfo = qrLinksMap[b.maBan]
                 return (
-                  <div key={b.maBan} className="p-3.5 rounded-2xl border bg-stone-50 space-y-2 text-xs">
+                  <div key={b.maBan} className="p-3.5 rounded-2xl border border-border-subtle bg-surface-1 space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-black text-gray-900">🪑 {b.tenBan} ({b.khuVuc})</span>
-                      <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white border">
+                      <span className="font-black text-ink-primary">{b.tenBan} ({b.khuVuc})</span>
+                      <span className="font-mono-num text-[10px] px-2 py-0.5 rounded bg-surface-2 border border-border-subtle text-ink-secondary">
                         {linkInfo?.qrToken || b.qrToken || 'Chưa tạo'}
                       </span>
                     </div>
-                    <div className="flex flex-wrap gap-2 text-[11px]">
+                    <div className="flex flex-wrap gap-2 text-[11px] text-ink-secondary">
                       <label className="flex items-center gap-1 cursor-pointer">
                         <input
                           type="checkbox"
@@ -840,6 +841,7 @@ export default function HeSinhThai() {
                               qrYeuCauMoBan: e.target.checked,
                             })
                           }
+                          className="accent-accent"
                         />
                         Yêu cầu mở bàn/duyệt POS
                       </label>
@@ -853,6 +855,7 @@ export default function HeSinhThai() {
                               qrBatBuocVietQR: e.target.checked,
                             })
                           }
+                          className="accent-accent"
                         />
                         Bắt buộc VietQR trước
                       </label>
@@ -861,16 +864,16 @@ export default function HeSinhThai() {
                       <button
                         type="button"
                         onClick={() => handleUpdateTableQr(b.maBan, { rotateToken: true })}
-                        className="flex-1 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                        className="flex-1 min-h-[44px] py-1.5 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer"
                       >
-                        🔄 Xoay & Lấy link QR
+                        Xoay &amp; Lấy link QR
                       </button>
                       {linkInfo?.qrPath && (
                         <a
                           href={linkInfo.qrPath}
                           target="_blank"
                           rel="noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-stone-800 text-white font-bold"
+                          className="min-h-[44px] px-3 py-1.5 rounded-xl bg-accent text-accent-text font-bold inline-flex items-center"
                         >
                           Mở ↗
                         </a>
@@ -882,15 +885,15 @@ export default function HeSinhThai() {
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-gray-200 space-y-3">
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-extrabold text-sm text-gray-800">
-                🛵 Aggregator Hub — Doanh thu &amp; Chiết khấu Sàn Giao Đồ Ăn{' '}
-                <span className="ml-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase">
+              <h3 className="font-display font-bold text-base text-ink-primary">
+                Aggregator Hub — Doanh thu &amp; Chiết khấu Sàn Giao Đồ Ăn{' '}
+                <span className="ml-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent-soft-text text-[10px] font-extrabold uppercase">
                   Beta / Demo Simulator
                 </span>
               </h3>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {['GRABFOOD', 'SHOPEEFOOD', 'BEFOOD'].map((pf) => (
                   <button
                     key={pf}
@@ -900,7 +903,7 @@ export default function HeSinhThai() {
                       toast.success(res.message)
                       await loadTabData('omnichannel')
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                    className="min-h-[44px] px-3 py-1.5 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-bold cursor-pointer"
                   >
                     + Test đơn {pf}
                   </button>
@@ -909,11 +912,13 @@ export default function HeSinhThai() {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {aggData.summary.map((s) => (
-                <div key={s.nenTang} className="p-4 rounded-2xl bg-stone-50 border text-xs space-y-1">
-                  <p className="font-black text-sm text-gray-900">{s.nenTang}</p>
-                  <p>Số đơn: <b>{s.soDon}</b> • Tổng tiền hàng: <b>{formatVND(s.tongTienHang)}</b></p>
-                  <p className="text-red-600">Chiết khấu sàn: -{formatVND(s.tongPhiSan)}</p>
-                  <p className="text-emerald-700 font-black text-sm">Thực nhận: {formatVND(s.doanhThuThucNhan)}</p>
+                <div key={s.nenTang} className="p-4 rounded-2xl bg-surface-1 border border-border-subtle text-xs space-y-1">
+                  <p className="font-black text-sm text-ink-primary">{s.nenTang}</p>
+                  <p className="text-ink-secondary">
+                    Số đơn: <b className="font-mono-num text-ink-primary">{s.soDon}</b> • Tổng tiền hàng: <b className="font-mono-num text-ink-primary">{formatVND(s.tongTienHang)}</b>
+                  </p>
+                  <p className="text-status-danger font-mono-num">Chiết khấu sàn: -{formatVND(s.tongPhiSan)}</p>
+                  <p className="text-status-success font-black text-sm font-mono-num">Thực nhận: {formatVND(s.doanhThuThucNhan)}</p>
                 </div>
               ))}
             </div>
@@ -926,32 +931,32 @@ export default function HeSinhThai() {
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             {crmData.tierSummary.map((t) => (
-              <div key={t.code} className="bg-white p-4 rounded-2xl border shadow-xs text-xs">
-                <p className="font-black text-gray-800">{t.label} (Cashback {t.cashbackPct}%)</p>
-                <p className="text-xl font-black text-amber-700 mt-1">{t.count} khách</p>
-                <p className="text-[10px] text-gray-500">Mốc chi tiêu: {formatVND(t.minSpend)}</p>
+              <div key={t.code} className="bg-surface-2 p-4 rounded-2xl border border-border-subtle text-xs">
+                <p className="font-black text-ink-primary">{t.label} (<span className="font-mono-num">Cashback {t.cashbackPct}%</span>)</p>
+                <p className="text-xl font-black text-accent mt-1 font-mono-num">{t.count} khách</p>
+                <p className="text-[10px] text-ink-muted font-mono-num">Mốc chi tiêu: {formatVND(t.minSpend)}</p>
               </div>
             ))}
-            <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-xs">
-              <p className="font-black text-emerald-900">Tổng Số Dư Ví Khách</p>
-              <p className="text-xl font-black text-emerald-700 mt-1">{formatVND(crmData.tongSoDuVi || 0)}</p>
+            <div className="bg-status-success-bg p-4 rounded-2xl border border-status-success/40 text-xs">
+              <p className="font-black text-ink-primary">Tổng Số Dư Ví Khách</p>
+              <p className="text-xl font-black text-status-success mt-1 font-mono-num">{formatVND(crmData.tongSoDuVi || 0)}</p>
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={handleTriggerBirthday}
-                className="mt-2 px-3 py-1 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="mt-2 min-h-[44px] px-3 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                🎂 Gửi ZNS Sinh nhật
+                Gửi ZNS Sinh nhật
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border space-y-3">
-              <h3 className="font-extrabold text-sm text-gray-800">👑 Danh sách Thành viên &amp; Ví Trả Trước</h3>
+            <div className="lg:col-span-7 bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+              <h3 className="font-display font-bold text-base text-ink-primary">Danh sách Thành viên &amp; Ví Trả Trước</h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-gray-50 text-[10px] uppercase text-gray-600">
+                  <thead className="bg-surface-3 text-[10px] uppercase text-ink-secondary">
                     <tr>
                       <th className="p-2">Khách hàng</th>
                       <th className="p-2">Hạng</th>
@@ -961,22 +966,22 @@ export default function HeSinhThai() {
                       <th className="p-2"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-border-subtle">
                     {crmData.customers.map((c) => (
-                      <tr key={c.maKH} className="hover:bg-gray-50">
+                      <tr key={c.maKH} className="hover:bg-surface-3/60">
                         <td className="p-2">
-                          <p className="font-bold text-gray-900">{c.tenKH}</p>
-                          <p className="text-[11px] text-gray-500">{c.soDienThoai}</p>
+                          <p className="font-bold text-ink-primary">{c.tenKH}</p>
+                          <p className="text-[11px] text-ink-muted font-mono-num">{c.soDienThoai}</p>
                         </td>
-                        <td className="p-2 font-extrabold text-amber-800">{c.tenHang}</td>
-                        <td className="p-2 text-right">{formatVND(c.tongChiTieu)}</td>
-                        <td className="p-2 text-right font-bold">⭐ {c.diemTichLuy}</td>
-                        <td className="p-2 text-right font-black text-emerald-700">{formatVND(c.soDuVi)}</td>
+                        <td className="p-2 font-extrabold text-accent">{c.tenHang}</td>
+                        <td className="p-2 text-right font-mono-num text-ink-primary">{formatVND(c.tongChiTieu)}</td>
+                        <td className="p-2 text-right font-bold font-mono-num text-ink-primary">{c.diemTichLuy}</td>
+                        <td className="p-2 text-right font-black text-status-success font-mono-num">{formatVND(c.soDuVi)}</td>
                         <td className="p-2 text-right">
                           <button
                             type="button"
                             onClick={() => setTopupTarget(c)}
-                            className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold cursor-pointer"
+                            className="min-h-[44px] px-3 py-1 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer"
                           >
                             + Nạp ví
                           </button>
@@ -988,11 +993,11 @@ export default function HeSinhThai() {
               </div>
             </div>
 
-            <div className="lg:col-span-5 bg-white p-5 rounded-2xl border space-y-3">
+            <div className="lg:col-span-5 bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="font-extrabold text-sm text-gray-800">
-                  💬 Hàng đợi Zalo ZNS Worker{' '}
-                  <span className="ml-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">
+                <h3 className="font-display font-bold text-base text-ink-primary">
+                  Hàng đợi Zalo ZNS Worker{' '}
+                  <span className="ml-1 px-2 py-0.5 rounded-full bg-status-success-bg text-status-success text-[10px] font-extrabold uppercase">
                     Outbox Worker ({znsProviderMode}) • NĐ 13/2023
                   </span>
                 </h3>
@@ -1000,25 +1005,25 @@ export default function HeSinhThai() {
                   type="button"
                   disabled={Boolean(busyAction)}
                   onClick={handleRunZnsWorker}
-                  className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="btn btn-primary px-3 text-[11px] font-bold"
                 >
-                  ▶ Chạy Worker
+                  Chạy Worker
                 </button>
               </div>
               <div className="space-y-2 max-h-80 overflow-y-auto text-xs">
                 {znsOutbox.length === 0 ? (
-                  <p className="text-gray-400 text-center py-6">
+                  <p className="text-ink-muted text-center py-6">
                     Tin nhắn cảm ơn sau mua hàng, thăng hạng &amp; sinh nhật (tuân thủ đồng thuận NĐ 13/2023) sẽ xuất hiện tại đây!
                   </p>
                 ) : (
                   znsOutbox.map((z) => (
-                    <div key={z.id} className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1">
-                      <div className="flex justify-between font-bold text-sky-950">
-                        <span>[{z.purpose || z.loaiTin}] {z.phone || z.soDienThoai}</span>
-                        <span className="text-[10px] text-sky-700">{z.status || z.trangThai}</span>
+                    <div key={z.id} className="p-3 rounded-xl bg-surface-1 border border-border-subtle space-y-1">
+                      <div className="flex justify-between font-bold text-ink-primary">
+                        <span className="font-mono-num">[{z.purpose || z.loaiTin}] {z.phone || z.soDienThoai}</span>
+                        <span className="text-[10px] text-accent">{z.status || z.trangThai}</span>
                       </div>
-                      <p className="text-[11px] text-gray-700">{z.noiDung?.tinNhan}</p>
-                      <p className="text-[10px] text-gray-400">{formatDateTime(z.thoiGianTao)}</p>
+                      <p className="text-[11px] text-ink-secondary">{z.noiDung?.tinNhan}</p>
+                      <p className="text-[10px] text-ink-muted font-mono-num">{formatDateTime(z.thoiGianTao)}</p>
                     </div>
                   ))
                 )}
@@ -1027,9 +1032,9 @@ export default function HeSinhThai() {
           </div>
 
           {topupTarget && (
-            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-              <form onSubmit={handleWalletTopup} className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 text-xs shadow-2xl">
-                <h3 className="font-black text-base text-gray-900">💰 Nạp Ví Trả Trước — {topupTarget.tenKH}</h3>
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+              <form onSubmit={handleWalletTopup} className="bg-surface-2 text-ink-primary border border-border-subtle rounded-2xl max-w-sm w-full p-5 space-y-3 text-xs">
+                <h3 className="font-display font-bold text-base text-ink-primary">Nạp Ví Trả Trước — {topupTarget.tenKH}</h3>
                 <input
                   type="number"
                   min={10000}
@@ -1037,16 +1042,16 @@ export default function HeSinhThai() {
                   step={10000}
                   value={topupAmount}
                   onChange={(e) => setTopupAmount(e.target.value)}
-                  className="w-full px-3 py-2.5 border rounded-xl font-black text-sm"
+                  className="w-full px-3 py-2.5 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-black text-sm font-mono-num outline-none focus:border-accent"
                 />
                 <select
                   value={topupPaymentMethod}
                   onChange={(e) => setTopupPaymentMethod(e.target.value)}
-                  className="w-full px-3 py-2 border rounded-xl bg-white font-bold"
+                  className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold outline-none focus:border-accent"
                 >
-                  <option value="TIEN_MAT">💵 Tiền mặt (ghi nhận vào sổ quỹ ca)</option>
-                  <option value="CHUYEN_KHOAN">📱 Chuyển khoản</option>
-                  <option value="THE">💳 Quẹt thẻ</option>
+                  <option value="TIEN_MAT">Tiền mặt (ghi nhận vào sổ quỹ ca)</option>
+                  <option value="CHUYEN_KHOAN">Chuyển khoản</option>
+                  <option value="THE">Quẹt thẻ</option>
                 </select>
                 {!isManager && (
                   <input
@@ -1055,7 +1060,7 @@ export default function HeSinhThai() {
                     value={topupManagerPin}
                     onChange={(e) => setTopupManagerPin(e.target.value)}
                     placeholder="Mã PIN Quản lý (4–6 số) *"
-                    className="w-full px-3 py-2 border border-rose-300 rounded-xl font-mono text-sm"
+                    className="w-full px-3 py-2 bg-surface-1 border border-status-danger rounded-xl font-mono text-sm text-ink-primary outline-none focus:border-accent"
                   />
                 )}
                 <div className="flex gap-2">
@@ -1065,14 +1070,14 @@ export default function HeSinhThai() {
                       setTopupTarget(null)
                       setTopupManagerPin('')
                     }}
-                    className="flex-1 py-2 border rounded-xl font-bold"
+                    className="flex-1 min-h-[44px] py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl font-bold cursor-pointer"
                   >
                     Hủy
                   </button>
                   <button
                     type="submit"
                     disabled={Boolean(busyAction)}
-                    className="flex-1 py-2 bg-emerald-600 text-white rounded-xl font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="btn btn-primary flex-1 text-xs font-extrabold"
                   >
                     {busyAction === 'crm:walletTopup' ? 'Đang nạp...' : 'Xác nhận nạp'}
                   </button>
@@ -1086,15 +1091,15 @@ export default function HeSinhThai() {
       {/* ================= TAB 4: HORIZONTAL F&B (BAKERY 19H & TIME BILLING) ================= */}
       {activeTab === 'horizontal' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="bg-white p-5 rounded-2xl border space-y-3 text-xs">
-            <h3 className="font-extrabold text-sm text-gray-800">
-              🥐 Quản lý Lô Bánh Trong Ngày — Tự động Giảm 50% sau 19h
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3 text-xs">
+            <h3 className="font-display font-bold text-base text-ink-primary">
+              Quản lý Lô Bánh Trong Ngày — Tự động Giảm 50% sau 19h
             </h3>
             <form onSubmit={handleCreateBakeryBatch} className="grid grid-cols-2 gap-2">
               <select
                 value={newBatch.maMon}
                 onChange={(e) => setNewBatch({ ...newBatch, maMon: e.target.value })}
-                className="col-span-2 px-3 py-2 border rounded-xl"
+                className="col-span-2 px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
               >
                 <option value="">-- Chọn món bánh --</option>
                 {menu.map((m) => (
@@ -1107,7 +1112,7 @@ export default function HeSinhThai() {
                 value={newBatch.soLuongSanXuat}
                 onChange={(e) => setNewBatch({ ...newBatch, soLuongSanXuat: e.target.value })}
                 placeholder="SL nướng hôm nay"
-                className="px-3 py-2 border rounded-xl"
+                className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num outline-none focus:border-accent"
               />
               <div className="flex gap-1.5">
                 <input
@@ -1117,7 +1122,7 @@ export default function HeSinhThai() {
                   value={newBatch.gioGiamGia}
                   onChange={(e) => setNewBatch({ ...newBatch, gioGiamGia: e.target.value })}
                   placeholder="Giờ giảm (19)"
-                  className="w-1/2 px-2 py-2 border rounded-xl"
+                  className="w-1/2 px-2 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num outline-none focus:border-accent"
                 />
                 <input
                   type="number"
@@ -1126,33 +1131,33 @@ export default function HeSinhThai() {
                   value={newBatch.phanTramGiam}
                   onChange={(e) => setNewBatch({ ...newBatch, phanTramGiam: e.target.value })}
                   placeholder="% giảm (50)"
-                  className="w-1/2 px-2 py-2 border rounded-xl"
+                  className="w-1/2 px-2 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num outline-none focus:border-accent"
                 />
               </div>
               <button
                 type="submit"
                 disabled={Boolean(busyAction)}
-                className="col-span-2 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn btn-primary col-span-2 text-xs font-extrabold"
               >
-                {busyAction === 'bakery:create' ? 'Đang tạo lô...' : '➕ Nhập Lô Bánh Hôm Nay'}
+                {busyAction === 'bakery:create' ? 'Đang tạo lô...' : 'Nhập Lô Bánh Hôm Nay'}
               </button>
             </form>
 
-            <div className="space-y-2 pt-2 border-t">
+            <div className="space-y-2 pt-2 border-t border-border-subtle">
               {bakeryBatches.map((b) => (
-                <div key={b.maLo} className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex justify-between items-center">
+                <div key={b.maLo} className="p-3 rounded-xl bg-surface-1 border border-border-subtle flex justify-between items-center">
                   <div>
-                    <p className="font-black text-gray-900">{b.tenMon}</p>
-                    <p className="text-[11px] text-gray-600">
-                      Còn <b>{b.soLuongConLai}/{b.soLuongSanXuat}</b> • Tự giảm <b>{b.phanTramGiam || 50}%</b> sau <b>{b.gioGiamGia}h</b>
+                    <p className="font-black text-ink-primary">{b.tenMon}</p>
+                    <p className="text-[11px] text-ink-secondary">
+                      Còn <b className="font-mono-num">{b.soLuongConLai}/{b.soLuongSanXuat}</b> • Tự giảm <b className="font-mono-num">{b.phanTramGiam || 50}%</b> sau <b className="font-mono-num">{b.gioGiamGia}h</b>
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className={`font-black ${b.dangGiamGia ? 'text-red-600' : 'text-gray-800'}`}>
+                    <p className={`font-black font-mono-num ${b.dangGiamGia ? 'text-status-danger' : 'text-ink-primary'}`}>
                       {formatVND(b.giaHienTai)}
                     </p>
                     {b.dangGiamGia && (
-                      <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-black">
+                      <span className="px-1.5 py-0.5 rounded bg-status-danger text-accent-text text-[9px] font-black">
                         ĐANG FLASH SALE
                       </span>
                     )}
@@ -1162,26 +1167,26 @@ export default function HeSinhThai() {
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border space-y-3 text-xs">
-            <h3 className="font-extrabold text-sm text-gray-800">
-              🎱 Phiên Tính Giờ Theo Khung Giờ (Bida / Boardgame / Co-working)
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3 text-xs">
+            <h3 className="font-display font-bold text-base text-ink-primary">
+              Phiên Tính Giờ Theo Khung Giờ (Bida / Boardgame / Co-working)
             </h3>
-            <p className="text-gray-500">
-              Thu ngân có thể bấm giờ trực tiếp từ nút <b>🌐 QR/Sàn/Giờ</b> trên màn hình POS. Hệ thống tự cộng phụ thu khung giờ cao điểm (18h–23h) vào hóa đơn bàn!
+            <p className="text-ink-secondary">
+              Thu ngân có thể bấm giờ trực tiếp từ nút <b>QR/Sàn/Giờ</b> trên màn hình POS. Hệ thống tự cộng phụ thu khung giờ cao điểm (18h–23h) vào hóa đơn bàn!
             </p>
             <div className="space-y-2">
               {timeSessions.length === 0 ? (
-                <p className="text-gray-400 text-center py-8">Chưa có phiên tính giờ nào.</p>
+                <p className="text-ink-muted text-center py-8">Chưa có phiên tính giờ nào.</p>
               ) : (
                 timeSessions.map((s) => (
-                  <div key={s.maPhien} className="p-3 rounded-xl border bg-indigo-50/50 flex justify-between items-center">
+                  <div key={s.maPhien} className="p-3 rounded-xl border border-border-subtle bg-surface-1 flex justify-between items-center">
                     <div>
-                      <p className="font-black text-indigo-950">{s.tenBan} • {s.tenDichVu}</p>
-                      <p className="text-[11px] text-gray-600">
-                        {s.soPhutSuDung} phút • {formatVND(s.donGiaTheoGio)}/h • Trạng thái: <b>{s.trangThai}</b>
+                      <p className="font-black text-ink-primary">{s.tenBan} • {s.tenDichVu}</p>
+                      <p className="text-[11px] text-ink-secondary">
+                        <span className="font-mono-num">{s.soPhutSuDung}</span> phút • <span className="font-mono-num">{formatVND(s.donGiaTheoGio)}</span>/h • Trạng thái: <b>{s.trangThai}</b>
                       </p>
                     </div>
-                    <span className="text-sm font-black text-indigo-700">{formatVND(s.tongTienGio)}</span>
+                    <span className="text-sm font-black text-accent font-mono-num">{formatVND(s.tongTienGio)}</span>
                   </div>
                 ))
               )}
@@ -1194,28 +1199,28 @@ export default function HeSinhThai() {
       {activeTab === 'chain_ops' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Price Books */}
-          <div className="bg-white p-5 rounded-2xl border space-y-3">
-            <h3 className="font-extrabold text-sm text-gray-800">🏷️ Bảng Giá Đa Kênh (Price Books)</h3>
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+            <h3 className="font-display font-bold text-base text-ink-primary">Bảng Giá Đa Kênh (Price Books)</h3>
             <form onSubmit={handleCreatePriceBook} className="space-y-2 text-xs">
               <input
                 required
                 value={pbForm.code}
                 onChange={(e) => setPbForm({ ...pbForm, code: e.target.value })}
                 placeholder="Mã bảng giá (VD: GRAB_Q1)"
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary outline-none focus:border-accent"
               />
               <input
                 required
                 value={pbForm.name}
                 onChange={(e) => setPbForm({ ...pbForm, name: e.target.value })}
                 placeholder="Tên bảng giá"
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary outline-none focus:border-accent"
               />
               <div className="flex gap-2">
                 <select
                   value={pbForm.channel}
                   onChange={(e) => setPbForm({ ...pbForm, channel: e.target.value })}
-                  className="flex-1 px-3 py-2 rounded-xl border border-gray-300"
+                  className="flex-1 px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary outline-none focus:border-accent"
                 >
                   <option value="GRABFOOD">GRABFOOD</option>
                   <option value="SHOPEEFOOD">SHOPEEFOOD</option>
@@ -1229,38 +1234,38 @@ export default function HeSinhThai() {
                   value={pbForm.priority}
                   onChange={(e) => setPbForm({ ...pbForm, priority: e.target.value })}
                   placeholder="Ưu tiên"
-                  className="w-24 px-3 py-2 rounded-xl border border-gray-300"
+                  className="w-24 px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary font-mono-num outline-none focus:border-accent"
                 />
               </div>
               <button
                 type="submit"
                 disabled={Boolean(busyAction)}
-                className="w-full py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn btn-primary w-full text-xs font-bold"
               >
                 {busyAction === 'chain:priceBook' ? 'Đang tạo...' : '+ Tạo Price Book'}
               </button>
             </form>
             <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
               {priceBooks.map((pb) => (
-                <div key={pb.id} className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex justify-between">
+                <div key={pb.id} className="p-2.5 rounded-xl bg-surface-1 border border-border-subtle flex justify-between">
                   <div>
-                    <p className="font-bold text-amber-950">{pb.code} • {pb.name}</p>
-                    <p className="text-[10px] text-amber-700">{pb.channel} • Ưu tiên {pb.priority}</p>
+                    <p className="font-bold text-ink-primary">{pb.code} • {pb.name}</p>
+                    <p className="text-[10px] text-ink-secondary">{pb.channel} • Ưu tiên <span className="font-mono-num">{pb.priority}</span></p>
                   </div>
-                  <span className="text-[10px] font-bold text-amber-900">{(pb.items || []).length} món</span>
+                  <span className="text-[10px] font-bold text-accent font-mono-num">{(pb.items || []).length} món</span>
                 </div>
               ))}
             </div>
           </div>
 
           {/* Aggregator Settlements */}
-          <div className="bg-white p-5 rounded-2xl border space-y-3">
-            <h3 className="font-extrabold text-sm text-gray-800">🛵 Đối Soát Sàn Giao Đồ Ăn</h3>
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+            <h3 className="font-display font-bold text-base text-ink-primary">Đối Soát Sàn Giao Đồ Ăn</h3>
             <form onSubmit={handleCreateSettlement} className="space-y-2 text-xs">
               <select
                 value={settleForm.platform}
                 onChange={(e) => setSettleForm({ ...settleForm, platform: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary outline-none focus:border-accent"
               >
                 <option value="GRABFOOD">GRABFOOD</option>
                 <option value="SHOPEEFOOD">SHOPEEFOOD</option>
@@ -1274,7 +1279,7 @@ export default function HeSinhThai() {
                   value={settleForm.grossSales}
                   onChange={(e) => setSettleForm({ ...settleForm, grossSales: e.target.value })}
                   placeholder="Doanh thu gộp"
-                  className="px-3 py-2 rounded-xl border border-gray-300"
+                  className="px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary font-mono-num outline-none focus:border-accent"
                 />
                 <input
                   type="number"
@@ -1284,7 +1289,7 @@ export default function HeSinhThai() {
                   value={settleForm.commissionRatePct}
                   onChange={(e) => setSettleForm({ ...settleForm, commissionRatePct: e.target.value })}
                   placeholder="% Chiết khấu"
-                  className="px-3 py-2 rounded-xl border border-gray-300"
+                  className="px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary font-mono-num outline-none focus:border-accent"
                 />
               </div>
               <input
@@ -1293,26 +1298,26 @@ export default function HeSinhThai() {
                 value={settleForm.netReceived}
                 onChange={(e) => setSettleForm({ ...settleForm, netReceived: e.target.value })}
                 placeholder="Thực nhận từ sàn (VNĐ)"
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary font-mono-num outline-none focus:border-accent"
               />
               <button
                 type="submit"
                 disabled={Boolean(busyAction)}
-                className="w-full py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn btn-primary w-full text-xs font-bold"
               >
                 {busyAction === 'chain:settlement' ? 'Đang lưu...' : '+ Lưu kỳ đối soát'}
               </button>
             </form>
             <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
               {settlements.map((s) => (
-                <div key={s.id} className="p-2.5 rounded-xl bg-stone-50 border flex justify-between">
+                <div key={s.id} className="p-2.5 rounded-xl bg-surface-1 border border-border-subtle flex justify-between">
                   <div>
-                    <p className="font-bold text-gray-900">{s.platform} ({s.status})</p>
-                    <p className="text-[10px] text-gray-500">
+                    <p className="font-bold text-ink-primary">{s.platform} ({s.status})</p>
+                    <p className="text-[10px] text-ink-secondary font-mono-num">
                       Kỳ vọng: {formatVND(s.net_expected)} • Thực nhận: {formatVND(s.net_received)}
                     </p>
                   </div>
-                  <span className={`font-bold ${Number(s.variance_amount) === 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                  <span className={`font-bold font-mono-num ${Number(s.variance_amount) === 0 ? 'text-status-success' : 'text-status-danger'}`}>
                     {formatVND(s.variance_amount)}
                   </span>
                 </div>
@@ -1321,22 +1326,22 @@ export default function HeSinhThai() {
           </div>
 
           {/* House Accounts B2B */}
-          <div className="bg-white p-5 rounded-2xl border space-y-3">
-            <h3 className="font-extrabold text-sm text-gray-800">🏢 Công Nợ Doanh Nghiệp (B2B)</h3>
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+            <h3 className="font-display font-bold text-base text-ink-primary">Công Nợ Doanh Nghiệp (B2B)</h3>
             <form onSubmit={handleCreateHouseAccount} className="space-y-2 text-xs">
               <input
                 required
                 value={acctForm.accountCode}
                 onChange={(e) => setAcctForm({ ...acctForm, accountCode: e.target.value })}
                 placeholder="Mã KH B2B (VD: CORP01)"
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary outline-none focus:border-accent"
               />
               <input
                 required
                 value={acctForm.companyName}
                 onChange={(e) => setAcctForm({ ...acctForm, companyName: e.target.value })}
                 placeholder="Tên công ty / đối tác"
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary outline-none focus:border-accent"
               />
               <input
                 type="number"
@@ -1344,24 +1349,24 @@ export default function HeSinhThai() {
                 value={acctForm.creditLimit}
                 onChange={(e) => setAcctForm({ ...acctForm, creditLimit: e.target.value })}
                 placeholder="Hạn mức công nợ (VNĐ)"
-                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+                className="w-full px-3 py-2 rounded-xl bg-surface-1 border border-border-strong text-ink-primary font-mono-num outline-none focus:border-accent"
               />
               <button
                 type="submit"
                 disabled={Boolean(busyAction)}
-                className="w-full py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn btn-primary w-full text-xs font-bold"
               >
                 {busyAction === 'chain:houseAccount' ? 'Đang tạo...' : '+ Tạo tài khoản B2B'}
               </button>
             </form>
             <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
               {houseAccounts.map((a) => (
-                <div key={a.id} className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 flex justify-between">
+                <div key={a.id} className="p-2.5 rounded-xl bg-surface-1 border border-border-subtle flex justify-between">
                   <div>
-                    <p className="font-bold text-sky-950">{a.account_code} • {a.company_name}</p>
-                    <p className="text-[10px] text-sky-700">Hạn mức: {formatVND(a.credit_limit)}</p>
+                    <p className="font-bold text-ink-primary">{a.account_code} • {a.company_name}</p>
+                    <p className="text-[10px] text-ink-secondary font-mono-num">Hạn mức: {formatVND(a.credit_limit)}</p>
                   </div>
-                  <span className="font-black text-sky-900">Nợ: {formatVND(a.current_balance)}</span>
+                  <span className="font-black text-accent font-mono-num">Nợ: {formatVND(a.current_balance)}</span>
                 </div>
               ))}
             </div>
@@ -1373,25 +1378,25 @@ export default function HeSinhThai() {
       {activeTab === 'ai' && (
         <div className="space-y-5">
           {forecast && (
-            <div className="bg-white p-5 rounded-2xl border space-y-4">
+            <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-extrabold text-base text-gray-800">
-                    🤖 AI Demand Forecasting — Đề Xuất Nhập Kho Sáng Mai ({forecast.thuNgayMai}, {forecast.ngayDuBao})
+                  <h3 className="font-display font-bold text-lg text-ink-primary">
+                    AI Demand Forecasting — Đề Xuất Nhập Kho Sáng Mai ({forecast.thuNgayMai}, {forecast.ngayDuBao})
                   </h3>
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-ink-secondary">
                     Mô hình kết hợp lịch sử tiêu hao 60 ngày + hệ số Thứ trong tuần + xu hướng 14 ngày gần nhất + tồn kho thực tế.
                   </p>
                 </div>
-                <div className="text-right text-xs bg-amber-50 border border-amber-200 px-4 py-2 rounded-xl">
-                  <p className="text-gray-500">Ngân sách nhập sáng mai ({forecast.soNguyenLieuCanNhap} mã cần nhập)</p>
-                  <p className="text-lg font-black text-amber-800">{formatVND(forecast.tongChiPhiNhapDuKien)}</p>
+                <div className="text-right text-xs bg-accent-soft border border-accent/30 px-4 py-2 rounded-xl">
+                  <p className="text-ink-secondary">Ngân sách nhập sáng mai (<span className="font-mono-num">{forecast.soNguyenLieuCanNhap}</span> mã cần nhập)</p>
+                  <p className="text-lg font-black text-accent font-mono-num">{formatVND(forecast.tongChiPhiNhapDuKien)}</p>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-gray-50 text-[10px] uppercase text-gray-600">
+                  <thead className="bg-surface-3 text-[10px] uppercase text-ink-secondary">
                     <tr>
                       <th className="p-2.5">Nguyên liệu</th>
                       <th className="p-2.5 text-right">Tồn hiện tại</th>
@@ -1403,30 +1408,30 @@ export default function HeSinhThai() {
                       <th className="p-2.5 text-center">Mức độ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-border-subtle">
                     {forecast.danhSach.map((r) => (
-                      <tr key={r.maNL} className="hover:bg-gray-50">
-                        <td className="p-2.5 font-bold text-gray-900">
-                          {r.tenNL} <span className="text-gray-400">({r.donViTinh})</span>
+                      <tr key={r.maNL} className="hover:bg-surface-3/60">
+                        <td className="p-2.5 font-bold text-ink-primary">
+                          {r.tenNL} <span className="text-ink-muted">({r.donViTinh})</span>
                         </td>
-                        <td className="p-2.5 text-right">{r.tonHienTai}</td>
-                        <td className="p-2.5 text-right text-gray-500">{r.trungBinh60Ngay}</td>
-                        <td className="p-2.5 text-right font-bold text-sky-700">x{r.heSoThu}</td>
-                        <td className="p-2.5 text-right font-bold">{r.duBaoNgayMai}</td>
-                        <td className="p-2.5 text-right font-black text-amber-800">
+                        <td className="p-2.5 text-right font-mono-num text-ink-primary">{r.tonHienTai}</td>
+                        <td className="p-2.5 text-right font-mono-num text-ink-muted">{r.trungBinh60Ngay}</td>
+                        <td className="p-2.5 text-right font-bold font-mono-num text-accent">x{r.heSoThu}</td>
+                        <td className="p-2.5 text-right font-bold font-mono-num text-ink-primary">{r.duBaoNgayMai}</td>
+                        <td className="p-2.5 text-right font-black font-mono-num text-accent">
                           {r.goiYNhapSangMai > 0 ? `+${r.goiYNhapSangMai} ${r.donViTinh}` : 'Đủ dùng'}
                         </td>
-                        <td className="p-2.5 text-right font-bold text-emerald-700">
+                        <td className="p-2.5 text-right font-bold font-mono-num text-status-success">
                           {r.chiPhiDuKien > 0 ? formatVND(r.chiPhiDuKien) : '—'}
                         </td>
                         <td className="p-2.5 text-center">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                               r.mucDoKhanCap === 'HIGH'
-                                ? 'bg-red-100 text-red-700'
+                                ? 'bg-status-danger-bg text-status-danger'
                                 : r.mucDoKhanCap === 'MEDIUM'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-emerald-100 text-emerald-700'
+                                ? 'bg-status-warning-bg text-status-warning'
+                                : 'bg-status-success-bg text-status-success'
                             }`}
                           >
                             {r.mucDoKhanCap === 'HIGH' ? 'NHẬP GẤP' : r.mucDoKhanCap === 'MEDIUM' ? 'NÊN NHẬP' : 'AN TOÀN'}
@@ -1440,15 +1445,15 @@ export default function HeSinhThai() {
             </div>
           )}
 
-          <div className="bg-white p-5 rounded-2xl border space-y-3">
-            <h3 className="font-extrabold text-sm text-gray-800">
-              ✨ Thẻ Gợi Ý Bán Kèm (Smart Upsell) Đang Hiển Thị Trên POS & QR Menu
+          <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
+            <h3 className="font-display font-bold text-base text-ink-primary">
+              Thẻ Gợi Ý Bán Kèm (Smart Upsell) Đang Hiển Thị Trên POS &amp; QR Menu
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {upsells.map((u) => (
-                <div key={u.maMon} className="p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-300 text-xs space-y-1">
-                  <p className="font-black text-amber-950">{u.badgeText}</p>
-                  <p className="text-[11px] text-amber-800">{u.lyDo}</p>
+                <div key={u.maMon} className="p-3.5 rounded-2xl bg-accent-soft border border-accent/30 text-xs space-y-1">
+                  <p className="font-black text-accent-soft-text">{u.badgeText}</p>
+                  <p className="text-[11px] text-ink-secondary">{u.lyDo}</p>
                 </div>
               ))}
             </div>

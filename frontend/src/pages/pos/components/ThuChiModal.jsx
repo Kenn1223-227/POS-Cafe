@@ -30,33 +30,33 @@ function compressReceiptImage(file, maxWidth = 720, quality = 0.72) {
 const LOAI_OPTIONS = [
   {
     id: 'THU',
-    label: '📥 Thu lặt vặt',
-    activeCls: 'bg-emerald-600 text-white border-emerald-600',
+    label: 'Thu lặt vặt',
+    activeCls: 'bg-status-success text-white border-status-success',
     desc: 'Tiền bổ sung thêm vào ngăn kéo (VD: Đổi thêm tiền lẻ đầu ca, thu hộ...).',
     placeholder: 'VD: Bổ sung thêm tiền lẻ từ chủ quán...',
   },
   {
     id: 'CHI',
-    label: '📤 Chi lặt vặt',
-    activeCls: 'bg-red-600 text-white border-red-600',
+    label: 'Chi lặt vặt',
+    activeCls: 'bg-status-danger text-white border-status-danger',
     desc: 'Chi phí vận hành phát sinh trong ca (VD: Mua thêm đá viên, sữa, túi rác...).',
     placeholder: 'VD: Mua 2 bao đá viên, tiền đổ rác...',
   },
   {
     id: 'RUT_KET',
-    label: '🏦 Rút két (Safe Drop)',
-    activeCls: 'bg-indigo-600 text-white border-indigo-600',
+    label: 'Rút két (Safe Drop)',
+    activeCls: 'bg-accent text-accent-text border-accent',
     desc: 'Rút tiền mặt từ ngăn kéo cất két sắt / nộp chủ quán giữa ca. Trừ vào quỹ két nhưng KHÔNG tính là chi phí quán.',
     placeholder: 'VD: Chủ quán (Anh Nam) rút két an toàn 2 triệu giữa ca trưa...',
   },
 ]
 
 const DANH_MUC_CHI_OPTIONS = [
-  { id: 'MUA_DA', label: '🧊 Mua đá viên' },
-  { id: 'NGUYEN_LIEU_GAP', label: '🥛 Nguyên liệu gấp' },
-  { id: 'SHIP', label: '🛵 Phí giao hàng / Ship' },
-  { id: 'VE_SINH', label: '🧹 Vệ sinh / Tạp phẩm' },
-  { id: 'KHAC', label: '📦 Chi phí khác' },
+  { id: 'MUA_DA', label: 'Mua đá viên' },
+  { id: 'NGUYEN_LIEU_GAP', label: 'Nguyên liệu gấp' },
+  { id: 'SHIP', label: 'Phí giao hàng / Ship' },
+  { id: 'VE_SINH', label: 'Vệ sinh / Tạp phẩm' },
+  { id: 'KHAC', label: 'Chi phí khác' },
 ]
 
 export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
@@ -210,15 +210,18 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between border-b pb-3">
-          <h3 className="font-extrabold text-base text-gray-800">
-            💵 Thu / Chi Lặt Vặt &amp; Rút Két (Safe Drop)
+      <div className="bg-surface-1 text-ink-primary border border-border-subtle rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+          <h3 className="font-display font-semibold text-lg text-ink-primary flex items-center gap-2">
+            <svg className="w-5 h-5 text-accent shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" />
+            </svg>
+            <span>Thu / Chi Lặt Vặt &amp; Rút Két (Safe Drop)</span>
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-gray-100 font-bold text-gray-600 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle font-bold text-ink-primary cursor-pointer transition-colors"
           >
             ✕
           </button>
@@ -231,10 +234,10 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
                 key={opt.id}
                 type="button"
                 onClick={() => setLoaiThuChi(opt.id)}
-                className={`py-2.5 px-1.5 rounded-xl font-bold text-[11px] border cursor-pointer transition ${
+                className={`min-h-[44px] py-2.5 px-1.5 rounded-xl font-bold text-[11px] border cursor-pointer transition ${
                   loaiThuChi === opt.id
                     ? opt.activeCls
-                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                    : 'bg-surface-2 text-ink-primary border-border-subtle hover:bg-surface-3'
                 }`}
               >
                 {opt.label}
@@ -243,25 +246,25 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
           </div>
 
           <div
-            className={`p-2.5 rounded-xl text-[11px] border ${
+            className={`p-2.5 rounded-xl text-[11px] border border-border-subtle ${
               loaiThuChi === 'RUT_KET'
-                ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                ? 'bg-accent-soft text-accent-soft-text'
                 : loaiThuChi === 'THU'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-amber-50 border-amber-200 text-amber-900'
+                ? 'bg-status-success-bg text-status-success'
+                : 'bg-status-warning-bg text-status-warning'
             }`}
           >
-            💡 {currentOpt.desc}
+            {currentOpt.desc}
           </div>
 
           {loaiThuChi === 'CHI' && (
             <div>
-              <label className="block text-xs font-bold text-gray-600 mb-1">Danh mục chi</label>
+              <label className="block text-xs font-bold text-ink-secondary mb-1">Danh mục chi</label>
               <select
                 value={danhMucChi}
                 onChange={(e) => setDanhMucChi(e.target.value)}
                 data-testid="thuchi-danhmuc-select"
-                className="w-full px-3 py-2 border rounded-xl text-xs font-semibold outline-none focus:ring-2 focus:ring-amber-600 bg-white"
+                className="w-full min-h-[44px] px-3 py-2 border border-border-strong rounded-xl text-xs font-semibold outline-none focus:border-accent bg-surface-1 text-ink-primary"
               >
                 {DANH_MUC_CHI_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -273,7 +276,7 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
           )}
 
           <div>
-            <label className="block text-xs font-bold text-gray-600 mb-1">Số tiền (VND)</label>
+            <label className="block text-xs font-bold text-ink-secondary mb-1">Số tiền (VND)</label>
             <input
               type="number"
               required
@@ -283,14 +286,14 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
               onChange={(e) => setSoTien(e.target.value)}
               data-testid="thuchi-amount-input"
               placeholder="Nhập số tiền..."
-              className="w-full px-3 py-2 border rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-amber-600"
+              className="w-full min-h-[44px] px-3 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-xl text-sm font-bold font-mono-num outline-none focus:border-accent"
             />
           </div>
 
           {needsManagerPin && (
-            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5">
-              <label className="block text-xs font-bold text-rose-800">
-                🔐 Mã PIN Quản lý phê duyệt (bắt buộc cho phiếu chi &ge; 200.000đ) *
+            <div className="p-2.5 rounded-xl bg-status-danger-bg border border-border-strong space-y-1.5">
+              <label className="block text-xs font-bold text-status-danger">
+                Mã PIN Quản lý phê duyệt (bắt buộc cho phiếu chi &ge; 200.000đ) *
               </label>
               <input
                 type="password"
@@ -300,13 +303,13 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
                 onChange={(e) => setManagerPin(e.target.value)}
                 data-testid="thuchi-manager-pin-input"
                 placeholder="Nhập mã PIN Quản lý..."
-                className="w-full px-3 py-2 border border-rose-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-rose-500 bg-white"
+                className="w-full min-h-[44px] px-3 py-2 border border-border-strong rounded-xl text-sm font-bold font-mono-num outline-none focus:border-accent bg-surface-1 text-ink-primary"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-bold text-gray-600 mb-1">
+            <label className="block text-xs font-bold text-ink-secondary mb-1">
               {loaiThuChi === 'RUT_KET' ? 'Người nhận tiền & Ghi chú bàn giao *' : 'Lý do phát sinh *'}
             </label>
             <textarea
@@ -315,7 +318,7 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
               value={lyDo}
               onChange={(e) => setLyDo(e.target.value)}
               placeholder={currentOpt.placeholder}
-              className="w-full px-3 py-2 border rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-600"
+              className="w-full px-3 py-2 border border-border-strong bg-surface-1 text-ink-primary rounded-xl text-xs outline-none focus:border-accent"
             />
           </div>
 
@@ -323,20 +326,20 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
           <div
             className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
               needsReceiptPhoto && !idChungTu
-                ? 'bg-amber-50 border-amber-300'
-                : 'bg-gray-50 border-gray-200'
+                ? 'bg-status-warning-bg border-border-strong'
+                : 'bg-surface-2 border-border-subtle'
             }`}
           >
             <div className="space-y-0.5">
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-300 hover:bg-gray-100 font-bold text-gray-700 cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-lg bg-surface-1 border border-border-strong hover:bg-surface-3 font-bold text-ink-primary cursor-pointer transition-colors">
                 <span>
                   {uploadingPhoto
-                    ? '⏳ Đang tải ảnh...'
+                    ? 'Đang tải ảnh...'
                     : anhChungTuUrl
-                    ? '📷 Đổi ảnh chứng từ'
+                    ? 'Đổi ảnh chứng từ'
                     : needsReceiptPhoto
-                    ? '📷 Tải ảnh chứng từ (Bắt buộc >= 50k) *'
-                    : '📷 Chụp / Đính kèm ảnh biên nhận'}
+                    ? 'Tải ảnh chứng từ (Bắt buộc >= 50k) *'
+                    : 'Chụp / Đính kèm ảnh biên nhận'}
                 </span>
                 <input
                   type="file"
@@ -348,8 +351,8 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
                 />
               </label>
               {idChungTu && (
-                <p className="text-[10px] text-emerald-700 font-semibold">
-                  ✅ Đã xác thực chứng từ: {idChungTu}
+                <p className="text-[10px] text-status-success font-semibold font-mono-num">
+                  Đã xác thực chứng từ: {idChungTu}
                 </p>
               )}
             </div>
@@ -359,7 +362,7 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
                   src={anhChungTuUrl}
                   alt="Chứng từ"
                   onClick={() => setPreviewImg(anhChungTuUrl)}
-                  className="w-10 h-10 object-cover rounded-lg border cursor-pointer"
+                  className="w-11 h-11 object-cover rounded-lg border border-border-subtle cursor-pointer"
                 />
                 <button
                   type="button"
@@ -367,7 +370,7 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
                     setAnhChungTuUrl('')
                     setIdChungTu('')
                   }}
-                  className="text-red-600 font-bold cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] text-status-danger font-bold cursor-pointer"
                 >
                   ✕
                 </button>
@@ -379,23 +382,19 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 border rounded-xl text-xs font-bold cursor-pointer text-gray-700"
+              className="flex-1 min-h-[44px] py-2.5 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-xl text-xs font-bold cursor-pointer text-ink-primary transition-colors"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={loading}
-              className={`flex-1 py-2.5 text-white rounded-xl text-xs font-bold shadow cursor-pointer disabled:opacity-50 ${
-                loaiThuChi === 'RUT_KET'
-                  ? 'bg-indigo-600 hover:bg-indigo-700'
-                  : 'bg-amber-700 hover:bg-amber-800'
-              }`}
+              className="flex-1 min-h-[44px] py-2.5 btn btn-primary rounded-xl text-xs font-bold"
             >
               {loading
                 ? 'Đang lưu...'
                 : loaiThuChi === 'RUT_KET'
-                ? '🏦 Xác nhận Rút két'
+                ? 'Xác nhận Rút két'
                 : 'Xác nhận ghi nhận'}
             </button>
           </div>
@@ -403,24 +402,24 @@ export default function ThuChiModal({ isOpen, onClose, onSuccess }) {
 
         {/* Danh sách các phiếu thu/chi/rút két trong ca hiện tại (kèm xem ảnh chứng từ) */}
         {recentList.length > 0 && (
-          <div className="pt-2 border-t space-y-1.5 text-xs">
-            <p className="font-extrabold text-gray-700">📋 Phiếu đã lập trong ca ({recentList.length}):</p>
-            <div className="max-h-32 overflow-y-auto divide-y pr-1">
+          <div className="pt-2 border-t border-border-subtle space-y-1.5 text-xs">
+            <p className="font-extrabold text-ink-secondary">Phiếu đã lập trong ca ({recentList.length}):</p>
+            <div className="max-h-32 overflow-y-auto divide-y divide-border-subtle pr-1">
               {recentList.slice(0, 6).map((p) => (
                 <div key={p.maPhieuTC} className="py-1.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <span className="font-bold text-gray-800">
+                    <span className="font-bold font-mono-num text-ink-primary">
                       [{p.loaiThuChi}] {formatVND(p.soTien)}
                     </span>
-                    <p className="text-[11px] text-gray-500 truncate">{p.lyDo}</p>
+                    <p className="text-[11px] text-ink-secondary truncate">{p.lyDo}</p>
                   </div>
                   {p.anhChungTuUrl && (
                     <button
                       type="button"
                       onClick={() => void openPreview(p.anhChungTuUrl)}
-                      className="px-2 py-1 rounded bg-amber-100 text-amber-900 font-bold text-[10px] shrink-0 cursor-pointer"
+                      className="min-h-[36px] px-2.5 py-1 rounded bg-accent-soft text-accent-soft-text font-bold text-[10px] shrink-0 cursor-pointer"
                     >
-                      🖼️ Xem ảnh
+                      Xem ảnh
                     </button>
                   )}
                 </div>

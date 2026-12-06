@@ -1943,20 +1943,20 @@ export default function PosPage() {
       : 'bg-stone-100'
 
   return (
-    <div className={`min-h-screen flex flex-col ${themeClass}`}>
-      <header className="bg-stone-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow">
+    <div className={`min-h-screen flex flex-col bg-surface-1 text-ink-primary ${themeClass}`}>
+      <header className="bg-surface-2 border-b border-border-subtle text-ink-primary px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-lg font-extrabold text-amber-400">
-            ☕ {user?.tenQuan || 'POS Bán Hàng'}
+          <span className="font-display text-lg font-bold text-ink-primary">
+            {user?.tenQuan || 'POS Bán Hàng'}
           </span>
-          <span className="text-xs bg-stone-800 px-3 py-1.5 rounded-full text-stone-300 font-semibold">
+          <span className="text-xs bg-surface-3 border border-border-subtle px-3 py-1.5 rounded-full text-ink-secondary font-semibold">
             {user?.tenNV}
           </span>
 
           {currentShift ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs bg-emerald-900/80 border border-emerald-600 text-emerald-200 px-3 py-1.5 rounded-full font-semibold">
-                🟢 Ca #{currentShift.maCaThuNgan}
+              <span className="text-xs bg-status-success-bg border border-status-success/40 text-status-success px-3 py-1.5 rounded-full font-semibold font-mono-num">
+                Ca #{currentShift.maCaThuNgan}
                 {/* Blind Drop: Chỉ Quản lý mới thấy quỹ lý thuyết; Thu ngân hoàn toàn không thấy */}
                 {!currentShift.blindMode && currentShift.tienMatLyThuyet !== undefined && (
                   <> • Quỹ LT: <b>{formatVND(currentShift.tienMatLyThuyet)}</b></>
@@ -1968,20 +1968,20 @@ export default function PosPage() {
                   <button
                     type="button"
                     onClick={() => setShowThuChiModal(true)}
-                    className="min-h-10 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer transition shadow"
+                    className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer transition"
                   >
-                    💵 Thu/Chi/Rút két
+                    Thu/Chi/Rút két
                   </button>
                   <button
                     type="button"
                     onClick={handleOpenDongCa}
                     data-testid="pos-open-dongca-btn"
-                    className="min-h-10 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold cursor-pointer transition shadow"
+                    className="min-h-11 px-3 py-1.5 bg-status-danger-bg hover:bg-status-danger/20 border border-status-danger/40 text-status-danger rounded-lg text-xs font-semibold cursor-pointer transition"
                   >
-                    🔒 Đóng ca
+                    Đóng ca
                   </button>
                   <label
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-800 border border-stone-600 text-[11px] text-amber-200 cursor-pointer"
+                    className="min-h-11 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-1 border border-border-strong text-xs text-ink-primary cursor-pointer"
                     title="Tự động bắn in tem cốc ngay sau khi chốt thanh toán"
                   >
                     <input
@@ -1997,42 +1997,42 @@ export default function PosPage() {
                         }
                       }}
                     />
-                    <span>🏷️ Tự in tem</span>
+                    <span>Tự in tem</span>
                   </label>
                 </>
               )}
             </div>
           ) : canManageCash ? (
             <form onSubmit={(e) => handleOpenShift(e, false)} className="flex items-center gap-1.5">
-              <span className="text-xs text-amber-300 font-semibold">⚠️ Chưa mở ca:</span>
+              <span className="text-xs text-status-warning font-semibold">Chưa mở ca:</span>
               <input
                 type="number"
                 min={0}
                 value={tienDauCaInput}
                 onChange={(e) => setTienDauCaInput(e.target.value)}
                 placeholder="Tiền đầu ca..."
-                className="w-28 min-h-9 px-2 py-1 rounded-lg bg-stone-800 border border-stone-600 text-xs text-white"
+                className="w-28 min-h-11 px-2.5 py-1 rounded-lg bg-surface-1 border border-border-strong text-xs font-mono-num text-ink-primary"
               />
               <button
                 type="button"
                 onClick={() => setShowOpenShiftModal(true)}
                 data-testid="pos-open-shift-denom-btn"
-                className="min-h-9 px-2.5 py-1 bg-amber-600 hover:bg-amber-500 rounded-lg text-xs font-bold cursor-pointer"
+                className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
                 title="Đếm tiền đầu ca theo mệnh giá tờ để khớp quỹ bàn giao"
               >
-                🧮 Đếm mệnh giá
+                Đếm mệnh giá
               </button>
               <button
                 type="submit"
                 disabled={openingShift}
-                className="min-h-9 px-3 py-1 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs font-bold cursor-pointer"
+                className="btn btn-primary min-h-11 px-3 py-1.5 text-xs"
               >
                 Mở ca ngay
               </button>
             </form>
           ) : (
-            <span className="text-xs text-amber-300 font-semibold">
-              ⚠️ Chờ Thu ngân / Quản lý mở ca
+            <span className="text-xs text-status-warning font-semibold">
+              Chờ Thu ngân / Quản lý mở ca
             </span>
           )}
         </div>
@@ -2042,31 +2042,31 @@ export default function PosPage() {
           <button
             type="button"
             onClick={() => setShowOfflineModal(true)}
-            className={`min-h-10 px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer border transition ${
+            className={`min-h-11 px-3 py-1.5 rounded-lg text-xs font-bold font-mono-num cursor-pointer border transition ${
               !isOnline
-                ? 'bg-red-600 border-red-400 text-white animate-pulse'
+                ? 'bg-status-danger border-status-danger text-white animate-pulse'
                 : outboxJobs.length > 0
-                ? 'bg-amber-500 border-amber-300 text-stone-950'
-                : 'bg-emerald-950/70 border-emerald-700 text-emerald-300 hover:bg-emerald-900/70'
+                ? 'bg-status-warning-bg border-status-warning text-status-warning'
+                : 'bg-status-success-bg border-status-success/40 text-status-success'
             }`}
             title="Xem & đồng bộ hàng đợi đơn hàng Offline (IndexedDB)"
           >
             {!isOnline
-              ? `📡 OFFLINE (${outboxJobs.length} chờ)`
+              ? `OFFLINE (${outboxJobs.length} chờ)`
               : syncingOutbox
-              ? `🔄 Đang đồng bộ (${outboxJobs.length})...`
+              ? `Đang đồng bộ (${outboxJobs.length})...`
               : outboxJobs.length > 0
-              ? `📤 Chờ đồng bộ (${outboxJobs.length})`
-              : '🟢 Online • PWA'}
+              ? `Chờ đồng bộ (${outboxJobs.length})`
+              : 'Online • PWA'}
           </button>
 
           <button
             type="button"
             onClick={() => setShowOpenOrdersModal(true)}
-            className="min-h-10 px-3 py-1.5 bg-stone-800 hover:bg-stone-700 border border-stone-600 rounded-xl text-xs font-bold cursor-pointer"
+            className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold font-mono-num cursor-pointer"
             title="Xem mọi đơn đang chờ thanh toán (kể cả đơn Mang đi)"
           >
-            📋 Đơn chưa thu ({openInvoices.length}
+            Đơn chưa thu ({openInvoices.length}
             {takeawayOpenCount > 0 ? ` • ${takeawayOpenCount} Mang đi` : ''})
           </button>
 
@@ -2074,22 +2074,22 @@ export default function PosPage() {
             <button
               type="button"
               onClick={() => setShowPaidHistoryModal(true)}
-              className="min-h-10 px-3 py-1.5 bg-stone-800 hover:bg-stone-700 border border-stone-600 rounded-xl text-xs font-bold cursor-pointer"
+              className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
               title="Xem hóa đơn đã thanh toán trong ngày & Hoàn tiền sau thu"
             >
-              🧾 Đã thu / Hoàn
+              Đã thu / Hoàn
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setShowPrintModal(true)}
-            className={`min-h-12 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer border transition ${
+            className={`min-h-11 px-3.5 py-2 rounded-lg text-xs font-semibold font-mono-num cursor-pointer border transition ${
               failedPrintCount > 0
-                ? 'bg-rose-600 border-rose-300 text-white animate-pulse shadow-md'
+                ? 'bg-status-danger border-status-danger text-white animate-pulse'
                 : bridgeOnline
-                ? 'bg-emerald-950/70 border-emerald-600 text-emerald-300 hover:bg-emerald-900/70'
-                : 'bg-stone-800 hover:bg-stone-700 border-stone-600 text-stone-200'
+                ? 'bg-status-success-bg border-status-success/40 text-status-success'
+                : 'bg-surface-1 hover:bg-surface-3 border-border-strong text-ink-primary'
             }`}
             title={
               failedPrintCount > 0
@@ -2098,42 +2098,42 @@ export default function PosPage() {
             }
           >
             {failedPrintCount > 0
-              ? `🚨 In lỗi (${failedPrintCount}) — In lại`
+              ? `In lỗi (${failedPrintCount}) — In lại`
               : bridgeOnline
-              ? '🖨️ Silent Print'
-              : '🖨️ Máy in'}
+              ? 'Silent Print'
+              : 'Máy in'}
           </button>
 
           <button
             type="button"
             onClick={cyclePosTheme}
-            className="min-h-12 px-3 py-2 bg-stone-800 hover:bg-stone-700 border border-stone-600 rounded-xl text-xs font-bold cursor-pointer"
+            className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
             title="Chuyển đổi giao diện Sáng / Tối (Lounge) / Tương phản cao (Quầy ngoài trời nắng gắt)"
           >
             {posTheme === 'dark'
-              ? '🌙 Tối'
+              ? 'Tối'
               : posTheme === 'high-contrast'
-              ? '🔆 Nắng gắt'
-              : '☀️ Sáng'}
+              ? 'Nắng gắt'
+              : 'Sáng'}
           </button>
 
           <button
             type="button"
             onClick={() => window.open('/cfd', 'pos_cfd', 'width=900,height=650')}
-            className="min-h-10 px-3 py-1.5 bg-stone-800 hover:bg-stone-700 border border-stone-600 rounded-xl text-xs font-bold cursor-pointer"
+            className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
             title="Mở Màn hình phụ hiển thị cho khách hàng (CFD)"
           >
-            🖥️ Màn hình khách
+            Màn hình khách
           </button>
 
           {userRole === ROLES.QUAN_LY && (
             <button
               type="button"
               onClick={() => setShowBankModal(true)}
-              className="min-h-10 px-3 py-1.5 bg-stone-800 hover:bg-stone-700 border border-stone-600 rounded-xl text-xs font-bold cursor-pointer"
+              className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
               title="Chỉ Quản lý mới có quyền cấu hình STK VietQR của quán (lưu trên máy chủ & ghi Audit Log)"
             >
-              🏦 VietQR
+              VietQR
             </button>
           )}
 
@@ -2142,16 +2142,16 @@ export default function PosPage() {
               <button
                 type="button"
                 onClick={() => navigate('/barista')}
-                className="min-h-10 px-3 py-1.5 bg-sky-700 hover:bg-sky-600 rounded-xl text-xs font-bold cursor-pointer"
+                className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
               >
-                🍹 KDS Bar
+                KDS Bar
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/admin/dashboard')}
-                className="min-h-10 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 rounded-xl text-xs font-bold cursor-pointer"
+                className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
               >
-                📊 Quản trị
+                Quản trị
               </button>
             </>
           )}
@@ -2160,10 +2160,10 @@ export default function PosPage() {
             <button
               type="button"
               onClick={() => navigate('/stocktake')}
-              className="min-h-10 px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded-xl text-xs font-bold cursor-pointer"
+              className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
               title="Kiểm kê kho mù 60s cuối ca (ẩn tồn hệ thống & giá vốn)"
             >
-              🕵️ Kiểm kho mù
+              Kiểm kho mù
             </button>
           )}
 
@@ -2171,9 +2171,9 @@ export default function PosPage() {
             <button
               type="button"
               onClick={() => navigate('/waiter')}
-              className="min-h-10 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-xl text-xs font-bold cursor-pointer"
+              className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
             >
-              🛎️ Bưng món
+              Bưng món
             </button>
           )}
 
@@ -2183,23 +2183,23 @@ export default function PosPage() {
               setEcosystemDrawerTab(ecoCounts.aggNew > 0 && ecoCounts.qrPending === 0 ? 'agg' : 'qr')
               setShowEcosystemDrawer(true)
             }}
-            className={`min-h-10 px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition shadow ${
+            className={`min-h-11 px-3 py-1.5 rounded-lg text-xs font-semibold font-mono-num cursor-pointer border transition ${
               ecoAlertTotal > 0
-                ? 'bg-amber-500 hover:bg-amber-400 text-stone-950 animate-pulse'
-                : 'bg-teal-700 hover:bg-teal-600 text-white'
+                ? 'bg-status-warning-bg border-status-warning text-status-warning animate-pulse'
+                : 'bg-surface-1 hover:bg-surface-3 border-border-strong text-ink-primary'
             }`}
             title="Duyệt đơn QR tại bàn 1 chạm, nhận đơn GrabFood/ShopeeFood/BeFood & bấm giờ Bida/Boardgame"
           >
-            🌐 QR/Sàn/Giờ{ecoAlertTotal > 0 ? ` (${ecoAlertTotal})` : ''}
+            QR/Sàn/Giờ{ecoAlertTotal > 0 ? ` (${ecoAlertTotal})` : ''}
           </button>
 
           <button
             type="button"
             onClick={() => setShowPinSwitchModal(true)}
-            className="min-h-10 px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded-xl text-xs font-bold cursor-pointer"
+            className="min-h-11 px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer"
             title="Chuyển nhanh sang nhân viên khác trên máy POS bằng mã PIN 4–6 số"
           >
-            🔄 Đổi NV (PIN)
+            Đổi NV (PIN)
           </button>
 
           <button
@@ -2208,7 +2208,7 @@ export default function PosPage() {
               logout()
               navigate('/login', { replace: true })
             }}
-            className="min-h-10 px-3 py-1.5 bg-red-600 hover:bg-red-700 rounded-xl text-xs font-bold cursor-pointer"
+            className="min-h-11 px-3 py-1.5 bg-status-danger-bg hover:bg-status-danger/20 border border-status-danger/40 text-status-danger rounded-lg text-xs font-semibold cursor-pointer"
           >
             Đăng xuất
           </button>
@@ -2217,14 +2217,14 @@ export default function PosPage() {
 
       {/* Banner thông báo rõ khi quán đang bán ở chế độ Offline */}
       {!isOnline && (
-        <div className="bg-red-600 text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-status-danger text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
           <span>
-            📡 MẤT KẾT NỐI INTERNET — POS đang chạy từ bộ nhớ cục bộ (IndexedDB). Bạn vẫn tạo đơn, thu tiền mặt & in hóa đơn/tem bình thường!
+            MẤT KẾT NỐI INTERNET — POS đang chạy từ bộ nhớ cục bộ (IndexedDB). Bạn vẫn tạo đơn, thu tiền mặt & in hóa đơn/tem bình thường!
           </span>
           <button
             type="button"
             onClick={() => setShowOfflineModal(true)}
-            className="px-3 py-1 bg-white text-red-700 rounded-lg font-extrabold cursor-pointer"
+            className="min-h-11 px-3 py-1 bg-surface-1 text-status-danger rounded-lg font-bold font-mono-num cursor-pointer"
           >
             Xem {outboxJobs.length} đơn chờ đồng bộ
           </button>
@@ -2235,10 +2235,10 @@ export default function PosPage() {
       {(onlineHeldOrders.length > 0 || heldOrders.length > 0) && (
         <div
           data-testid="pos-held-orders-bar"
-          className="bg-amber-100 border-b border-amber-300 px-4 py-2 flex flex-wrap items-center gap-2 text-xs"
+          className="bg-status-warning-bg border-b border-status-warning/30 px-4 py-2 flex flex-wrap items-center gap-2 text-xs"
         >
-          <span className="font-extrabold text-amber-900">
-            ⏸️ Đơn đang giữ tạm ({onlineHeldOrders.length + heldOrders.length}):
+          <span className="font-bold font-mono-num text-status-warning">
+            Đơn đang giữ tạm ({onlineHeldOrders.length + heldOrders.length}):
           </span>
           {onlineHeldOrders.map((h) => {
             const heldId = h.maHoaDon || h.id
@@ -2246,7 +2246,7 @@ export default function PosPage() {
             return (
               <div
                 key={`online-${heldId}`}
-                className="inline-flex items-center gap-1 bg-emerald-50 border border-emerald-400 rounded-xl px-2.5 py-1 shadow-xs"
+                className="inline-flex items-center gap-1 bg-surface-1 border border-status-success/50 rounded-lg px-2.5 py-1"
               >
                 <button
                   type="button"
@@ -2269,9 +2269,9 @@ export default function PosPage() {
                       toast.error('Không thể khôi phục đơn lưu tạm online!')
                     }
                   }}
-                  className="font-bold text-emerald-900 hover:underline cursor-pointer"
+                  className="min-h-11 font-semibold font-mono-num text-ink-primary hover:underline cursor-pointer"
                 >
-                  ☁️ {h.label || h.tenKhachVangLai || h.ghiChu || `Đơn tạm #${heldId}`}
+                  {h.label || h.tenKhachVangLai || h.ghiChu || `Đơn tạm #${heldId}`}
                   {itemCount > 0 ? ` (${itemCount} ly)` : ''}
                   {Number(h.tongTamTinh || 0) > 0 ? ` • ${formatVND(h.tongTamTinh)}` : ''}
                 </button>
@@ -2286,7 +2286,8 @@ export default function PosPage() {
                       toast.error('Không thể xóa đơn lưu tạm online!')
                     }
                   }}
-                  className="text-red-500 font-bold ml-1 cursor-pointer"
+                  aria-label="Xóa đơn lưu tạm"
+                  className="min-h-11 min-w-8 text-status-danger font-bold ml-1 cursor-pointer"
                   title="Xóa đơn lưu tạm"
                 >
                   ✕
@@ -2297,7 +2298,7 @@ export default function PosPage() {
           {heldOrders.map((h) => (
             <div
               key={h.id}
-              className="inline-flex items-center gap-1 bg-white border border-amber-400 rounded-xl px-2.5 py-1 shadow-xs"
+              className="inline-flex items-center gap-1 bg-surface-1 border border-border-strong rounded-lg px-2.5 py-1"
             >
               <button
                 type="button"
@@ -2305,14 +2306,15 @@ export default function PosPage() {
                   restoreHeldOrder(h.id)
                   toast.success(`Đã mở lại đơn tạm "${h.label}"`)
                 }}
-                className="font-bold text-amber-900 hover:underline cursor-pointer"
+                className="min-h-11 font-semibold font-mono-num text-ink-primary hover:underline cursor-pointer"
               >
                 {h.label} ({h.cart.reduce((s, i) => s + i.soLuong, 0)} ly)
               </button>
               <button
                 type="button"
                 onClick={() => deleteHeldOrder(h.id)}
-                className="text-red-500 font-bold ml-1 cursor-pointer"
+                aria-label="Xóa đơn lưu tạm"
+                className="min-h-11 min-w-8 text-status-danger font-bold ml-1 cursor-pointer"
               >
                 ✕
               </button>
@@ -2491,20 +2493,21 @@ export default function PosPage() {
 
       {showOpenShiftModal && (
         <div role="dialog" aria-modal="true" data-pos-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
+          <div className="bg-surface-2 border border-border-subtle rounded-lg max-w-lg w-full p-6 shadow-md space-y-4">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div>
-                <h3 className="font-extrabold text-base text-gray-800">
-                  🧮 Kiểm Đếm Quỹ Đầu Ca Theo Mệnh Giá
+                <h3 className="font-bold text-base text-ink-primary">
+                  Kiểm Đếm Quỹ Đầu Ca Theo Mệnh Giá
                 </h3>
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-ink-secondary">
                   Đếm khớp từng tờ tiền lẻ nhận bàn giao để triệt tiêu cảnh báo lệch ca
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowOpenShiftModal(false)}
-                className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 font-bold text-gray-600 cursor-pointer"
+                aria-label="Đóng"
+                className="min-w-11 min-h-11 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong font-bold text-ink-primary cursor-pointer"
               >
                 ✕
               </button>
@@ -2518,7 +2521,7 @@ export default function PosPage() {
               <button
                 type="button"
                 onClick={() => setShowOpenShiftModal(false)}
-                className="flex-1 min-h-11 border rounded-xl text-xs font-bold text-gray-700 cursor-pointer"
+                className="flex-1 min-h-11 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-lg text-xs font-semibold text-ink-primary cursor-pointer"
               >
                 Hủy
               </button>
@@ -2526,11 +2529,11 @@ export default function PosPage() {
                 type="button"
                 disabled={openingShift}
                 onClick={(e) => handleOpenShift(e, true)}
-                className="flex-1 min-h-11 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="btn btn-primary flex-1 min-h-11 text-xs font-mono-num"
               >
                 {openingShift
                   ? 'Đang mở ca...'
-                  : `✅ Xác nhận Mở ca (${formatVND(calcDenominationTotal(openShiftCounts))})`}
+                  : `Xác nhận Mở ca (${formatVND(calcDenominationTotal(openShiftCounts))})`}
               </button>
             </div>
           </div>
@@ -2578,22 +2581,23 @@ export default function PosPage() {
       {/* Modal Danh sách Hóa đơn chưa thanh toán (chống Đơn Mang đi mồ côi) */}
       {showOpenOrdersModal && (
         <div role="dialog" aria-modal="true" data-pos-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-extrabold text-base text-gray-800">
-                📋 Hóa đơn đang mở / Chưa thanh toán ({openInvoices.length})
+          <div className="bg-surface-2 border border-border-subtle rounded-lg max-w-lg w-full p-5 shadow-md space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="font-bold text-base text-ink-primary font-mono-num">
+                Hóa đơn đang mở / Chưa thanh toán ({openInvoices.length})
               </h3>
               <button
                 type="button"
                 onClick={() => setShowOpenOrdersModal(false)}
-                className="w-10 h-10 rounded-full bg-gray-100 font-bold cursor-pointer"
+                aria-label="Đóng"
+                className="min-w-11 min-h-11 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong font-bold text-ink-primary cursor-pointer"
               >
                 ✕
               </button>
             </div>
             <div className="flex-1 overflow-y-auto space-y-2">
               {openInvoices.length === 0 ? (
-                <p className="text-center text-gray-400 text-xs py-10">
+                <p className="text-center text-ink-muted text-xs py-10">
                   Không có hóa đơn nào đang chờ thanh toán!
                 </p>
               ) : (
@@ -2602,24 +2606,24 @@ export default function PosPage() {
                     type="button"
                     key={hd.maHoaDon}
                     onClick={() => handleOpenExistingInvoice(hd.maHoaDon)}
-                    className="w-full p-3.5 rounded-xl border border-gray-200 hover:border-amber-600 hover:bg-amber-50/60 flex items-center justify-between text-left cursor-pointer"
+                    className="w-full p-3.5 rounded-lg bg-surface-1 border border-border-subtle hover:border-accent hover:bg-surface-3 flex items-center justify-between text-left cursor-pointer"
                   >
                     <div>
-                      <p className="font-extrabold text-sm text-gray-800 flex items-center gap-1.5 flex-wrap">
+                      <p className="font-bold text-sm text-ink-primary flex items-center gap-1.5 flex-wrap">
                         {Number(hd.soThuTuNgay) > 0 && (
-                          <span className="px-2 py-0.5 rounded bg-stone-900 text-amber-300 font-black text-xs">
+                          <span className="px-2 py-0.5 rounded bg-ink-primary text-surface-1 font-bold font-mono-num text-xs">
                             SỐ #{String(hd.soThuTuNgay).padStart(2, '0')}
                           </span>
                         )}
-                        <span>
-                          #{hd.maHoaDon} • {hd.tenBan || '🛍️ Mang đi (Chưa thu tiền)'}
+                        <span className="font-mono-num">
+                          #{hd.maHoaDon} • {hd.tenBan || 'Mang đi (Chưa thu tiền)'}
                         </span>
                       </p>
-                      <p className="text-xs text-gray-500">
+                      <p className="text-xs text-ink-secondary font-mono-num">
                         {hd.tongLy} ly {hd.tenKH ? `• KH: ${hd.tenKH}` : ''}
                       </p>
                     </div>
-                    <span className="font-black text-amber-800 text-sm">
+                    <span className="font-bold font-mono-num text-accent text-sm">
                       {formatVND(hd.tongTamTinh)}
                     </span>
                   </button>
@@ -2786,18 +2790,19 @@ export default function PosPage() {
       {/* [Wave 3B — P1-02] Modal chọn món theo Slot cho Combo */}
       {pickingCombo && (
         <div role="dialog" aria-modal="true" data-pos-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
+          <div className="bg-surface-2 border border-border-subtle rounded-lg max-w-md w-full p-5 shadow-md space-y-4">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div>
-                <h3 className="text-lg font-extrabold text-purple-900">🎁 {pickingCombo.tenCombo}</h3>
-                <p className="text-xs text-purple-700 font-bold">
+                <h3 className="text-lg font-bold text-ink-primary">{pickingCombo.tenCombo}</h3>
+                <p className="text-xs text-accent font-bold font-mono-num">
                   Giá Combo: {formatVND(pickingCombo.giaBanCombo)}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPickingCombo(null)}
-                className="w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 font-bold cursor-pointer"
+                aria-label="Đóng"
+                className="min-w-11 min-h-11 rounded-lg bg-surface-1 hover:bg-surface-3 border border-border-strong font-bold text-ink-primary cursor-pointer"
               >
                 ✕
               </button>
@@ -2812,7 +2817,7 @@ export default function PosPage() {
                     : []
                 return (
                   <div key={sl.id} className="space-y-1.5">
-                    <label className="block text-xs font-extrabold uppercase text-stone-700">
+                    <label className="block text-xs font-bold uppercase text-ink-secondary font-mono-num">
                       {sl.tenSlot} (Chọn {selectedList.length}/{maxPick})
                     </label>
                     <div className="grid grid-cols-2 gap-2">
@@ -2846,15 +2851,15 @@ export default function PosPage() {
                                 return { ...prev, [sl.id]: [...cur.slice(1), it.maMon] }
                               })
                             }
-                            className={`min-h-11 px-3 py-2 rounded-xl text-xs font-bold border text-left cursor-pointer flex items-center justify-between gap-1 ${
+                            className={`min-h-11 px-3 py-2 rounded-lg text-xs font-bold border text-left cursor-pointer flex items-center justify-between gap-1 ${
                               active
-                                ? 'bg-purple-700 text-white border-purple-700'
-                                : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-purple-50'
+                                ? 'bg-accent text-accent-text border-accent'
+                                : 'bg-surface-1 text-ink-primary border-border-strong hover:bg-surface-3'
                             }`}
                           >
                             <span>{it.tenMon || it.maMon} ({it.kichThuocMacDinh || 'M'})</span>
                             {maxPick > 1 && pickCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px]">x{pickCount}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-black/20 text-[10px] font-mono-num">x{pickCount}</span>
                             )}
                           </button>
                         )
@@ -2915,9 +2920,9 @@ export default function PosPage() {
                 toast.success(`🎁 Đã thêm ${pickingCombo.tenCombo} vào giỏ!`)
                 setPickingCombo(null)
               }}
-              className="w-full min-h-12 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-sm cursor-pointer"
+              className="btn btn-primary w-full min-h-12 text-sm font-mono-num"
             >
-              ➕ Thêm Combo vào giỏ ({formatVND(pickingCombo.giaBanCombo)})
+              + Thêm Combo vào giỏ ({formatVND(pickingCombo.giaBanCombo)})
             </button>
           </div>
         </div>
@@ -2926,30 +2931,30 @@ export default function PosPage() {
       {/* [Wave 3B — P1-02] Mobile Thumb Zone: thanh thao tác nhanh cố định ở đáy màn hình < 768px */}
       <div
         data-testid="mobile-thumb-zone"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-t border-stone-200 px-3 py-2 flex items-center justify-between gap-2 shadow-lg"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-surface-2/95 backdrop-blur border-t border-border-subtle px-3 py-2 flex items-center justify-between gap-2 shadow-md"
       >
         <button
           type="button"
           onClick={() => searchInputRef.current?.focus()}
-          className="min-h-11 px-3 rounded-xl bg-stone-100 text-stone-800 text-xs font-extrabold flex-1 cursor-pointer"
+          className="min-h-11 px-3 rounded-lg bg-surface-1 border border-border-strong text-ink-primary text-xs font-semibold flex-1 cursor-pointer"
         >
-          🔍 Tìm món
+          Tìm món
         </button>
         <button
           type="button"
           disabled={cart.length === 0 || submitting}
           onClick={() => void handleSubmitOrder()}
-          className="min-h-11 px-3 rounded-xl bg-amber-600 text-white text-xs font-extrabold flex-1 cursor-pointer disabled:opacity-40"
+          className="btn btn-primary min-h-11 px-3 text-xs flex-1 font-mono-num"
         >
-          🧾 Gửi đơn ({cart.reduce((s, i) => s + Number(i.soLuong || 1), 0)})
+          Gửi đơn ({cart.reduce((s, i) => s + Number(i.soLuong || 1), 0)})
         </button>
         <button
           type="button"
           disabled={cart.length === 0 || submitting}
           onClick={() => void handleStartVietQrOrder()}
-          className="min-h-11 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold flex-1 cursor-pointer disabled:opacity-40"
+          className="min-h-11 px-3 rounded-lg bg-surface-1 border border-border-strong text-ink-primary text-xs font-semibold flex-1 cursor-pointer disabled:opacity-40"
         >
-          📱 VietQR
+          VietQR
         </button>
       </div>
       </PosErrorBoundary>

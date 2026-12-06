@@ -189,13 +189,13 @@ export default function BlindStocktakePage() {
   const recountSet = new Set((session?.recountItems || []).map((x) => x.maNL))
 
   return (
-    <div className="min-h-screen bg-stone-100 flex flex-col">
-      <header className="sticky top-0 z-30 bg-stone-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-md">
+    <div className="min-h-screen bg-surface-1 text-ink-primary flex flex-col">
+      <header className="sticky top-0 z-30 bg-surface-2 border-b border-border-subtle text-ink-primary px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-base sm:text-lg font-extrabold text-amber-400 truncate">
-            🕵️ Kiểm Kê Kho Mù 60s (Cuối Ca)
+          <h1 className="font-display text-base sm:text-lg font-bold text-ink-primary truncate">
+            Kiểm Kê Kho Mù 60s (Cuối Ca)
           </h1>
-          <p className="text-xs text-stone-300 truncate">
+          <p className="text-xs text-ink-secondary truncate">
             {user?.tenNV} • {ROLE_LABEL[userRole] || 'Nhân viên ca'} • Đã ẩn tồn hệ thống &amp; giá vốn
           </p>
         </div>
@@ -205,27 +205,36 @@ export default function BlindStocktakePage() {
             <button
               type="button"
               onClick={() => navigate('/pos')}
-              className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-xs font-bold cursor-pointer"
+              className="btn bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary px-3 text-xs gap-1.5"
             >
-              🖥️ POS
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25" />
+              </svg>
+              POS
             </button>
           )}
           {[ROLES.QUAN_LY, ROLES.BARISTA].includes(userRole) && (
             <button
               type="button"
               onClick={() => navigate('/barista')}
-              className="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-xs font-bold cursor-pointer"
+              className="btn bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary px-3 text-xs gap-1.5"
             >
-              🍹 KDS Bar
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M18 8h1a4 4 0 0 1 0 8h-1M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8Zm4-5v2m4-2v2m4-2v2" />
+              </svg>
+              KDS Bar
             </button>
           )}
           {userRole === ROLES.QUAN_LY && (
             <button
               type="button"
               onClick={() => navigate('/admin/kho')}
-              className="px-3 py-2 rounded-xl bg-stone-700 hover:bg-stone-600 text-xs font-bold cursor-pointer"
+              className="btn bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary px-3 text-xs gap-1.5"
             >
-              📦 Quản trị Kho
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
+              </svg>
+              Quản trị Kho
             </button>
           )}
           <button
@@ -234,7 +243,7 @@ export default function BlindStocktakePage() {
               logout()
               navigate('/login', { replace: true })
             }}
-            className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-bold cursor-pointer"
+            className="btn bg-status-danger-bg hover:bg-status-danger text-status-danger hover:text-white border border-status-danger/30 px-3 text-xs"
           >
             Đăng xuất
           </button>
@@ -242,14 +251,19 @@ export default function BlindStocktakePage() {
       </header>
 
       <main className="flex-1 max-w-4xl w-full mx-auto p-3 sm:p-5 space-y-4">
-        <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-xs font-bold text-stone-700">
-              {session?.sessionId
-                ? `Phiên đang mở: #${session.sessionId} • Chi nhánh: ${session.branchId}`
-                : 'Chưa có phiên kiểm kê đang mở'}
+            <p className="text-xs font-bold text-ink-primary">
+              {session?.sessionId ? (
+                <>
+                  Phiên đang mở: <span className="font-mono-num">#{session.sessionId}</span> • Chi nhánh:{' '}
+                  <span className="font-mono-num">{session.branchId}</span>
+                </>
+              ) : (
+                'Chưa có phiên kiểm kê đang mở'
+              )}
             </p>
-            <p className="text-[11px] text-stone-500">
+            <p className="text-xs text-ink-secondary">
               Hệ thống tự động bù trừ tiêu hao bán hàng phát sinh trong lúc bạn đang cân đếm.
             </p>
           </div>
@@ -261,11 +275,13 @@ export default function BlindStocktakePage() {
                 setKeyOnly(true)
                 void startSession(true)
               }}
-              className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-                keyOnly ? 'bg-amber-600 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold cursor-pointer transition ${
+                keyOnly
+                  ? 'bg-accent text-accent-text'
+                  : 'bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary'
               }`}
             >
-              ⚡ Key Items (60s)
+              Key Items (60s)
             </button>
             <button
               type="button"
@@ -274,24 +290,29 @@ export default function BlindStocktakePage() {
                 setKeyOnly(false)
                 void startSession(false)
               }}
-              className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-                !keyOnly ? 'bg-amber-600 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold cursor-pointer transition ${
+                !keyOnly
+                  ? 'bg-accent text-accent-text'
+                  : 'bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary'
               }`}
             >
-              📋 Tất cả nguyên liệu
+              Tất cả nguyên liệu
             </button>
           </div>
         </div>
 
         {session?.recountItems && session.recountItems.length > 0 && (
-          <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 text-amber-900 space-y-1">
-            <p className="text-sm font-extrabold">
-              ⚠️ Yêu cầu cân/đếm lại lần 2 (Không hiển thị tồn lý thuyết)
+          <div className="bg-status-warning-bg border border-status-warning/50 rounded-2xl p-4 text-ink-primary space-y-1">
+            <p className="text-sm font-bold text-status-warning flex items-center gap-1.5">
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+              </svg>
+              Yêu cầu cân/đếm lại lần 2 (Không hiển thị tồn lý thuyết)
             </p>
-            <p className="text-xs">
+            <p className="text-xs text-ink-secondary">
               Vui lòng kiểm tra lại chính xác số lượng thực tế các mã sau:{' '}
-              <strong>{session.recountItems.map((x) => x.tenNL).join(', ')}</strong>, sau đó bấm{' '}
-              <strong>Xác nhận kiểm đếm lần 2</strong>.
+              <strong className="text-ink-primary">{session.recountItems.map((x) => x.tenNL).join(', ')}</strong>, sau đó bấm{' '}
+              <strong className="text-ink-primary">Xác nhận kiểm đếm lần 2</strong>.
             </p>
           </div>
         )}
@@ -300,39 +321,38 @@ export default function BlindStocktakePage() {
           <div
             className={`border rounded-2xl p-4 space-y-2 ${
               lastResult.trangThaiDuyet === 'PENDING_APPROVAL'
-                ? 'bg-amber-50 border-amber-300'
-                : 'bg-emerald-50 border-emerald-300'
+                ? 'bg-status-warning-bg border-status-warning/50'
+                : 'bg-status-success-bg border-status-success/40'
             }`}
           >
             <p
-              className={`text-sm font-extrabold ${
-                lastResult.trangThaiDuyet === 'PENDING_APPROVAL' ? 'text-amber-900' : 'text-emerald-900'
+              className={`text-sm font-bold ${
+                lastResult.trangThaiDuyet === 'PENDING_APPROVAL' ? 'text-status-warning' : 'text-status-success'
               }`}
             >
-              {lastResult.message || `✅ Đã ghi nhận phiếu kiểm kê #${lastResult.maGiaoDich}`}
+              {lastResult.message || `Đã ghi nhận phiếu kiểm kê #${lastResult.maGiaoDich}`}
             </p>
-            <p
-              className={`text-xs ${
-                lastResult.trangThaiDuyet === 'PENDING_APPROVAL' ? 'text-amber-800' : 'text-emerald-800'
-              }`}
-            >
+            <p className="text-xs text-ink-primary">
               Trạng thái: <strong>{lastResult.trangThaiDuyet}</strong> • Mã phiếu:{' '}
-              <strong>#{lastResult.maGiaoDich}</strong>
+              <strong className="font-mono-num">#{lastResult.maGiaoDich}</strong>
               {lastResult.trangThaiDuyet === 'PENDING_APPROVAL' &&
                 ' • Đang chờ Quản lý duyệt trước khi cập nhật tồn kho.'}
             </p>
-            <div className="flex gap-2 pt-1">
+            <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => void startSession(keyOnly)}
-                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                className="btn btn-primary px-4 text-xs gap-1.5"
               >
-                🔄 Mở phiên kiểm mới
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                </svg>
+                Mở phiên kiểm mới
               </button>
               <button
                 type="button"
                 onClick={() => navigate(ROLE_HOME[userRole] || '/pos')}
-                className="px-4 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-bold cursor-pointer"
+                className="btn bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary px-4 text-xs"
               >
                 Quay lại màn hình làm việc
               </button>
@@ -348,32 +368,32 @@ export default function BlindStocktakePage() {
                 return (
                   <div
                     key={r.maNL}
-                    className={`bg-white rounded-2xl border p-4 shadow-sm space-y-3 ${
-                      needRecount ? 'border-amber-500 ring-2 ring-amber-200' : 'border-stone-200'
+                    className={`card p-4 space-y-3 ${
+                      needRecount ? 'border-status-warning ring-2 ring-status-warning/30' : ''
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-sm font-extrabold text-stone-900">
+                        <p className="text-sm font-bold text-ink-primary">
                           {r.tenNL}{' '}
                           {r.isKeyItem && (
-                            <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                            <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-accent-soft text-accent-soft-text font-bold">
                               KEY
                             </span>
                           )}
                           {needRecount && (
-                            <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-bold">
+                            <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-status-danger-bg text-status-danger font-bold">
                               ĐẾM LẠI LẦN 2
                             </span>
                           )}
                         </p>
-                        <p className="text-[11px] text-stone-500">
-                          Mã: {r.maNL} • Đơn vị gốc: <strong>{r.donViTinh}</strong>
+                        <p className="text-xs text-ink-secondary">
+                          Mã: <span className="font-mono-num">{r.maNL}</span> • Đơn vị gốc: <strong>{r.donViTinh}</strong>
                         </p>
                       </div>
                       <div className="text-right">
-                        <span className="text-[11px] text-stone-500 block">Tổng quy đổi</span>
-                        <span className="text-sm font-black text-emerald-700">
+                        <span className="text-[11px] text-ink-muted block">Tổng quy đổi</span>
+                        <span className="font-mono-num text-sm font-extrabold text-status-success">
                           {r.soLuong !== '' ? `${r.soLuong} ${r.donViTinh}` : '—'}
                         </span>
                       </div>
@@ -383,8 +403,8 @@ export default function BlindStocktakePage() {
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {r.donViQuyDoi.map((u) => (
                           <label key={u.id} className="block text-xs">
-                            <span className="text-[11px] font-semibold text-stone-600 block mb-1">
-                              {u.tenDonVi} (×{u.heSoQuyDoi} {r.donViTinh})
+                            <span className="text-xs font-semibold text-ink-secondary block mb-1">
+                              {u.tenDonVi} (<span className="font-mono-num">×{u.heSoQuyDoi}</span> {r.donViTinh})
                             </span>
                             <input
                               type="number"
@@ -394,12 +414,12 @@ export default function BlindStocktakePage() {
                               value={r.compoundQtys?.[String(u.id)] ?? ''}
                               onChange={(e) => updateCompoundUnit(idx, String(u.id), e.target.value)}
                               placeholder="0"
-                              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-bold focus:outline-none focus:border-amber-500"
+                              className="input font-mono-num text-sm font-bold"
                             />
                           </label>
                         ))}
                         <label className="block text-xs">
-                          <span className="text-[11px] font-semibold text-stone-600 block mb-1">
+                          <span className="text-xs font-semibold text-ink-secondary block mb-1">
                             Lẻ ({r.donViTinh})
                           </span>
                           <input
@@ -410,13 +430,13 @@ export default function BlindStocktakePage() {
                             value={r.compoundQtys?.__BASE__ ?? ''}
                             onChange={(e) => updateCompoundUnit(idx, '__BASE__', e.target.value)}
                             placeholder="0"
-                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-bold focus:outline-none focus:border-amber-500"
+                            className="input font-mono-num text-sm font-bold"
                           />
                         </label>
                       </div>
                     ) : (
                       <label className="block text-xs">
-                        <span className="text-[11px] font-semibold text-stone-600 block mb-1">
+                        <span className="text-xs font-semibold text-ink-secondary block mb-1">
                           Số lượng thực tế ({r.donViTinh})
                         </span>
                         <input
@@ -427,7 +447,7 @@ export default function BlindStocktakePage() {
                           value={r.soLuong}
                           onChange={(e) => updateDirectBaseQty(idx, e.target.value)}
                           placeholder={`Nhập số ${r.donViTinh} thực tế đếm được...`}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm font-bold focus:outline-none focus:border-amber-500"
+                          className="input font-mono-num text-sm font-bold"
                         />
                       </label>
                     )}
@@ -436,24 +456,24 @@ export default function BlindStocktakePage() {
               })}
             </div>
 
-            <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-sm flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+            <div className="card p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
               <input
                 type="text"
                 value={ghiChu}
                 onChange={(e) => setGhiChu(e.target.value)}
                 placeholder="Ghi chú kiểm kê cuối ca..."
-                className="flex-1 px-3.5 py-2.5 rounded-xl border border-stone-300 text-xs font-medium"
+                className="input flex-1 text-xs font-medium"
               />
               <button
                 type="submit"
                 disabled={submitting || loading}
-                className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-extrabold shadow cursor-pointer"
+                className="btn btn-primary px-6 text-sm font-bold"
               >
                 {submitting
                   ? 'Đang nộp phiếu...'
                   : session?.recountItems
-                  ? '✅ Xác nhận Kiểm đếm Lần 2'
-                  : '📤 Nộp Phiếu Kiểm Kê Mù'}
+                  ? 'Xác nhận Kiểm đếm Lần 2'
+                  : 'Nộp Phiếu Kiểm Kê Mù'}
               </button>
             </div>
           </form>

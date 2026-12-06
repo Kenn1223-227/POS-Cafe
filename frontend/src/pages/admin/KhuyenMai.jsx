@@ -128,31 +128,31 @@ export default function KhuyenMai() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold text-gray-800">
-          🎁 Khuyến Mãi (Happy Hour / Mã Giảm Giá) &amp; Quy Tắc Điểm Loyalty
+        <h1 className="font-display text-2xl font-bold text-ink-primary tracking-tight">
+          Khuyến Mãi (Happy Hour / Mã Giảm Giá) &amp; Quy Tắc Điểm Loyalty
         </h1>
-        <p className="text-xs text-gray-500 mt-1">
-          Quy đổi Loyalty mặc định: <b>Tích 1 điểm / 10.000đ</b> thực thanh toán • <b>Đổi 1 điểm = 1.000đ</b> trừ thẳng vào hóa đơn tại quầy POS.
+        <p className="text-xs text-ink-secondary mt-1">
+          Quy đổi Loyalty mặc định: <b>Tích <span className="font-mono-num">1</span> điểm / <span className="font-mono-num">10.000đ</span></b> thực thanh toán • <b>Đổi <span className="font-mono-num">1</span> điểm = <span className="font-mono-num">1.000đ</span></b> trừ thẳng vào hóa đơn tại quầy POS.
         </p>
       </div>
 
       {/* Form tạo chương trình khuyến mãi */}
-      <form onSubmit={handleCreate} className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-4 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <h3 className="font-extrabold text-sm text-gray-800">➕ Tạo Chương Trình Khuyến Mãi Mới</h3>
+      <form onSubmit={handleCreate} className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
+          <h3 className="font-display font-bold text-lg text-ink-primary">Tạo Chương Trình Khuyến Mãi Mới</h3>
           <div className="flex gap-2">
             {[
-              { id: 'CODE', label: '🎟️ Mã giảm giá (Voucher Code)' },
-              { id: 'HAPPY_HOUR', label: '⏰ Happy Hour (Tự động theo giờ)' },
+              { id: 'CODE', label: 'Mã giảm giá (Voucher Code)' },
+              { id: 'HAPPY_HOUR', label: 'Happy Hour (Tự động theo giờ)' },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setForm((prev) => ({ ...prev, loaiKM: t.id }))}
-                className={`px-3.5 py-2 rounded-xl font-bold border cursor-pointer transition ${
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl font-bold border cursor-pointer transition ${
                   form.loaiKM === t.id
-                    ? 'bg-amber-700 text-white border-amber-700'
-                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                    ? 'bg-accent text-accent-text border-accent'
+                    : 'bg-surface-1 text-ink-primary border-border-strong hover:bg-surface-3'
                 }`}
               >
                 {t.label}
@@ -163,7 +163,7 @@ export default function KhuyenMai() {
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="md:col-span-2">
-            <label className="block font-bold text-gray-600 mb-1">Tên chương trình *</label>
+            <label className="block font-bold text-ink-secondary mb-1">Tên chương trình *</label>
             <input
               type="text"
               required
@@ -174,13 +174,13 @@ export default function KhuyenMai() {
                   ? 'VD: Happy Hour Khung giờ vàng 14h–17h giảm 20%'
                   : 'VD: Khai trương giảm 15% cho khách mới'
               }
-              className="w-full px-3 py-2 border rounded-xl outline-none focus:ring-2 focus:ring-amber-600"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl outline-none focus:border-accent"
             />
           </div>
 
           {form.loaiKM === 'CODE' && (
             <div>
-              <label className="block font-bold text-gray-600 mb-1">Mã giảm giá (Code) *</label>
+              <label className="block font-bold text-ink-secondary mb-1">Mã giảm giá (Code) *</label>
               <input
                 type="text"
                 required
@@ -189,17 +189,17 @@ export default function KhuyenMai() {
                   setForm({ ...form, maCode: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') })
                 }
                 placeholder="VD: CAFE15"
-                className="w-full px-3 py-2 border rounded-xl font-mono font-extrabold uppercase outline-none focus:ring-2 focus:ring-amber-600"
+                className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono font-extrabold uppercase outline-none focus:border-accent"
               />
             </div>
           )}
 
           <div>
-            <label className="block font-bold text-gray-600 mb-1">Kiểu giảm</label>
+            <label className="block font-bold text-ink-secondary mb-1">Kiểu giảm</label>
             <select
               value={form.kieuGiam}
               onChange={(e) => setForm({ ...form, kieuGiam: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl bg-white font-bold"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold"
             >
               <option value="PERCENT">Giảm theo Phần trăm (%)</option>
               <option value="FIXED">Giảm số tiền cố định (VND)</option>
@@ -207,7 +207,7 @@ export default function KhuyenMai() {
           </div>
 
           <div>
-            <label className="block font-bold text-gray-600 mb-1">
+            <label className="block font-bold text-ink-secondary mb-1">
               {form.kieuGiam === 'PERCENT' ? 'Phần trăm giảm (%) *' : 'Số tiền giảm (VND) *'}
             </label>
             <input
@@ -217,13 +217,13 @@ export default function KhuyenMai() {
               max={form.kieuGiam === 'PERCENT' ? 100 : undefined}
               value={form.giaTriGiam}
               onChange={(e) => setForm({ ...form, giaTriGiam: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl font-bold outline-none focus:ring-2 focus:ring-amber-600"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold font-mono-num outline-none focus:border-accent"
             />
           </div>
 
           {form.kieuGiam === 'PERCENT' && (
             <div>
-              <label className="block font-bold text-gray-600 mb-1">Giảm tối đa (VND, tùy chọn)</label>
+              <label className="block font-bold text-ink-secondary mb-1">Giảm tối đa (VND, tùy chọn)</label>
               <input
                 type="number"
                 min="0"
@@ -231,79 +231,79 @@ export default function KhuyenMai() {
                 value={form.giamToiDa}
                 onChange={(e) => setForm({ ...form, giamToiDa: e.target.value })}
                 placeholder="VD: 30000"
-                className="w-full px-3 py-2 border rounded-xl"
+                className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num"
               />
             </div>
           )}
 
           <div>
-            <label className="block font-bold text-gray-600 mb-1">Đơn tối thiểu (VND)</label>
+            <label className="block font-bold text-ink-secondary mb-1">Đơn tối thiểu (VND)</label>
             <input
               type="number"
               min="0"
               step="1000"
               value={form.donToiThieu}
               onChange={(e) => setForm({ ...form, donToiThieu: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num"
             />
           </div>
 
           <div>
-            <label className="block font-bold text-gray-600 mb-1">Giới hạn lượt dùng (trống = ∞)</label>
+            <label className="block font-bold text-ink-secondary mb-1">Giới hạn lượt dùng (trống = ∞)</label>
             <input
               type="number"
               min="1"
               value={form.gioiHanLuotDung}
               onChange={(e) => setForm({ ...form, gioiHanLuotDung: e.target.value })}
               placeholder="VD: 100"
-              className="w-full px-3 py-2 border rounded-xl"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num"
             />
           </div>
 
           <div>
-            <label className="block font-bold text-gray-600 mb-1">Từ ngày (tùy chọn)</label>
+            <label className="block font-bold text-ink-secondary mb-1">Từ ngày (tùy chọn)</label>
             <input
               type="date"
               value={form.tuNgay}
               onChange={(e) => setForm({ ...form, tuNgay: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num"
             />
           </div>
 
           <div>
-            <label className="block font-bold text-gray-600 mb-1">Đến ngày (tùy chọn)</label>
+            <label className="block font-bold text-ink-secondary mb-1">Đến ngày (tùy chọn)</label>
             <input
               type="date"
               value={form.denNgay}
               onChange={(e) => setForm({ ...form, denNgay: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl"
+              className="w-full px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num"
             />
           </div>
         </div>
 
         {form.loaiKM === 'HAPPY_HOUR' && (
-          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center gap-4">
+          <div className="p-3.5 rounded-xl bg-surface-1 border border-border-subtle flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-amber-950">⏰ Khung giờ (VN):</span>
+              <span className="font-bold text-ink-primary">Khung giờ (VN):</span>
               <input
                 type="time"
                 required
                 value={form.khungGioTu}
                 onChange={(e) => setForm({ ...form, khungGioTu: e.target.value })}
-                className="px-2.5 py-1.5 bg-white border rounded-lg font-bold"
+                className="px-2.5 py-1.5 bg-surface-2 border border-border-strong text-ink-primary rounded-lg font-bold font-mono-num"
               />
-              <span>→</span>
+              <span className="text-ink-muted">→</span>
               <input
                 type="time"
                 required
                 value={form.khungGioDen}
                 onChange={(e) => setForm({ ...form, khungGioDen: e.target.value })}
-                className="px-2.5 py-1.5 bg-white border rounded-lg font-bold"
+                className="px-2.5 py-1.5 bg-surface-2 border border-border-strong text-ink-primary rounded-lg font-bold font-mono-num"
               />
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-bold text-amber-950 mr-1">📅 Ngày áp dụng:</span>
+              <span className="font-bold text-ink-primary mr-1">Ngày áp dụng:</span>
               {WEEKDAYS.map((d) => {
                 const active = form.ngayTrongTuan.includes(d.id)
                 return (
@@ -311,10 +311,10 @@ export default function KhuyenMai() {
                     key={d.id}
                     type="button"
                     onClick={() => toggleWeekday(d.id)}
-                    className={`w-9 h-8 rounded-lg font-bold border cursor-pointer ${
+                    className={`min-h-[44px] w-10 rounded-lg font-bold border cursor-pointer ${
                       active
-                        ? 'bg-amber-700 text-white border-amber-700'
-                        : 'bg-white text-gray-600 border-gray-300'
+                        ? 'bg-accent text-accent-text border-accent'
+                        : 'bg-surface-2 text-ink-secondary border-border-strong hover:bg-surface-3'
                     }`}
                   >
                     {d.label}
@@ -329,38 +329,38 @@ export default function KhuyenMai() {
           <button
             type="submit"
             disabled={saving}
-            className="px-5 py-2.5 bg-amber-700 hover:bg-amber-800 text-white font-extrabold rounded-xl shadow cursor-pointer disabled:opacity-50"
+            className="btn btn-primary px-5 text-xs font-extrabold"
           >
-            {saving ? 'Đang tạo...' : '💾 Tạo chương trình khuyến mãi'}
+            {saving ? 'Đang tạo...' : 'Tạo chương trình khuyến mãi'}
           </button>
         </div>
       </form>
 
       {/* Danh sách chương trình khuyến mãi */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-3">
+      <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-extrabold text-sm text-gray-800">
-            📋 Danh sách Khuyến mãi của quán ({list.length})
+          <h3 className="font-display font-bold text-lg text-ink-primary">
+            Danh sách Khuyến mãi của quán (<span className="font-mono-num">{list.length}</span>)
           </h3>
           <button
             type="button"
             onClick={loadList}
-            className="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-xs font-bold cursor-pointer"
+            className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary text-xs font-bold cursor-pointer"
           >
-            ↻ Tải lại
+            Tải lại
           </button>
         </div>
 
         {loading ? (
-          <p className="text-xs text-gray-400 py-6 text-center">Đang tải danh sách khuyến mãi...</p>
+          <p className="text-xs text-ink-muted py-6 text-center">Đang tải danh sách khuyến mãi...</p>
         ) : list.length === 0 ? (
-          <p className="text-xs text-gray-400 py-8 text-center italic">
+          <p className="text-xs text-ink-muted py-8 text-center italic">
             Chưa có chương trình khuyến mãi nào. Hãy tạo Mã giảm giá hoặc Happy Hour ở trên!
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-gray-50 text-gray-600 uppercase">
+              <thead className="bg-surface-3 text-ink-secondary uppercase">
                 <tr>
                   <th className="p-2.5">Loại / Mã</th>
                   <th className="p-2.5">Chương trình</th>
@@ -371,42 +371,44 @@ export default function KhuyenMai() {
                   <th className="p-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-border-subtle">
                 {list.map((km) => (
-                  <tr key={km.id} className="hover:bg-gray-50">
+                  <tr key={km.id} className="hover:bg-surface-3/60">
                     <td className="p-2.5">
                       {km.loaiKM === 'HAPPY_HOUR' ? (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-extrabold text-[10px]">
-                          ⏰ HAPPY HOUR
+                        <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent-soft-text font-extrabold text-[10px]">
+                          HAPPY HOUR
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-mono font-extrabold text-[11px]">
+                        <span className="px-2 py-0.5 rounded bg-surface-1 border border-border-strong text-ink-primary font-mono font-extrabold text-[11px]">
                           {km.maCode}
                         </span>
                       )}
                     </td>
-                    <td className="p-2.5 font-bold text-gray-800">{km.tenChuongTrinh}</td>
-                    <td className="p-2.5 font-extrabold text-emerald-700">
+                    <td className="p-2.5 font-bold text-ink-primary">{km.tenChuongTrinh}</td>
+                    <td className="p-2.5 font-extrabold text-status-success font-mono-num">
                       {km.kieuGiam === 'PERCENT'
                         ? `-${km.giaTriGiam}%${km.giamToiDa ? ` (tối đa ${formatVND(km.giamToiDa)})` : ''}`
                         : `-${formatVND(km.giaTriGiam)}`}
                     </td>
-                    <td className="p-2.5 text-gray-600 space-y-0.5">
-                      {km.donToiThieu > 0 && <p>Đơn tối thiểu: <b>{formatVND(km.donToiThieu)}</b></p>}
+                    <td className="p-2.5 text-ink-secondary space-y-0.5">
+                      {km.donToiThieu > 0 && <p>Đơn tối thiểu: <b className="font-mono-num text-ink-primary">{formatVND(km.donToiThieu)}</b></p>}
                       {km.khungGioTu && km.khungGioDen && (
-                        <p>Khung giờ: <b>{km.khungGioTu}–{km.khungGioDen}</b></p>
+                        <p>Khung giờ: <b className="font-mono-num text-ink-primary">{km.khungGioTu}–{km.khungGioDen}</b></p>
                       )}
                       {(km.tuNgay || km.denNgay) && (
-                        <p>{km.tuNgay || '...'} → {km.denNgay || '...'}</p>
+                        <p className="font-mono-num">{km.tuNgay || '...'} → {km.denNgay || '...'}</p>
                       )}
                     </td>
-                    <td className="p-2.5 text-center font-mono font-bold">
+                    <td className="p-2.5 text-center font-mono-num font-bold text-ink-primary">
                       {km.soLuotDaDung} / {km.gioiHanLuotDung ?? '∞'}
                     </td>
                     <td className="p-2.5">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                          km.dangHoatDong ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'
+                          km.dangHoatDong
+                            ? 'bg-status-success-bg text-status-success'
+                            : 'bg-surface-3 text-ink-muted'
                         }`}
                       >
                         {km.dangHoatDong ? 'ĐANG CHẠY' : 'TẠM NGƯNG'}
@@ -416,10 +418,10 @@ export default function KhuyenMai() {
                       <button
                         type="button"
                         onClick={() => handleToggle(km)}
-                        className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                        className={`min-h-[44px] px-3 py-1.5 rounded-xl font-bold cursor-pointer border ${
                           km.dangHoatDong
-                            ? 'bg-amber-100 hover:bg-amber-200 text-amber-900'
-                            : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'
+                            ? 'bg-status-warning-bg hover:bg-surface-3 text-status-warning border-status-warning/40'
+                            : 'bg-status-success-bg hover:bg-surface-3 text-status-success border-status-success/40'
                         }`}
                       >
                         {km.dangHoatDong ? 'Tạm ngưng' : 'Bật lại'}
@@ -427,7 +429,7 @@ export default function KhuyenMai() {
                       <button
                         type="button"
                         onClick={() => handleDelete(km)}
-                        className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold cursor-pointer"
+                        className="min-h-[44px] px-3 py-1.5 rounded-xl bg-status-danger-bg hover:bg-surface-3 border border-status-danger/40 text-status-danger font-bold cursor-pointer"
                       >
                         Xóa
                       </button>

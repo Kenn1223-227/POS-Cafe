@@ -11,15 +11,15 @@ import ConfirmPinModal from '../../components/ConfirmPinModal'
 import axiosClient from '../../api/axiosClient'
 
 const TRAM_KDS_OPTIONS = [
-  { value: 'BAR_CHINH', label: '☕ Bar Chính (Espresso / Cà phê)' },
-  { value: 'BAR_LANH', label: '🧋 Bar Lạnh (Trà / Đá xay)' },
-  { value: 'BEP_BANH', label: '🥐 Bếp & Bánh ngọt' },
+  { value: 'BAR_CHINH', label: 'Bar Chính (Espresso / Cà phê)' },
+  { value: 'BAR_LANH', label: 'Bar Lạnh (Trà / Đá xay)' },
+  { value: 'BEP_BANH', label: 'Bếp & Bánh ngọt' },
 ]
 
 const TRAM_KDS_BADGE = {
-  BAR_CHINH: { text: '☕ Bar Chính', cls: 'bg-amber-100 text-amber-900' },
-  BAR_LANH: { text: '🧋 Bar Lạnh', cls: 'bg-sky-100 text-sky-900' },
-  BEP_BANH: { text: '🥐 Bếp Bánh', cls: 'bg-orange-100 text-orange-900' },
+  BAR_CHINH: { text: 'Bar Chính', cls: 'bg-accent-soft text-accent-soft-text' },
+  BAR_LANH: { text: 'Bar Lạnh', cls: 'bg-surface-3 text-ink-primary' },
+  BEP_BANH: { text: 'Bếp Bánh', cls: 'bg-status-warning-bg text-status-warning' },
 }
 
 const DEFAULT_FORM = {
@@ -389,8 +389,8 @@ export default function ThucDon() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-800">
-          ☕ Quản lý Thực đơn, Bảng giá Size & Định lượng BOM
+        <h1 className="font-display text-2xl font-bold text-ink-primary tracking-tight">
+          Quản lý Thực đơn, Bảng giá Size &amp; Định lượng BOM
         </h1>
         <button
           type="button"
@@ -401,13 +401,13 @@ export default function ThucDon() {
             }
             setShowAiImporter(true)
           }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-extrabold shadow-md cursor-pointer ${
+          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5 border ${
             allowAiMenu
-              ? 'bg-gradient-to-r from-amber-700 to-orange-600 hover:from-amber-800 hover:to-orange-700 text-white'
-              : 'bg-gray-200 text-gray-500'
+              ? 'bg-surface-1 hover:bg-surface-3 border-border-strong text-ink-primary'
+              : 'bg-surface-3 border-border-subtle text-ink-muted'
           }`}
         >
-          {allowAiMenu ? '✨ AI Menu Importer (Ảnh / Zalo / CSV)' : '🔒 AI Menu Importer (Đang khóa)'}
+          {allowAiMenu ? 'AI Menu Importer (Ảnh / Zalo / CSV)' : 'AI Menu Importer (Đang khóa)'}
         </button>
       </div>
 
@@ -421,8 +421,8 @@ export default function ThucDon() {
         />
       )}
 
-      <form onSubmit={handleSave} className="bg-white p-5 rounded-2xl shadow-sm space-y-4">
-        <h3 className="font-bold text-gray-700">
+      <form onSubmit={handleSave} className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-4">
+        <h3 className="font-display font-bold text-lg text-ink-primary">
           {editing ? `Đang sửa món: ${editing}` : 'Thêm món mới vào thực đơn'}
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
@@ -433,7 +433,7 @@ export default function ThucDon() {
             placeholder="Mã món (VD: CF01)"
             value={form.maMon}
             onChange={(e) => setForm({ ...form, maMon: e.target.value })}
-            className="px-3 py-2 border rounded-xl text-sm disabled:bg-gray-100"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm font-mono-num disabled:bg-surface-3"
           />
           <input
             type="text"
@@ -441,14 +441,14 @@ export default function ThucDon() {
             placeholder="Tên món..."
             value={form.tenMon}
             onChange={(e) => setForm({ ...form, tenMon: e.target.value })}
-            className="px-3 py-2 border rounded-xl text-sm md:col-span-2"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm md:col-span-2"
           />
           <input
             type="text"
             placeholder="Nhóm món (Cà phê, Trà...)"
             value={form.nhomMon}
             onChange={(e) => setForm({ ...form, nhomMon: e.target.value })}
-            className="px-3 py-2 border rounded-xl text-sm"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm"
           />
           <input
             type="number"
@@ -456,7 +456,7 @@ export default function ThucDon() {
             placeholder="Giá Size S"
             value={form.giaS}
             onChange={(e) => setForm({ ...form, giaS: e.target.value })}
-            className="px-3 py-2 border rounded-xl text-sm"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm font-mono-num"
           />
           <input
             type="number"
@@ -464,37 +464,37 @@ export default function ThucDon() {
             placeholder="Giá Size M"
             value={form.giaM}
             onChange={(e) => setForm({ ...form, giaM: e.target.value })}
-            className="px-3 py-2 border rounded-xl text-sm"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm font-mono-num"
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-gray-600">Giá Size L:</label>
+              <label className="text-xs font-semibold text-ink-secondary">Giá Size L:</label>
               <input
                 type="number"
                 min={0}
                 value={form.giaL}
                 onChange={(e) => setForm({ ...form, giaL: e.target.value })}
-                className="px-3 py-1.5 border rounded-xl text-sm w-28"
+                className="px-3 py-1.5 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm w-28 font-mono-num"
               />
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-gray-600">Giá gốc:</label>
+              <label className="text-xs font-semibold text-ink-secondary">Giá gốc:</label>
               <input
                 type="number"
                 min={0}
                 value={form.giaGoc}
                 onChange={(e) => setForm({ ...form, giaGoc: e.target.value })}
-                className="px-3 py-1.5 border rounded-xl text-sm w-28"
+                className="px-3 py-1.5 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-sm w-28 font-mono-num"
               />
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-gray-600">📍 Trạm KDS:</label>
+              <label className="text-xs font-semibold text-ink-secondary">Trạm KDS:</label>
               <select
                 value={form.tramCheBien || 'BAR_CHINH'}
                 onChange={(e) => setForm({ ...form, tramCheBien: e.target.value })}
-                className="px-3 py-1.5 border rounded-xl text-xs font-bold bg-white"
+                className="px-3 py-1.5 bg-surface-1 border border-border-strong text-ink-primary rounded-xl text-xs font-bold"
               >
                 {TRAM_KDS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -512,7 +512,7 @@ export default function ThucDon() {
                   setEditing(null)
                   setForm(DEFAULT_FORM)
                 }}
-                className="px-4 py-2 border rounded-xl text-sm cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl text-sm font-bold cursor-pointer"
               >
                 Hủy sửa
               </button>
@@ -520,7 +520,7 @@ export default function ThucDon() {
             <button
               type="submit"
               disabled={savingMenu}
-              className="px-5 py-2 bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-xl text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn btn-primary px-5 text-sm font-semibold"
             >
               {savingMenu ? 'Đang lưu...' : editing ? 'Cập nhật món' : '+ Thêm món'}
             </button>
@@ -528,9 +528,9 @@ export default function ThucDon() {
         </div>
       </form>
 
-      <div className="bg-white rounded-2xl shadow-sm overflow-x-auto">
+      <div className="bg-surface-2 border border-border-subtle rounded-2xl overflow-x-auto">
         <table className="w-full text-sm text-left">
-          <thead className="bg-gray-50 text-xs uppercase text-gray-600">
+          <thead className="bg-surface-3 text-xs uppercase text-ink-secondary">
             <tr>
               <th className="p-3">Mã</th>
               <th className="p-3">Tên món</th>
@@ -539,13 +539,13 @@ export default function ThucDon() {
               <th className="p-3 text-right">Thao tác</th>
             </tr>
           </thead>
-          <tbody className="divide-y">
+          <tbody className="divide-y divide-border-subtle">
             {menu.map((item) => (
-              <tr key={item.maMon} className={`hover:bg-gray-50 ${!item.dangKinhDoanh ? 'opacity-60' : ''}`}>
-                <td className="p-3 font-mono text-xs">{item.maMon}</td>
+              <tr key={item.maMon} className={`hover:bg-surface-3/60 ${!item.dangKinhDoanh ? 'opacity-60' : ''}`}>
+                <td className="p-3 font-mono-num text-xs text-ink-secondary">{item.maMon}</td>
                 <td className="p-3">
-                  <p className="font-bold text-gray-800">{item.tenMon}</p>
-                  <p className="text-xs text-gray-400 flex items-center gap-1.5 mt-0.5">
+                  <p className="font-bold text-ink-primary">{item.tenMon}</p>
+                  <p className="text-xs text-ink-muted flex items-center gap-1.5 mt-0.5">
                     <span>{item.nhomMon}</span>
                     {TRAM_KDS_BADGE[item.tramCheBien] && (
                       <span
@@ -560,15 +560,15 @@ export default function ThucDon() {
                 </td>
                 <td className="p-3 text-xs space-x-1">
                   {!item.dangKinhDoanh ? (
-                    <span className="px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-surface-3 text-ink-muted font-bold">
                       Ngừng bán
                     </span>
                   ) : item.tamHet ? (
-                    <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-status-danger-bg text-status-danger font-bold">
                       Tạm hết (86)
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-status-success-bg text-status-success font-bold">
                       Đang bán
                     </span>
                   )}
@@ -577,7 +577,7 @@ export default function ThucDon() {
                   {item.sizes?.map((s) => (
                     <span
                       key={s.kichThuoc}
-                      className="inline-block px-2 py-1 bg-amber-50 text-amber-900 rounded-lg text-xs font-semibold"
+                      className="inline-block px-2 py-1 bg-surface-1 border border-border-subtle text-ink-primary rounded-lg text-xs font-semibold font-mono-num"
                     >
                       {s.kichThuoc}: {formatVND(s.giaBan)}
                     </span>
@@ -586,28 +586,28 @@ export default function ThucDon() {
                 <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                   <button
                     onClick={() => openBomModal(item)}
-                    className="px-3 py-1.5 bg-amber-100 text-amber-900 rounded-lg text-xs font-bold cursor-pointer"
+                    className="min-h-[44px] px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl text-xs font-bold cursor-pointer"
                   >
-                    🧪 Định lượng
+                    Định lượng
                   </button>
                   {item.dangKinhDoanh && (
                     <button
                       onClick={() => handleToggle86(item)}
-                      className="min-h-11 px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-xl text-xs font-bold cursor-pointer"
+                      className="min-h-[44px] px-3.5 py-2 bg-status-warning-bg hover:bg-surface-3 border border-status-warning/40 text-status-warning rounded-xl text-xs font-bold cursor-pointer"
                     >
                       {item.tamHet ? 'Mở lại' : 'Báo hết'}
                     </button>
                   )}
                   <button
                     onClick={() => handleEditClick(item)}
-                    className="min-h-11 px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold cursor-pointer"
+                    className="min-h-[44px] px-3.5 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl text-xs font-bold cursor-pointer"
                   >
                     {item.dangKinhDoanh ? 'Sửa' : 'Mở bán lại'}
                   </button>
                   {item.dangKinhDoanh && (
                     <button
                       onClick={() => handleDelete(item.maMon)}
-                      className="min-h-11 px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-700 rounded-xl text-xs font-bold cursor-pointer"
+                      className="min-h-[44px] px-3.5 py-2 bg-status-danger-bg hover:bg-surface-3 border border-status-danger/40 text-status-danger rounded-xl text-xs font-bold cursor-pointer"
                     >
                       Ngừng bán
                     </button>
@@ -620,12 +620,12 @@ export default function ThucDon() {
       </div>
 
       {/* Khu vực Quản lý Topping & Định lượng Công thức đa nguyên liệu (Topping_CongThuc) */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-4">
+      <div className="bg-surface-2 p-5 rounded-2xl border border-border-subtle space-y-4">
         <div>
-          <h3 className="font-extrabold text-base text-gray-800">
-            🧋 Quản Lý Topping &amp; Định Lượng BOM Topping (Trà Sữa / Cafe)
+          <h3 className="font-display font-bold text-lg text-ink-primary">
+            Quản Lý Topping &amp; Định Lượng BOM Topping (Trà Sữa / Cafe)
           </h3>
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-ink-secondary">
             Khai báo nhiều nguyên liệu cho mỗi phần Topping (VD: Kem Cheese = Kem béo + Sữa tươi + Muối) để tự trừ kho &amp; tính đúng giá vốn COGS
           </p>
         </div>
@@ -637,7 +637,7 @@ export default function ThucDon() {
             placeholder="Mã Topping (VD: TP_KEMCHEESE)"
             value={newTpForm.maTopping}
             onChange={(e) => setNewTpForm({ ...newTpForm, maTopping: e.target.value.toUpperCase() })}
-            className="px-3 py-2 border rounded-xl font-mono"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-mono-num"
           />
           <input
             type="text"
@@ -645,7 +645,7 @@ export default function ThucDon() {
             placeholder="Tên Topping (VD: Kem Cheese Muối Biển)"
             value={newTpForm.tenTopping}
             onChange={(e) => setNewTpForm({ ...newTpForm, tenTopping: e.target.value })}
-            className="px-3 py-2 border rounded-xl"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl"
           />
           <input
             type="number"
@@ -655,11 +655,11 @@ export default function ThucDon() {
             placeholder="Giá bán (VNĐ)"
             value={newTpForm.giaTopping}
             onChange={(e) => setNewTpForm({ ...newTpForm, giaTopping: e.target.value })}
-            className="px-3 py-2 border rounded-xl font-bold"
+            className="px-3 py-2 bg-surface-1 border border-border-strong text-ink-primary rounded-xl font-bold font-mono-num"
           />
           <button
             type="submit"
-            className="bg-amber-700 hover:bg-amber-800 text-white font-bold rounded-xl py-2 cursor-pointer"
+            className="btn btn-primary text-xs font-bold"
           >
             + Thêm Topping mới
           </button>
@@ -667,7 +667,7 @@ export default function ThucDon() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
-            <thead className="bg-gray-50 text-gray-600 uppercase">
+            <thead className="bg-surface-3 text-ink-secondary uppercase">
               <tr>
                 <th className="p-2.5">Topping</th>
                 <th className="p-2.5">Trạng thái</th>
@@ -678,44 +678,44 @@ export default function ThucDon() {
                 <th className="p-2.5 text-right">Thao tác</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody className="divide-y divide-border-subtle">
               {toppingList.map((tp) => (
-                <tr key={tp.maTopping} className="hover:bg-gray-50">
+                <tr key={tp.maTopping} className="hover:bg-surface-3/60">
                   <td className="p-2.5">
-                    <p className="font-bold text-gray-800">{tp.tenTopping}</p>
-                    <p className="font-mono text-[10px] text-gray-400">{tp.maTopping}</p>
+                    <p className="font-bold text-ink-primary">{tp.tenTopping}</p>
+                    <p className="font-mono-num text-[10px] text-ink-muted">{tp.maTopping}</p>
                   </td>
                   <td className="p-2.5">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        tp.tamHet ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'
+                        tp.tamHet ? 'bg-status-danger-bg text-status-danger' : 'bg-status-success-bg text-status-success'
                       }`}
                     >
                       {tp.tamHet ? 'Tạm hết (86)' : 'Đang bán'}
                     </span>
                   </td>
-                  <td className="p-2.5 text-right font-bold text-amber-800">{formatVND(tp.giaTopping)}</td>
-                  <td className="p-2.5 text-right font-semibold text-stone-700">{formatVND(tp.giaVon)}</td>
-                  <td className="p-2.5 text-right font-bold text-emerald-700">{tp.tySuatLoiNhuan}%</td>
-                  <td className="p-2.5 text-gray-600">
+                  <td className="p-2.5 text-right font-bold text-accent font-mono-num">{formatVND(tp.giaTopping)}</td>
+                  <td className="p-2.5 text-right font-semibold text-ink-primary font-mono-num">{formatVND(tp.giaVon)}</td>
+                  <td className="p-2.5 text-right font-bold text-status-success font-mono-num">{tp.tySuatLoiNhuan}%</td>
+                  <td className="p-2.5 text-ink-secondary">
                     {tp.congThuc?.length ? (
                       tp.congThuc.map((c) => `${c.tenNL}: ${c.khoiLuongTieuHao}${c.donViTinh}`).join(', ')
                     ) : (
-                      <span className="text-amber-700 italic">Chưa khai báo BOM</span>
+                      <span className="text-status-warning italic">Chưa khai báo BOM</span>
                     )}
                   </td>
                   <td className="p-2.5 text-right space-x-1.5 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => openToppingBomModal(tp)}
-                      className="px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg font-bold cursor-pointer"
+                      className="min-h-[44px] px-3 py-1.5 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl font-bold cursor-pointer"
                     >
-                      🧪 BOM Topping
+                      BOM Topping
                     </button>
                     <button
                       type="button"
                       onClick={() => handleToggleTopping86(tp)}
-                      className="px-2.5 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 rounded-lg font-semibold cursor-pointer"
+                      className="min-h-[44px] px-3 py-1.5 bg-status-warning-bg hover:bg-surface-3 border border-status-warning/40 text-status-warning rounded-xl font-semibold cursor-pointer"
                     >
                       {tp.tamHet ? 'Mở lại' : 'Báo hết'}
                     </button>
@@ -729,16 +729,16 @@ export default function ThucDon() {
 
       {/* Modal Định lượng Công thức BOM cho Topping */}
       {bomTopping && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
-            <div className="flex items-center justify-between border-b pb-3">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-surface-2 text-ink-primary border border-border-subtle rounded-2xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div>
-                <h3 className="font-extrabold text-base text-gray-800">
-                  🧪 Định lượng BOM Topping: {bomTopping.tenTopping}
+                <h3 className="font-display font-bold text-lg text-ink-primary">
+                  Định lượng BOM Topping: {bomTopping.tenTopping}
                 </h3>
-                <p className="text-gray-500">
-                  Giá bán: <b>{formatVND(bomTopping.giaTopping)}</b> • Giá vốn dự kiến:{' '}
-                  <b className="text-amber-800">
+                <p className="text-ink-secondary">
+                  Giá bán: <b className="font-mono-num text-ink-primary">{formatVND(bomTopping.giaTopping)}</b> • Giá vốn dự kiến:{' '}
+                  <b className="text-accent font-mono-num">
                     {formatVND(
                       Math.round(
                         tpBomRows.reduce(
@@ -753,9 +753,11 @@ export default function ThucDon() {
               <button
                 type="button"
                 onClick={() => setBomTopping(null)}
-                className="w-9 h-9 rounded-full bg-gray-100 font-bold cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-full bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer inline-flex items-center justify-center"
               >
-                ✕
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
             </div>
 
@@ -763,7 +765,7 @@ export default function ThucDon() {
               <button
                 type="button"
                 onClick={addTpBomRow}
-                className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 font-bold text-stone-800 cursor-pointer"
+                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong font-bold text-ink-primary cursor-pointer"
               >
                 + Thêm nguyên liệu
               </button>
@@ -771,12 +773,12 @@ export default function ThucDon() {
 
             <div className="space-y-2">
               {tpBomRows.length === 0 ? (
-                <p className="py-6 text-center text-gray-400 italic border rounded-xl">
+                <p className="py-6 text-center text-ink-muted italic border border-border-subtle rounded-xl bg-surface-1">
                   Chưa có nguyên liệu nào cho topping này — bấm &ldquo;+ Thêm nguyên liệu&rdquo; ở trên.
                 </p>
               ) : (
                 tpBomRows.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-gray-50 p-2 rounded-xl">
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-surface-1 border border-border-subtle p-2 rounded-xl">
                     <select
                       value={row.maNL}
                       onChange={(e) => {
@@ -795,7 +797,7 @@ export default function ThucDon() {
                           )
                         )
                       }}
-                      className="col-span-6 px-2.5 py-2 bg-white border rounded-xl font-semibold"
+                      className="col-span-6 px-2.5 py-2 bg-surface-2 border border-border-strong text-ink-primary rounded-xl font-semibold"
                     >
                       {nguyenLieuList.map((nl) => (
                         <option key={nl.maNL} value={nl.maNL}>
@@ -813,26 +815,28 @@ export default function ThucDon() {
                           prev.map((r, i) => (i === idx ? { ...r, khoiLuongTieuHao: e.target.value } : r))
                         )
                       }
-                      className="col-span-3 px-2.5 py-2 bg-white border rounded-xl font-bold"
+                      className="col-span-3 px-2.5 py-2 bg-surface-2 border border-border-strong text-ink-primary rounded-xl font-bold font-mono-num"
                     />
-                    <span className="col-span-2 text-gray-500 font-semibold">{row.donViTinh}</span>
+                    <span className="col-span-2 text-ink-secondary font-semibold">{row.donViTinh}</span>
                     <button
                       type="button"
                       onClick={() => setTpBomRows((prev) => prev.filter((_, i) => i !== idx))}
-                      className="col-span-1 text-red-600 font-bold cursor-pointer"
+                      className="col-span-1 min-h-[44px] text-status-danger font-bold cursor-pointer inline-flex items-center justify-center"
                     >
-                      ✕
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
                     </button>
                   </div>
                 ))
               )}
             </div>
 
-            <div className="flex gap-2 pt-2 border-t">
+            <div className="flex gap-2 pt-2 border-t border-border-subtle">
               <button
                 type="button"
                 onClick={() => setBomTopping(null)}
-                className="flex-1 py-2.5 border rounded-xl font-bold cursor-pointer"
+                className="flex-1 min-h-[44px] py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl font-bold cursor-pointer"
               >
                 Đóng
               </button>
@@ -840,9 +844,9 @@ export default function ThucDon() {
                 type="button"
                 disabled={savingTpBom}
                 onClick={handleSaveToppingBom}
-                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold cursor-pointer"
+                className="btn btn-primary flex-1 text-xs font-extrabold"
               >
-                {savingTpBom ? 'Đang lưu...' : '💾 Lưu BOM Topping'}
+                {savingTpBom ? 'Đang lưu...' : 'Lưu BOM Topping'}
               </button>
             </div>
           </div>
@@ -851,36 +855,38 @@ export default function ThucDon() {
 
       {/* Modal Thiết lập Công thức Định lượng (BOM) theo Size */}
       {bomProduct && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b pb-3">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-surface-2 text-ink-primary border border-border-subtle rounded-2xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div>
-                <h3 className="font-extrabold text-base text-gray-800">
-                  🧪 Định lượng Công thức (BOM): {bomProduct.tenMon}
+                <h3 className="font-display font-bold text-lg text-ink-primary">
+                  Định lượng Công thức (BOM): {bomProduct.tenMon}
                 </h3>
-                <p className="text-xs text-gray-500">
-                  Tự động trừ kho & tính Giá vốn (COGS) chính xác cho từng ly bán ra
+                <p className="text-xs text-ink-secondary">
+                  Tự động trừ kho &amp; tính Giá vốn (COGS) chính xác cho từng ly bán ra
                 </p>
               </div>
               <button
                 onClick={() => setBomProduct(null)}
-                className="w-9 h-9 rounded-full bg-gray-100 font-bold cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-full bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer inline-flex items-center justify-center"
               >
-                ✕
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex gap-2">
                 {['S', 'M', 'L'].map((sz) => (
                   <button
                     key={sz}
                     type="button"
                     onClick={() => setBomSize(sz)}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer font-mono-num ${
                       bomSize === sz
-                        ? 'bg-amber-700 text-white shadow-sm'
-                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        ? 'bg-accent text-accent-text'
+                        : 'bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary'
                     }`}
                   >
                     Size {sz} ({bomBySize[sz]?.length || 0} NL)
@@ -890,7 +896,7 @@ export default function ThucDon() {
               <button
                 type="button"
                 onClick={addBomRow}
-                className="px-3.5 py-2 bg-stone-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl text-xs font-bold cursor-pointer"
               >
                 + Thêm nguyên liệu
               </button>
@@ -898,19 +904,19 @@ export default function ThucDon() {
 
             <div className="space-y-2">
               {currentBomRows.length === 0 ? (
-                <p className="text-center text-xs text-gray-400 py-6 border border-dashed rounded-xl">
+                <p className="text-center text-xs text-ink-muted py-6 border border-dashed border-border-strong rounded-xl bg-surface-1">
                   Chưa có công thức cho Size {bomSize}. Bấm &ldquo;+ Thêm nguyên liệu&rdquo; để thiết lập.
                 </p>
               ) : (
                 currentBomRows.map((row, idx) => (
                   <div
                     key={idx}
-                    className="grid grid-cols-12 gap-2 items-center bg-stone-50 p-2.5 rounded-xl text-xs"
+                    className="grid grid-cols-12 gap-2 items-center bg-surface-1 border border-border-subtle p-2.5 rounded-xl text-xs"
                   >
                     <select
                       value={row.maNL}
                       onChange={(e) => updateBomRow(idx, 'maNL', e.target.value)}
-                      className="col-span-5 px-2.5 py-2 bg-white border rounded-lg font-medium"
+                      className="col-span-5 px-2.5 py-2 bg-surface-2 border border-border-strong text-ink-primary rounded-lg font-medium"
                     >
                       {nguyenLieuList.map((nl) => (
                         <option key={nl.maNL} value={nl.maNL}>
@@ -924,18 +930,20 @@ export default function ThucDon() {
                       min="0"
                       value={row.khoiLuongTieuHao}
                       onChange={(e) => updateBomRow(idx, 'khoiLuongTieuHao', e.target.value)}
-                      className="col-span-3 px-2.5 py-2 bg-white border rounded-lg font-bold"
+                      className="col-span-3 px-2.5 py-2 bg-surface-2 border border-border-strong text-ink-primary rounded-lg font-bold font-mono-num"
                       placeholder="Định lượng..."
                     />
-                    <span className="col-span-3 text-right font-bold text-amber-800">
+                    <span className="col-span-3 text-right font-bold text-accent font-mono-num">
                       {formatVND(Number(row.khoiLuongTieuHao || 0) * Number(row.giaVonDonVi || 0))}
                     </span>
                     <button
                       type="button"
                       onClick={() => removeBomRow(idx)}
-                      className="col-span-1 text-red-600 font-bold cursor-pointer"
+                      className="col-span-1 min-h-[44px] text-status-danger font-bold cursor-pointer inline-flex items-center justify-center"
                     >
-                      ✕
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
                     </button>
                   </div>
                 ))
@@ -943,20 +951,20 @@ export default function ThucDon() {
             </div>
 
             {/* Bảng phân tích Giá vốn & Lãi gộp ngay lập tức */}
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 grid grid-cols-3 gap-3 text-xs">
+            <div className="bg-accent-soft border border-accent/30 rounded-xl p-3.5 grid grid-cols-3 gap-3 text-xs">
               <div>
-                <p className="text-gray-500">Giá bán Size {bomSize}</p>
-                <p className="font-extrabold text-sm text-gray-900">{formatVND(giaBanSizeDangChon)}</p>
+                <p className="text-ink-secondary">Giá bán Size {bomSize}</p>
+                <p className="font-extrabold text-sm text-ink-primary font-mono-num">{formatVND(giaBanSizeDangChon)}</p>
               </div>
               <div>
-                <p className="text-gray-500">Giá vốn ước tính (WAC)</p>
-                <p className="font-extrabold text-sm text-amber-900">{formatVND(giaVonDuKien)}</p>
+                <p className="text-ink-secondary">Giá vốn ước tính (WAC)</p>
+                <p className="font-extrabold text-sm text-accent font-mono-num">{formatVND(giaVonDuKien)}</p>
               </div>
               <div>
-                <p className="text-gray-500">Tỷ suất lãi gộp</p>
+                <p className="text-ink-secondary">Tỷ suất lãi gộp</p>
                 <p
-                  className={`font-extrabold text-sm ${
-                    bienLaiGop >= 60 ? 'text-emerald-700' : 'text-red-600'
+                  className={`font-extrabold text-sm font-mono-num ${
+                    bienLaiGop >= 60 ? 'text-status-success' : 'text-status-danger'
                   }`}
                 >
                   {bienLaiGop}%
@@ -968,7 +976,7 @@ export default function ThucDon() {
               <button
                 type="button"
                 onClick={() => setBomProduct(null)}
-                className="px-4 py-2 border rounded-xl text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-xl text-xs font-bold cursor-pointer"
               >
                 Đóng
               </button>
@@ -976,9 +984,9 @@ export default function ThucDon() {
                 type="button"
                 disabled={savingBom}
                 onClick={saveBomForCurrentSize}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow cursor-pointer disabled:opacity-50"
+                className="btn btn-primary px-5 text-xs font-bold"
               >
-                {savingBom ? 'Đang lưu...' : `💾 Lưu Công thức Size ${bomSize}`}
+                {savingBom ? 'Đang lưu...' : `Lưu Công thức Size ${bomSize}`}
               </button>
             </div>
           </div>
@@ -986,13 +994,13 @@ export default function ThucDon() {
       )}
 
       {/* [Wave 3B — P1-02] Quản lý Combo theo Slot */}
-      <div className="bg-white rounded-2xl border border-purple-200 p-5 shadow-sm space-y-4">
+      <div className="bg-surface-2 rounded-2xl border border-border-subtle p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-base font-extrabold text-purple-900">🎁 Quản lý Combo theo Slot</h2>
-            <p className="text-xs text-stone-500">Tạo gói Combo cố định giá (phân bổ Pro-rata 0đ sai số) hiện trực tiếp trên POS</p>
+            <h2 className="font-display text-lg font-bold text-ink-primary">Quản lý Combo theo Slot</h2>
+            <p className="text-xs text-ink-secondary">Tạo gói Combo cố định giá (phân bổ Pro-rata 0đ sai số) hiện trực tiếp trên POS</p>
           </div>
-          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">
+          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-accent-soft text-accent-soft-text font-mono-num">
             {combos.length} Combo
           </span>
         </div>
@@ -1002,14 +1010,14 @@ export default function ThucDon() {
             placeholder="Mã Combo (VD: CB_SANG)"
             value={comboForm.maCombo}
             onChange={(e) => setComboForm((p) => ({ ...p, maCombo: e.target.value }))}
-            className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold"
+            className="rounded-xl bg-surface-1 border border-border-strong text-ink-primary px-3 py-2 text-xs font-semibold font-mono-num"
           />
           <input
             type="text"
             placeholder="Tên Combo (VD: Combo Bữa Sáng)"
             value={comboForm.tenCombo}
             onChange={(e) => setComboForm((p) => ({ ...p, tenCombo: e.target.value }))}
-            className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold"
+            className="rounded-xl bg-surface-1 border border-border-strong text-ink-primary px-3 py-2 text-xs font-semibold"
           />
           <input
             type="number"
@@ -1017,30 +1025,30 @@ export default function ThucDon() {
             placeholder="Giá Combo (VNĐ)"
             value={comboForm.giaBanCombo}
             onChange={(e) => setComboForm((p) => ({ ...p, giaBanCombo: e.target.value }))}
-            className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold"
+            className="rounded-xl bg-surface-1 border border-border-strong text-ink-primary px-3 py-2 text-xs font-semibold font-mono-num"
           />
           <input
             type="text"
             placeholder="Mã món trong Slot (VD: CF01,BX01)"
             value={comboForm.maMons}
             onChange={(e) => setComboForm((p) => ({ ...p, maMons: e.target.value }))}
-            className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold"
+            className="rounded-xl bg-surface-1 border border-border-strong text-ink-primary px-3 py-2 text-xs font-semibold font-mono-num"
           />
           <button
             type="submit"
             disabled={savingCombo}
-            className="rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold px-4 py-2 cursor-pointer disabled:opacity-50"
+            className="btn btn-primary text-xs font-extrabold px-4"
           >
-            {savingCombo ? 'Đang lưu...' : '➕ Tạo / Cập nhật Combo'}
+            {savingCombo ? 'Đang lưu...' : '+ Tạo / Cập nhật Combo'}
           </button>
         </form>
         {combos.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {combos.map((c) => (
-              <div key={c.maCombo} className="p-3 rounded-xl bg-purple-50/60 border border-purple-200 flex items-center justify-between">
+              <div key={c.maCombo} className="p-3 rounded-xl bg-surface-1 border border-border-subtle flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-extrabold text-purple-950">{c.tenCombo} ({c.maCombo})</p>
-                  <p className="text-[11px] text-purple-700">{(c.slots || []).length} slot • {formatVND(c.giaBanCombo)}</p>
+                  <p className="text-xs font-extrabold text-ink-primary">{c.tenCombo} (<span className="font-mono-num">{c.maCombo}</span>)</p>
+                  <p className="text-[11px] text-ink-secondary font-mono-num">{(c.slots || []).length} slot • {formatVND(c.giaBanCombo)}</p>
                 </div>
               </div>
             ))}

@@ -12,7 +12,7 @@ const MenuGrid = memo(function MenuGrid({
 }) {
   const groups = useMemo(() => {
     const base = ['Tất cả', ...new Set(menu.map((m) => m.nhomMon || 'Khác'))]
-    if (Array.isArray(combos) && combos.length > 0) base.push('🎁 Combo')
+    if (Array.isArray(combos) && combos.length > 0) base.push('Combo')
     return base
   }, [menu, combos])
   const [activeGroup, setActiveGroup] = useState('Tất cả')
@@ -92,7 +92,7 @@ const MenuGrid = memo(function MenuGrid({
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm p-4 border border-gray-200 flex flex-col">
+    <div className="bg-surface-2 rounded-lg shadow-sm p-4 border border-border-subtle flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
         <div className="flex flex-wrap gap-2">
           {groups.map((g) => (
@@ -100,10 +100,10 @@ const MenuGrid = memo(function MenuGrid({
               type="button"
               key={g}
               onClick={() => setActiveGroup(g)}
-              className={`min-h-12 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+              className={`min-h-12 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer border ${
                 activeGroup === g
-                  ? 'bg-amber-700 text-white shadow-sm'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  ? 'bg-accent text-accent-text border-accent'
+                  : 'bg-surface-1 hover:bg-surface-3 border-border-strong text-ink-primary'
               }`}
             >
               {g}
@@ -117,49 +117,49 @@ const MenuGrid = memo(function MenuGrid({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="🔍 Tìm món / Quét mã..."
-            className="min-h-12 pl-3.5 pr-12 py-2 rounded-xl border border-gray-300 text-xs focus:ring-2 focus:ring-amber-600 outline-none w-56 font-semibold"
+            placeholder="Tìm món / Quét mã..."
+            className="min-h-12 pl-3.5 pr-12 py-2 rounded-lg bg-surface-1 text-ink-primary border border-border-strong text-xs focus:border-accent outline-none w-56 font-semibold"
           />
-          <kbd className="absolute right-2.5 px-1.5 py-0.5 rounded bg-stone-100 border border-stone-300 text-[10px] font-mono font-extrabold text-stone-600 pointer-events-none">
+          <kbd className="absolute right-2.5 px-1.5 py-0.5 rounded bg-surface-2 border border-border-subtle text-[10px] font-mono-num font-bold text-ink-secondary pointer-events-none">
             [F1]
           </kbd>
         </div>
       </div>
 
-      <p className="text-[11px] text-stone-500 mb-2.5">
-        ⚡ <b>Chạm thẳng thẻ món</b> để cộng nhanh +1 (Smart Default Size M • 100% Đá/Đường — chốt đơn trong 2 chạm) • Nhấn giữ hoặc bấm <b>⚙️ Size/Topping</b> để tùy chỉnh
+      <p className="text-[11px] text-ink-secondary mb-2.5">
+        <b>Chạm thẳng thẻ món</b> để cộng nhanh +1 (Smart Default Size M • 100% Đá/Đường — chốt đơn trong 2 chạm) • Nhấn giữ hoặc bấm <b>Tùy</b> để tùy chỉnh Size/Topping
       </p>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 overflow-y-auto max-h-[480px] pr-1">
-        {(activeGroup === '🎁 Combo' || activeGroup === 'Tất cả') &&
+        {(activeGroup === 'Combo' || activeGroup === 'Tất cả') &&
           filteredCombos.map((cmb) => (
             <button
               type="button"
               key={`combo-${cmb.maCombo}`}
               disabled={Boolean(cmb.tamHet)}
               onClick={() => onPickCombo?.(cmb)}
-              className={`p-3.5 rounded-2xl border-2 text-left flex flex-col justify-between transition min-h-[132px] ${
+              className={`p-3.5 rounded-lg border text-left flex flex-col justify-between transition min-h-[132px] ${
                 cmb.tamHet
-                  ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
-                  : 'border-purple-300 bg-purple-50/70 hover:border-purple-600 hover:shadow-md cursor-pointer'
+                  ? 'bg-surface-3 border-border-subtle opacity-60 cursor-not-allowed'
+                  : 'border-border-strong bg-surface-1 hover:border-accent cursor-pointer'
               }`}
             >
               <div>
-                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-purple-600 text-white">
-                  🎁 COMBO
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent-soft text-accent-soft-text">
+                  COMBO
                 </span>
-                <p className="mt-1.5 font-extrabold text-sm text-purple-950 line-clamp-2">{cmb.tenCombo}</p>
-                <p className="text-[11px] text-purple-700 mt-0.5">
+                <p className="mt-1.5 font-bold text-sm text-ink-primary line-clamp-2">{cmb.tenCombo}</p>
+                <p className="text-[11px] text-ink-secondary mt-0.5 font-mono-num">
                   {(cmb.slots || []).length} nhóm chọn món
                 </p>
               </div>
               <div className="mt-2 flex items-center justify-between">
-                <span className="font-extrabold text-sm text-purple-900">{formatVND(cmb.giaBanCombo)}</span>
-                <span className="text-[10px] font-bold text-purple-700">Chọn slot →</span>
+                <span className="font-bold font-mono-num text-sm text-accent">{formatVND(cmb.giaBanCombo)}</span>
+                <span className="text-[10px] font-bold text-ink-secondary">Chọn slot →</span>
               </div>
             </button>
           ))}
-        {activeGroup !== '🎁 Combo' && filtered.map((item) => {
+        {activeGroup !== 'Combo' && filtered.map((item) => {
           const defaultSize =
             item.sizes?.find((s) => s.kichThuoc === 'M') ||
             item.sizes?.[0] || { kichThuoc: 'M', giaBan: 0 }
@@ -190,10 +190,10 @@ const MenuGrid = memo(function MenuGrid({
                 }
                 triggerSmartDefaultAdd(item)
               }}
-              className={`p-3.5 rounded-2xl border text-left flex flex-col justify-between transition min-h-[132px] relative select-none ${
+              className={`p-3.5 rounded-lg border text-left flex flex-col justify-between transition min-h-[132px] relative select-none ${
                 isSoldOut
-                  ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
-                  : 'border-gray-200 hover:border-amber-600 hover:shadow-md active:scale-[0.98] bg-stone-50/70 cursor-pointer group'
+                  ? 'bg-surface-3 border-border-subtle opacity-60 cursor-not-allowed'
+                  : 'border-border-subtle hover:border-accent active:translate-y-[1px] bg-surface-1 cursor-pointer group'
               }`}
               title={
                 isSoldOut
@@ -203,25 +203,25 @@ const MenuGrid = memo(function MenuGrid({
             >
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-surface-2 border border-border-subtle text-ink-secondary">
                     {item.nhomMon || 'Đồ uống'}
                   </span>
                   {isSoldOut ? (
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-red-600 text-white">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-status-danger-bg text-status-danger border border-status-danger/30">
                       TẠM HẾT (86)
                     </span>
                   ) : (
-                    <span className="text-[10px] font-mono text-gray-400">{item.maMon}</span>
+                    <span className="text-[10px] font-mono-num text-ink-muted">{item.maMon}</span>
                   )}
                 </div>
-                <h4 className="font-bold text-gray-800 text-sm group-hover:text-amber-800 leading-snug">
+                <h4 className="font-bold text-ink-primary text-sm group-hover:text-accent leading-snug">
                   {item.tenMon}
                 </h4>
               </div>
 
-              <div className="mt-3 pt-2 border-t border-gray-200/80 flex items-center justify-between gap-2">
+              <div className="mt-3 pt-2 border-t border-border-subtle flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-sm font-extrabold text-amber-700 block">
+                  <span className="text-sm font-bold font-mono-num text-accent block">
                     {formatVND(minPrice)}
                   </span>
                   <div className="flex gap-1 mt-0.5">
@@ -230,8 +230,8 @@ const MenuGrid = memo(function MenuGrid({
                         key={s.kichThuoc}
                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
                           s.kichThuoc === defaultSize.kichThuoc
-                            ? 'bg-amber-100 border-amber-400 text-amber-900'
-                            : 'bg-white border-gray-200 text-gray-600'
+                            ? 'bg-accent-soft border-accent/40 text-accent-soft-text'
+                            : 'bg-surface-2 border-border-subtle text-ink-secondary'
                         }`}
                       >
                         {s.kichThuoc}
@@ -250,9 +250,12 @@ const MenuGrid = memo(function MenuGrid({
                       e.stopPropagation()
                       onPickProduct?.(item)
                     }}
-                    className="min-w-12 min-h-12 px-2.5 rounded-xl bg-white hover:bg-amber-50 border-2 border-amber-600 text-amber-800 font-extrabold text-xs shadow-xs flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
+                    className="min-w-12 min-h-12 px-2.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-strong text-ink-primary font-semibold text-xs flex items-center justify-center gap-1 shrink-0 cursor-pointer active:translate-y-[1px]"
                   >
-                    ⚙️ Tùy
+                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
+                    </svg>
+                    <span>Tùy</span>
                   </button>
                 )}
               </div>

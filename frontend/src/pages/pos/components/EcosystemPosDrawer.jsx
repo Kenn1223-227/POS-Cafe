@@ -4,16 +4,16 @@ import { ecosystemService } from '../../../services/ecosystemService'
 import { formatVND, formatDateTime } from '../../../utils/format'
 
 const PLATFORM_BADGE = {
-  GRABFOOD: 'bg-emerald-600 text-white',
-  SHOPEEFOOD: 'bg-orange-600 text-white',
-  BEFOOD: 'bg-yellow-500 text-stone-950',
+  GRABFOOD: 'bg-status-success-bg text-status-success border border-border-subtle',
+  SHOPEEFOOD: 'bg-status-warning-bg text-status-warning border border-border-subtle',
+  BEFOOD: 'bg-accent-soft text-accent-soft-text border border-border-subtle',
 }
 
 const SERVICE_TYPES = [
-  { id: 'BIDA', label: '🎱 Bàn Bida', defaultRate: 65000 },
-  { id: 'BOARDGAME', label: '🎲 Boardgame Cafe', defaultRate: 45000 },
-  { id: 'COWORKING', label: '💻 Co-working Space', defaultRate: 50000 },
-  { id: 'PHONG_VIP', label: '🏢 Phòng họp / VIP', defaultRate: 120000 },
+  { id: 'BIDA', label: 'Bàn Bida', defaultRate: 65000 },
+  { id: 'BOARDGAME', label: 'Boardgame Cafe', defaultRate: 45000 },
+  { id: 'COWORKING', label: 'Co-working Space', defaultRate: 50000 },
+  { id: 'PHONG_VIP', label: 'Phòng họp / VIP', defaultRate: 120000 },
 ]
 
 export default function EcosystemPosDrawer({
@@ -194,61 +194,70 @@ export default function EcosystemPosDrawer({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex justify-end">
-      <div className="bg-white w-full max-w-2xl h-full flex flex-col shadow-2xl">
-        <div className="p-4 bg-stone-900 text-white flex items-center justify-between">
+      <div className="bg-surface-1 text-ink-primary border-l border-border-subtle w-full max-w-2xl h-full flex flex-col shadow-2xl">
+        <div className="p-4 bg-surface-2 border-b border-border-subtle flex items-center justify-between">
           <div>
-            <h3 className="font-black text-base text-amber-400">
-              🌐 Trung tâm Omnichannel POS (QR • Sàn Giao Hàng • Tính giờ)
+            <h3 className="font-display font-semibold text-lg text-ink-primary flex items-center gap-2">
+              <svg className="w-5 h-5 text-accent shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418" />
+              </svg>
+              <span>Trung tâm Omnichannel POS (QR • Sàn Giao Hàng • Tính giờ)</span>
             </h3>
-            <p className="text-[11px] text-stone-300">
+            <p className="text-[11px] text-ink-secondary">
               Duyệt đơn QR 1 chạm • Nhận đơn Grab/Shopee/Be không gõ tay • Bấm giờ Bida/Boardgame
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-10 h-10 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary font-bold cursor-pointer transition-colors"
           >
             ✕
           </button>
         </div>
 
         {/* Tab switcher */}
-        <div className="p-3 bg-stone-100 border-b flex flex-wrap gap-2">
+        <div className="p-3 bg-surface-2 border-b border-border-subtle flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setTab('qr')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
-              tab === 'qr' ? 'bg-amber-700 text-white' : 'bg-white text-stone-700 border'
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+              tab === 'qr'
+                ? 'bg-accent text-accent-text'
+                : 'bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong'
             }`}
           >
-            📱 Đơn QR Tại Bàn ({pendingQr.length})
+            Đơn QR Tại Bàn (<span className="font-mono-num">{pendingQr.length}</span>)
           </button>
           <button
             type="button"
             onClick={() => setTab('agg')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
-              tab === 'agg' ? 'bg-emerald-700 text-white' : 'bg-white text-stone-700 border'
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+              tab === 'agg'
+                ? 'bg-accent text-accent-text'
+                : 'bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong'
             }`}
           >
-            🛵 Sàn Giao Hàng ({newAgg.length})
+            Sàn Giao Hàng (<span className="font-mono-num">{newAgg.length}</span>)
           </button>
           <button
             type="button"
             onClick={() => setTab('timer')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
-              tab === 'timer' ? 'bg-indigo-700 text-white' : 'bg-white text-stone-700 border'
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+              tab === 'timer'
+                ? 'bg-accent text-accent-text'
+                : 'bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong'
             }`}
           >
-            🎱 Bấm Giờ Bida/Boardgame ({runningTimers.length})
+            Bấm Giờ Bida/Boardgame (<span className="font-mono-num">{runningTimers.length}</span>)
           </button>
           <button
             type="button"
             onClick={() => void loadAll()}
             disabled={loading}
-            className="ml-auto px-3 py-2 rounded-xl bg-white border text-xs font-bold text-stone-700 cursor-pointer"
+            className="ml-auto min-h-[44px] px-3 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-strong text-xs font-bold text-ink-primary cursor-pointer transition-colors"
           >
-            {loading ? '...' : '↻ Tải lại'}
+            {loading ? '...' : 'Tải lại'}
           </button>
         </div>
 
@@ -257,15 +266,15 @@ export default function EcosystemPosDrawer({
           {tab === 'qr' && (
             <>
               {tableQrLink && (
-                <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-400 text-xs space-y-1.5">
+                <div className="p-3.5 rounded-2xl bg-accent-soft border border-border-strong text-xs space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-black text-amber-950">
-                      🔗 Link QR mới của {tableQrLink.tenBan} (Token: {tableQrLink.qrToken})
+                    <span className="font-black text-accent-soft-text">
+                      Link QR mới của {tableQrLink.tenBan} (Token: <span className="font-mono-num">{tableQrLink.qrToken}</span>)
                     </span>
                     <button
                       type="button"
                       onClick={() => setTableQrLink(null)}
-                      className="text-stone-500 font-bold cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] text-ink-secondary hover:text-ink-primary font-bold cursor-pointer"
                     >
                       ✕
                     </button>
@@ -274,13 +283,13 @@ export default function EcosystemPosDrawer({
                     <input
                       readOnly
                       value={`${window.location.origin}${tableQrLink.qrPath}`}
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border font-mono text-[11px]"
+                      className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg bg-surface-1 text-ink-primary border border-border-strong font-mono-num text-[11px]"
                     />
                     <a
                       href={tableQrLink.qrPath}
                       target="_blank"
                       rel="noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-amber-700 text-white font-bold shrink-0"
+                      className="min-h-[44px] inline-flex items-center px-3 py-1.5 rounded-lg bg-accent text-accent-text font-bold shrink-0"
                     >
                       Mở thử QR ↗
                     </a>
@@ -289,11 +298,11 @@ export default function EcosystemPosDrawer({
               )}
 
               <div className="space-y-2">
-                <p className="text-xs font-extrabold text-stone-700 uppercase">
-                  📥 Hàng đợi duyệt đơn QR (Chống phá hoại Lớp 1)
+                <p className="text-xs font-extrabold text-ink-secondary uppercase">
+                  Hàng đợi duyệt đơn QR (Chống phá hoại Lớp 1)
                 </p>
                 {qrOrders.length === 0 ? (
-                  <p className="text-xs text-stone-400 bg-stone-50 p-4 rounded-xl text-center">
+                  <p className="text-xs text-ink-muted bg-surface-2 border border-border-subtle p-4 rounded-xl text-center">
                     Chưa có đơn QR nào. Bạn có thể tạo link QR bàn bên dưới để khách quét đặt thử!
                   </p>
                 ) : (
@@ -303,33 +312,33 @@ export default function EcosystemPosDrawer({
                       <div
                         key={q.maDonQr}
                         className={`p-3.5 rounded-2xl border space-y-2 text-xs ${
-                          isPending ? 'bg-amber-50/70 border-amber-300' : 'bg-stone-50 border-stone-200 opacity-75'
+                          isPending ? 'bg-accent-soft border-border-strong' : 'bg-surface-2 border-border-subtle opacity-75'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-black text-stone-900">
-                            🪑 {q.tenBan || q.maBan} • #{q.maDonQr}
+                          <span className="font-black text-ink-primary">
+                            {q.tenBan || q.maBan} • <span className="font-mono-num">#{q.maDonQr}</span>
                           </span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white border">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-surface-1 text-ink-primary border border-border-subtle">
                             {q.trangThai === 'PENDING_APPROVAL'
-                              ? '⏳ CHỜ DUYỆT 1 CHẠM'
+                              ? 'CHỜ DUYỆT 1 CHẠM'
                               : q.trangThai === 'AWAITING_PAYMENT'
-                              ? '💳 CHỜ VIETQR TRƯỚC'
+                              ? 'CHỜ VIETQR TRƯỚC'
                               : q.trangThai === 'APPROVED'
-                              ? `✅ ĐÃ DUYỆT (HĐ #${q.maHoaDonDaTao})`
-                              : '🚫 ĐÃ TỪ CHỐI'}
+                              ? `ĐÃ DUYỆT (HĐ #${q.maHoaDonDaTao})`
+                              : 'ĐÃ TỪ CHỐI'}
                           </span>
                         </div>
-                        <ul className="space-y-0.5 text-stone-700">
+                        <ul className="space-y-0.5 text-ink-primary">
                           {q.danhSachMon.map((m, idx) => (
                             <li key={idx}>
-                              • <b>{m.tenMon}</b> ({m.kichThuoc}) x{m.soLuong} — {formatVND(m.thanhTien)}
-                              {m.ghiChu ? <i className="text-stone-500"> ({m.ghiChu})</i> : ''}
+                              • <b>{m.tenMon}</b> ({m.kichThuoc}) <span className="font-mono-num">x{m.soLuong}</span> — <span className="font-mono-num">{formatVND(m.thanhTien)}</span>
+                              {m.ghiChu ? <i className="text-ink-secondary"> ({m.ghiChu})</i> : ''}
                             </li>
                           ))}
                         </ul>
-                        <div className="flex items-center justify-between pt-1 border-t border-amber-200/70">
-                          <span className="font-extrabold text-amber-900">
+                        <div className="flex items-center justify-between pt-1 border-t border-border-subtle">
+                          <span className="font-extrabold font-mono-num text-accent">
                             Tổng: {formatVND(q.tongTienTamTinh)}
                             {q.tenKhach ? ` • ${q.tenKhach}` : ''}
                           </span>
@@ -339,17 +348,17 @@ export default function EcosystemPosDrawer({
                                 type="button"
                                 disabled={Boolean(busyKey)}
                                 onClick={() => handleRejectQr(q.maDonQr)}
-                                className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-status-danger-bg hover:opacity-90 text-status-danger font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                               >
-                                {busyKey === `reject:${q.maDonQr}` ? 'Đang xử lý...' : '🚫 Từ chối'}
+                                {busyKey === `reject:${q.maDonQr}` ? 'Đang xử lý...' : 'Từ chối'}
                               </button>
                               <button
                                 type="button"
                                 disabled={Boolean(busyKey)}
                                 onClick={() => handleApproveQr(q.maDonQr)}
-                                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="min-h-[44px] px-4 py-1.5 rounded-xl btn btn-primary font-extrabold"
                               >
-                                {busyKey === `approve:${q.maDonQr}` ? 'Đang duyệt...' : '✅ Duyệt đơn QR → Bar'}
+                                {busyKey === `approve:${q.maDonQr}` ? 'Đang duyệt...' : 'Duyệt đơn QR → Bar'}
                               </button>
                             </div>
                           )}
@@ -360,9 +369,9 @@ export default function EcosystemPosDrawer({
                 )}
               </div>
 
-              <div className="space-y-2 pt-2 border-t">
-                <p className="text-xs font-extrabold text-stone-700 uppercase">
-                  🔄 Lấy link / Xoay mã QR động theo bàn (Chống phá hoại Lớp 2)
+              <div className="space-y-2 pt-2 border-t border-border-subtle">
+                <p className="text-xs font-extrabold text-ink-secondary uppercase">
+                  Lấy link / Xoay mã QR động theo bàn (Chống phá hoại Lớp 2)
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {tables.slice(0, 12).map((b) => (
@@ -371,10 +380,10 @@ export default function EcosystemPosDrawer({
                       type="button"
                       disabled={Boolean(busyKey)}
                       onClick={() => handleRotateTableQr(b.maBan)}
-                      className="p-2.5 rounded-xl border bg-white hover:border-amber-500 text-left text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="min-h-[44px] p-2.5 rounded-xl border border-border-subtle bg-surface-2 hover:bg-surface-3 hover:border-accent text-left text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
-                      <p className="font-extrabold text-stone-800">{b.tenBan}</p>
-                      <p className="text-[10px] text-amber-700 font-semibold">🔄 Tạo/Xoay link QR</p>
+                      <p className="font-extrabold text-ink-primary">{b.tenBan}</p>
+                      <p className="text-[10px] text-accent font-semibold">Tạo/Xoay link QR</p>
                     </button>
                   ))}
                 </div>
@@ -392,7 +401,7 @@ export default function EcosystemPosDrawer({
                     type="button"
                     disabled={Boolean(busyKey)}
                     onClick={() => handleSimulateAgg(pf)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed ${PLATFORM_BADGE[pf]}`}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${PLATFORM_BADGE[pf]}`}
                   >
                     + Giả lập đơn {pf}
                   </button>
@@ -401,48 +410,48 @@ export default function EcosystemPosDrawer({
 
               <div className="space-y-2.5">
                 {aggData.orders.length === 0 ? (
-                  <p className="text-xs text-stone-400 bg-stone-50 p-4 rounded-xl text-center">
+                  <p className="text-xs text-ink-muted bg-surface-2 border border-border-subtle p-4 rounded-xl text-center">
                     Chưa có đơn từ GrabFood / ShopeeFood / BeFood. Bấm nút phía trên để thử luồng nhận đơn 1 chạm!
                   </p>
                 ) : (
                   aggData.orders.map((o) => (
-                    <div key={o.maDonSan} className="p-3.5 rounded-2xl border bg-white space-y-2 text-xs shadow-xs">
+                    <div key={o.maDonSan} className="p-3.5 rounded-2xl border border-border-subtle bg-surface-2 space-y-2 text-xs shadow-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${PLATFORM_BADGE[o.nenTang] || 'bg-stone-700 text-white'}`}>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${PLATFORM_BADGE[o.nenTang] || 'bg-surface-3 text-ink-primary'}`}>
                             {o.nenTang}
                           </span>
-                          <span className="font-mono font-black text-stone-900">{o.maDonNgoai}</span>
+                          <span className="font-mono-num font-black text-ink-primary">{o.maDonNgoai}</span>
                         </div>
-                        <span className="text-[11px] font-bold text-stone-500">{formatDateTime(o.thoiGianTao)}</span>
+                        <span className="text-[11px] font-bold font-mono-num text-ink-secondary">{formatDateTime(o.thoiGianTao)}</span>
                       </div>
-                      <p className="text-[11px] text-stone-600">
-                        👤 {o.tenKhach} • 🛵 {o.tenTaiXe} ({o.bienSoXe})
+                      <p className="text-[11px] text-ink-secondary">
+                        {o.tenKhach} • {o.tenTaiXe} ({o.bienSoXe})
                       </p>
-                      <ul className="text-stone-800 space-y-0.5">
+                      <ul className="text-ink-primary space-y-0.5">
                         {o.danhSachMon.map((m, idx) => (
                           <li key={idx}>
-                            • <b>{m.tenMon}</b> ({m.kichThuoc}) x{m.soLuong}
+                            • <b>{m.tenMon}</b> ({m.kichThuoc}) <span className="font-mono-num">x{m.soLuong}</span>
                           </li>
                         ))}
                       </ul>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
-                        <div className="space-x-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+                        <div className="space-x-2 font-mono-num">
                           <span>Hàng: <b>{formatVND(o.tongTienHang)}</b></span>
-                          <span className="text-red-600">Phí sàn: -{formatVND(o.phiChietKhauSan)}</span>
-                          <span className="text-emerald-700 font-black">Thực nhận: {formatVND(o.doanhThuThucNhan)}</span>
+                          <span className="text-status-danger">Phí sàn: -{formatVND(o.phiChietKhauSan)}</span>
+                          <span className="text-status-success font-black">Thực nhận: {formatVND(o.doanhThuThucNhan)}</span>
                         </div>
                         {o.trangThai === 'NEW' ? (
                           <button
                             type="button"
                             disabled={Boolean(busyKey)}
                             onClick={() => handleAcceptAgg(o.maDonSan)}
-                            className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="min-h-[44px] px-4 py-1.5 rounded-xl btn btn-primary font-extrabold"
                           >
-                            {busyKey === `accept:${o.maDonSan}` ? 'Đang nhận...' : '✅ Nhận đơn vào POS → Bar'}
+                            {busyKey === `accept:${o.maDonSan}` ? 'Đang nhận...' : 'Nhận đơn vào POS → Bar'}
                           </button>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold">
+                          <span className="px-2.5 py-1 rounded-lg bg-status-success-bg text-status-success font-bold font-mono-num">
                             {o.trangThai} {o.maHoaDonPos ? `• HĐ #${o.maHoaDonPos}` : ''}
                           </span>
                         )}
@@ -457,13 +466,13 @@ export default function EcosystemPosDrawer({
           {/* TAB 3: TIME-BASED BILLING */}
           {tab === 'timer' && (
             <>
-              <form onSubmit={handleStartTimer} className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 text-xs">
-                <p className="font-black text-indigo-950">⏱️ Bắt đầu tính giờ theo bàn (Bida / Boardgame / Co-working)</p>
+              <form onSubmit={handleStartTimer} className="p-4 rounded-2xl bg-surface-2 border border-border-subtle space-y-3 text-xs">
+                <p className="font-black text-ink-primary">Bắt đầu tính giờ theo bàn (Bida / Boardgame / Co-working)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <select
                     value={timerBan}
                     onChange={(e) => setTimerBan(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white border font-semibold"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-surface-1 text-ink-primary border border-border-strong font-semibold"
                     required
                   >
                     <option value="">-- Chọn bàn/phòng --</option>
@@ -481,7 +490,7 @@ export default function EcosystemPosDrawer({
                       const def = SERVICE_TYPES.find((s) => s.id === val)
                       if (def) setTimerRate(String(def.defaultRate))
                     }}
-                    className="px-3 py-2 rounded-xl bg-white border font-semibold"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-surface-1 text-ink-primary border border-border-strong font-semibold"
                   >
                     {SERVICE_TYPES.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -496,15 +505,15 @@ export default function EcosystemPosDrawer({
                     value={timerRate}
                     onChange={(e) => setTimerRate(e.target.value)}
                     placeholder="VNĐ / giờ"
-                    className="px-3 py-2 rounded-xl bg-white border font-bold"
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-surface-1 text-ink-primary border border-border-strong font-bold font-mono-num"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={Boolean(busyKey)}
-                  className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="min-h-[44px] px-4 py-2 rounded-xl btn btn-primary font-extrabold"
                 >
-                  {busyKey === 'timer:start' ? 'Đang bắt đầu...' : '▶ Bấm giờ ngay (Tự cộng phụ thu giờ cao điểm 18h–23h x1.25)'}
+                  {busyKey === 'timer:start' ? 'Đang bắt đầu...' : 'Bấm giờ ngay (Tự cộng phụ thu giờ cao điểm 18h–23h x1.25)'}
                 </button>
               </form>
 
@@ -513,15 +522,15 @@ export default function EcosystemPosDrawer({
                   <div
                     key={s.maPhien}
                     className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
-                      s.trangThai === 'RUNNING' ? 'bg-emerald-50 border-emerald-300' : 'bg-stone-50 border-stone-200'
+                      s.trangThai === 'RUNNING' ? 'bg-status-success-bg border-border-strong' : 'bg-surface-2 border-border-subtle'
                     }`}
                   >
                     <div>
-                      <p className="font-black text-stone-900">
-                        {s.tenBan} • {s.tenDichVu} ({formatVND(s.donGiaTheoGio)}/h)
+                      <p className="font-black text-ink-primary">
+                        {s.tenBan} • {s.tenDichVu} (<span className="font-mono-num">{formatVND(s.donGiaTheoGio)}</span>/h)
                       </p>
-                      <p className="text-[11px] text-stone-600">
-                        ⏱️ {s.soPhutSuDung} phút • Tạm tính: <b className="text-indigo-800">{formatVND(s.tongTienGio)}</b>
+                      <p className="text-[11px] text-ink-secondary">
+                        <span className="font-mono-num">{s.soPhutSuDung}</span> phút • Tạm tính: <b className="text-accent font-mono-num">{formatVND(s.tongTienGio)}</b>
                         {s.maHoaDon ? ` • HĐ #${s.maHoaDon}` : ''}
                       </p>
                     </div>
@@ -530,12 +539,12 @@ export default function EcosystemPosDrawer({
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => handleStopTimer(s.maPhien)}
-                        className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-status-danger hover:opacity-90 text-white font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        {busyKey === `timer:stop:${s.maPhien}` ? 'Đang chốt...' : '⏹️ Dừng & Cộng vào Bill'}
+                        {busyKey === `timer:stop:${s.maPhien}` ? 'Đang chốt...' : 'Dừng & Cộng vào Bill'}
                       </button>
                     ) : (
-                      <span className="px-2.5 py-1 rounded-lg bg-stone-200 text-stone-700 font-bold">
+                      <span className="px-2.5 py-1 rounded-lg bg-surface-3 text-ink-secondary font-bold font-mono-num">
                         Đã chốt ({formatVND(s.tongTienGio)})
                       </span>
                     )}

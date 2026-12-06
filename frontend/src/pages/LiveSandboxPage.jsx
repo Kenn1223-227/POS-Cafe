@@ -247,10 +247,10 @@ export default function LiveSandboxPage() {
                   <div className="space-y-1.5 text-sm">
                     {tk.items.map((it, idx) => (
                       <div key={idx} className="bg-stone-900 p-2 rounded-xl">
-                        <p className="font-bold text-white">
-                          {it.name} ({it.size}) <span className="text-emerald-400 font-black">×{it.qty}</span>
+                        <p className="font-bold text-ink-primary">
+                          {it.name} ({it.size}) <span className="font-mono-num text-accent font-bold">×{it.qty}</span>
                         </p>
-                        <p className="text-[11px] text-amber-200 italic">{it.note}</p>
+                        <p className="text-[11px] text-ink-secondary italic">{it.note}</p>
                       </div>
                     ))}
                   </div>
@@ -258,14 +258,14 @@ export default function LiveSandboxPage() {
                     {tk.status !== 'DangLam' && (
                       <button
                         onClick={() => startTicket(tk.id)}
-                        className="px-3 py-2.5 bg-sky-600 hover:bg-sky-500 rounded-xl text-xs font-bold cursor-pointer"
+                        className="min-h-[44px] px-3 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong text-ink-primary rounded-lg text-xs font-semibold cursor-pointer transition"
                       >
-                        🔥 Nhận làm
+                        Nhận làm
                       </button>
                     )}
                     <button
                       onClick={() => finishTicket(tk.id)}
-                      className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 rounded-xl text-xs font-extrabold cursor-pointer"
+                      className="btn btn-primary flex-1 min-h-[44px] text-xs"
                     >
                       ✓ Trả món xong
                     </button>

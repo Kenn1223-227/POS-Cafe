@@ -87,31 +87,34 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b pb-3">
+      <div className="bg-surface-1 text-ink-primary border border-border-subtle rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-border-subtle pb-3">
           <div>
-            <h3 className="font-extrabold text-base text-stone-900">
-              🔄 Chuyển Nhân Viên Nhanh (Mã PIN)
+            <h3 className="font-display font-semibold text-lg text-ink-primary flex items-center gap-2">
+              <svg className="w-5 h-5 text-accent shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+              </svg>
+              <span>Chuyển Nhân Viên Nhanh (Mã PIN)</span>
             </h3>
-            <p className="text-xs text-stone-500">
-              Đang đăng nhập: <b>{user?.tenNV}</b> ({ROLE_LABEL[user?.vaiTro]})
+            <p className="text-xs text-ink-secondary">
+              Đang đăng nhập: <b className="text-ink-primary">{user?.tenNV}</b> ({ROLE_LABEL[user?.vaiTro]})
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-stone-100 hover:bg-stone-200 font-bold text-stone-600 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle font-bold text-ink-primary cursor-pointer transition-colors"
           >
             ✕
           </button>
         </div>
 
         {loading ? (
-          <p className="text-center text-xs text-stone-400 py-8">Đang tải danh sách nhân viên...</p>
+          <p className="text-center text-xs text-ink-muted py-8">Đang tải danh sách nhân viên...</p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
-              <p className="text-xs font-bold text-stone-600">1. Chọn nhân viên nhận máy:</p>
+              <p className="text-xs font-bold text-ink-secondary">1. Chọn nhân viên nhận máy:</p>
               <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
                 {staffList.map((nv) => {
                   const isSel = nv.maNV === selectedMaNV
@@ -124,17 +127,17 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
                         setSelectedMaNV(nv.maNV)
                         setPin('')
                       }}
-                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      className={`min-h-[44px] p-2.5 rounded-xl border text-left transition cursor-pointer ${
                         isSel
-                          ? 'bg-amber-700 text-white border-amber-700 shadow'
-                          : 'bg-stone-50 hover:bg-amber-50 border-stone-200 text-stone-800'
+                          ? 'bg-accent text-accent-text border-accent shadow-xs'
+                          : 'bg-surface-2 hover:bg-surface-3 border-border-subtle text-ink-primary'
                       }`}
                     >
                       <p className="font-extrabold text-xs truncate">
                         {nv.tenNV} {isCurrent ? '(Hiện tại)' : ''}
                       </p>
-                      <p className={`text-[10px] mt-0.5 ${isSel ? 'text-amber-100' : 'text-stone-500'}`}>
-                        {ROLE_LABEL[nv.vaiTro]} • {nv.daDatPin ? '🔢 Đã có PIN' : '⚠️ Chưa có PIN'}
+                      <p className={`text-[10px] mt-0.5 ${isSel ? 'opacity-90' : 'text-ink-secondary'}`}>
+                        {ROLE_LABEL[nv.vaiTro]} • {nv.daDatPin ? 'Đã có PIN' : 'Chưa có PIN'}
                       </p>
                     </button>
                   )
@@ -143,7 +146,7 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
             </div>
 
             <div className="space-y-2">
-              <p className="text-xs font-bold text-stone-600">
+              <p className="text-xs font-bold text-ink-secondary">
                 2. Nhập mã PIN 4–6 số {selectedStaff ? `của ${selectedStaff.tenNV}` : ''}:
               </p>
               <input
@@ -153,7 +156,7 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="• • • •"
-                className="w-full py-2.5 text-center text-2xl font-black tracking-[0.6em] bg-stone-50 border-2 border-stone-300 rounded-xl outline-none focus:border-amber-600"
+                className="w-full min-h-[48px] py-2.5 text-center text-2xl font-black font-mono-num tracking-[0.6em] bg-surface-2 text-ink-primary border-2 border-border-strong rounded-xl outline-none focus:border-accent"
               />
               <div className="grid grid-cols-3 gap-2">
                 {KEYPAD.map((k) => (
@@ -161,10 +164,10 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
                     key={k}
                     type="button"
                     onClick={() => handleKeyPress(k)}
-                    className={`min-h-12 rounded-xl font-black text-lg border cursor-pointer transition ${
+                    className={`min-h-12 rounded-xl font-black font-mono-num text-lg border cursor-pointer transition ${
                       k === 'C' || k === '⌫'
-                        ? 'bg-stone-100 hover:bg-stone-200 text-stone-700 border-stone-200'
-                        : 'bg-white hover:bg-amber-50 text-stone-900 border-stone-300 shadow-2xs'
+                        ? 'bg-surface-2 hover:bg-surface-3 text-ink-secondary border-border-subtle'
+                        : 'bg-surface-1 hover:bg-surface-3 text-ink-primary border-border-strong shadow-2xs'
                     }`}
                   >
                     {k}
@@ -174,17 +177,17 @@ export default function PinSwitchModal({ isOpen, onClose, onSwitched }) {
             </div>
 
             {selectedStaff && !selectedStaff.daDatPin && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                ⚠️ Nhân viên này chưa có mã PIN. Quản lý hãy vào <b>Admin → Nhân sự → 🔢 Đặt PIN</b> để cấp PIN 4–6 số.
+              <p className="text-[11px] text-status-warning bg-status-warning-bg border border-border-strong rounded-xl p-2.5">
+                Nhân viên này chưa có mã PIN. Quản lý hãy vào <b>Admin → Nhân sự → Đặt PIN</b> để cấp PIN 4–6 số.
               </p>
             )}
 
             <button
               type="submit"
               disabled={submitting || pin.length < 4 || !selectedStaff?.daDatPin}
-              className="w-full min-h-12 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white font-extrabold rounded-xl text-sm shadow cursor-pointer"
+              className="w-full min-h-12 btn btn-primary rounded-xl text-sm font-extrabold"
             >
-              {submitting ? 'Đang xác thực PIN...' : '🔓 Xác nhận đổi nhân viên'}
+              {submitting ? 'Đang xác thực PIN...' : 'Xác nhận đổi nhân viên'}
             </button>
           </form>
         )}

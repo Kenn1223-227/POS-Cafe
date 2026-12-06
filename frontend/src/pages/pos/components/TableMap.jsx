@@ -153,7 +153,7 @@ const TableMap = memo(function TableMap({
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm p-4 border border-gray-200 space-y-3">
+    <div className="bg-surface-2 rounded-lg shadow-sm p-4 border border-border-subtle space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           {areas.map((area) => (
@@ -161,10 +161,10 @@ const TableMap = memo(function TableMap({
               type="button"
               key={area}
               onClick={() => setActiveArea(area)}
-              className={`min-h-[52px] px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              className={`min-h-12 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer border ${
                 activeArea === area
-                  ? 'bg-amber-700 text-white shadow-sm'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  ? 'bg-accent text-accent-text border-accent'
+                  : 'bg-surface-1 hover:bg-surface-3 text-ink-primary border-border-strong'
               }`}
             >
               {area}
@@ -173,28 +173,31 @@ const TableMap = memo(function TableMap({
           <button
             type="button"
             onClick={() => onSelectTable(null)}
-            className={`min-h-[52px] px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+            className={`min-h-12 px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 ${
               selectedTable === null
-                ? 'bg-stone-800 text-white border-stone-800'
-                : 'bg-stone-50 text-stone-700 border-stone-300 hover:bg-stone-100'
+                ? 'bg-ink-primary text-surface-1 border-ink-primary'
+                : 'bg-surface-1 text-ink-primary border-border-strong hover:bg-surface-3'
             }`}
           >
-            🛍️ Mang đi [F2]
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z" />
+            </svg>
+            <span>Mang đi [F2]</span>
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+          <span className="inline-flex items-center gap-1.5 font-semibold font-mono-num text-status-success">
+            <span className="w-2.5 h-2.5 rounded-full bg-status-success" />
             Trống ({trulyEmptyCount})
           </span>
-          <span className="inline-flex items-center gap-1.5 font-semibold text-orange-700">
-            <span className="w-2.5 h-2.5 rounded-full bg-orange-500" />
+          <span className="inline-flex items-center gap-1.5 font-semibold font-mono-num text-status-warning">
+            <span className="w-2.5 h-2.5 rounded-full bg-status-warning" />
             Có khách ({servingCount})
           </span>
           {cleaningCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+            <span className="inline-flex items-center gap-1.5 font-semibold font-mono-num text-ink-secondary">
+              <span className="w-2.5 h-2.5 rounded-full bg-border-strong" />
               Chờ dọn ({cleaningCount})
             </span>
           )}
@@ -204,9 +207,9 @@ const TableMap = memo(function TableMap({
               type="button"
               disabled={loading}
               onClick={() => handleToggleTableStatus(selectedTable.maBan, 1)}
-              className="min-h-12 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer transition shadow-sm"
+              className="btn btn-primary min-h-12 px-3.5 py-2 text-xs"
             >
-              ✨ Đã dọn xong ({selectedTable.tenBan})
+              Đã dọn xong ({selectedTable.tenBan})
             </button>
           )}
 
@@ -215,10 +218,10 @@ const TableMap = memo(function TableMap({
               type="button"
               disabled={loading}
               onClick={() => handleToggleTableStatus(selectedTable.maBan, 3)}
-              className="min-h-12 px-3.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xl font-bold cursor-pointer transition"
+              className="min-h-12 px-3.5 py-2 bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong rounded-lg font-semibold cursor-pointer transition"
               title="Đánh dấu bàn đang chờ nhân viên dọn dẹp trước khi đón khách mới"
             >
-              🧹 Báo chờ dọn
+              Báo chờ dọn
             </button>
           )}
 
@@ -229,9 +232,9 @@ const TableMap = memo(function TableMap({
                 setTargetMaBan(emptyTables[0]?.maBan || '')
                 setShowMoveModal(true)
               }}
-              className="min-h-12 px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold cursor-pointer transition shadow-sm"
+              className="min-h-12 px-3.5 py-2 bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong rounded-lg font-semibold cursor-pointer transition"
             >
-              🔄 Chuyển bàn
+              Chuyển bàn
             </button>
           )}
 
@@ -242,9 +245,9 @@ const TableMap = memo(function TableMap({
                 setMergeTargetMaBan(otherServingTables[0]?.maBan || '')
                 setShowMergeModal(true)
               }}
-              className="min-h-12 px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold cursor-pointer transition shadow-sm"
+              className="min-h-12 px-3.5 py-2 bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong rounded-lg font-semibold cursor-pointer transition"
             >
-              🔗 Gộp bàn
+              Gộp bàn
             </button>
           )}
 
@@ -252,7 +255,7 @@ const TableMap = memo(function TableMap({
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
-              className="min-h-12 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold cursor-pointer transition shadow-sm"
+              className="min-h-12 px-3.5 py-2 bg-surface-1 hover:bg-surface-3 text-ink-primary border border-border-strong rounded-lg font-semibold cursor-pointer transition"
             >
               + Thêm bàn
             </button>
@@ -260,9 +263,12 @@ const TableMap = memo(function TableMap({
           <button
             type="button"
             onClick={onRefresh}
-            className="min-h-12 min-w-12 px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-xl font-bold text-gray-700 cursor-pointer"
+            aria-label="Làm mới sơ đồ bàn"
+            className="min-h-12 min-w-12 px-3 py-2 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-lg font-bold text-ink-primary cursor-pointer inline-flex items-center justify-center"
           >
-            ↻
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
           </button>
         </div>
       </div>
@@ -285,10 +291,10 @@ const TableMap = memo(function TableMap({
               : 0
           const dwellBadgeCls =
             dwellMins > 90 || idleSinceLastOrderMins > 30
-              ? 'bg-red-600 text-white'
+              ? 'bg-status-danger text-white'
               : dwellMins >= 45
-              ? 'bg-amber-500 text-stone-950'
-              : 'bg-emerald-600 text-white'
+              ? 'bg-status-warning text-white'
+              : 'bg-status-success text-white'
 
           const kdsTotal = Number(ban.kdsProgress?.tongMon || 0)
           const kdsDone = Number(ban.kdsProgress?.daXong || 0)
@@ -312,39 +318,41 @@ const TableMap = memo(function TableMap({
               role="button"
               tabIndex={0}
               onKeyDown={(e) => e.key === 'Enter' && handleClickTable()}
-              className={`p-3 rounded-2xl border-2 text-left transition flex flex-col justify-between min-h-[104px] cursor-pointer ${
-                isSelected ? 'ring-4 ring-amber-400 border-amber-800' : ''
+              className={`p-3 rounded-lg border text-left transition flex flex-col justify-between min-h-[104px] cursor-pointer ${
+                isSelected ? 'ring-2 ring-accent border-accent' : ''
               } ${
                 isServing
-                  ? 'bg-orange-50 border-orange-400 text-orange-950 hover:bg-orange-100/70'
+                  ? 'bg-status-warning-bg border-status-warning/50 text-ink-primary hover:bg-surface-3'
                   : isCleaning
-                  ? 'bg-purple-50 border-purple-400 border-dashed text-purple-950 hover:bg-purple-100/70'
+                  ? 'bg-surface-3 border-border-strong border-dashed text-ink-secondary hover:bg-surface-1'
                   : isReserved
-                  ? 'bg-sky-50 border-sky-400 text-sky-950 hover:bg-sky-100/70'
-                  : 'bg-emerald-50 border-emerald-400 text-emerald-950 hover:bg-emerald-100/70'
+                  ? 'bg-accent-soft border-accent/50 text-ink-primary hover:bg-surface-3'
+                  : 'bg-status-success-bg border-status-success/40 text-ink-primary hover:bg-surface-3'
               }`}
             >
               <div className="flex items-center justify-between w-full gap-1">
-                <span className="font-extrabold text-sm truncate">
+                <span className="font-bold text-sm truncate">
                   {ban.tenBan}
                   {isServing && Number(ban.soKhach) > 0 && (
-                    <span className="ml-1 text-[11px] font-bold text-orange-800">({ban.soKhach}👤)</span>
+                    <span className="ml-1 text-[11px] font-semibold font-mono-num text-ink-secondary">
+                      ({ban.soKhach})
+                    </span>
                   )}
                 </span>
                 {isServing && dwellMins > 0 ? (
-                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${dwellBadgeCls}`}>
-                    ⏱ {dwellMins}p
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono-num shrink-0 ${dwellBadgeCls}`}>
+                    {dwellMins}p
                   </span>
                 ) : (
                   <span
                     className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                       isServing
-                        ? 'bg-orange-500 animate-pulse'
+                        ? 'bg-status-warning animate-pulse'
                         : isCleaning
-                        ? 'bg-purple-500'
+                        ? 'bg-border-strong'
                         : isReserved
-                        ? 'bg-sky-500'
-                        : 'bg-emerald-500'
+                        ? 'bg-accent'
+                        : 'bg-status-success'
                     }`}
                   />
                 )}
@@ -352,25 +360,25 @@ const TableMap = memo(function TableMap({
 
               <div className="mt-1.5 space-y-1">
                 {resv && (
-                  <p className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-600 text-white truncate">
-                    📅 {resvTime} - {resv.tenKhach} ({resv.soKhach}👤)
+                  <p className="text-[10px] font-bold font-mono-num px-1.5 py-0.5 rounded bg-accent text-accent-text truncate">
+                    {resvTime} - {resv.tenKhach} ({resv.soKhach})
                   </p>
                 )}
 
                 {isServing ? (
                   <div className="space-y-0.5">
                     {ban.tongTamTinh > 0 && (
-                      <p className="text-xs font-black text-orange-900">{formatVND(ban.tongTamTinh)}</p>
+                      <p className="text-xs font-bold font-mono-num text-ink-primary">{formatVND(ban.tongTamTinh)}</p>
                     )}
                     {kdsTotal > 0 && (
-                      <p className="text-[10px] font-bold text-orange-700">
-                        🍹 {kdsDone}/{kdsTotal} món đã ra
+                      <p className="text-[10px] font-semibold font-mono-num text-ink-secondary">
+                        {kdsDone}/{kdsTotal} món đã ra
                       </p>
                     )}
                   </div>
                 ) : isCleaning ? (
                   <div className="flex items-center justify-between gap-1 pt-0.5">
-                    <span className="text-[11px] font-extrabold text-purple-800">🧹 Chờ dọn</span>
+                    <span className="text-[11px] font-bold text-ink-secondary">Chờ dọn</span>
                     <button
                       type="button"
                       disabled={loading}
@@ -378,15 +386,15 @@ const TableMap = memo(function TableMap({
                         e.stopPropagation()
                         handleToggleTableStatus(ban.maBan, 1)
                       }}
-                      className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold cursor-pointer"
+                      className="min-h-11 px-2.5 py-1 rounded-lg bg-status-success text-white text-[10px] font-bold cursor-pointer"
                     >
-                      ✓ Đã dọn
+                      Đã dọn
                     </button>
                   </div>
                 ) : isReserved ? (
-                  <p className="text-xs font-extrabold text-sky-800">📅 Đã đặt trước</p>
+                  <p className="text-xs font-bold text-accent-soft-text">Đã đặt trước</p>
                 ) : (
-                  <p className="text-xs font-bold text-emerald-700">Bàn trống</p>
+                  <p className="text-xs font-semibold text-status-success">Bàn trống</p>
                 )}
               </div>
             </div>
@@ -397,18 +405,18 @@ const TableMap = memo(function TableMap({
       {/* Modal Chuyển bàn */}
       {showMoveModal && selectedTable && (
         <div role="dialog" aria-modal="true" data-pos-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
-            <h3 className="font-extrabold text-base text-gray-800">
-              🔄 Chuyển từ {selectedTable.tenBan} sang bàn trống
+          <div className="bg-surface-2 border border-border-subtle rounded-lg max-w-sm w-full p-6 shadow-md space-y-4">
+            <h3 className="font-bold text-base text-ink-primary">
+              Chuyển từ {selectedTable.tenBan} sang bàn trống
             </h3>
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-ink-secondary">
               Màn hình Quầy Pha Chế (Barista) và Phục vụ sẽ tự động cập nhật số bàn mới.
             </p>
             <form onSubmit={handleMoveTable} className="space-y-3">
               <select
                 value={targetMaBan}
                 onChange={(e) => setTargetMaBan(e.target.value)}
-                className="w-full min-h-11 px-3 py-2 border rounded-xl text-sm font-semibold"
+                className="w-full min-h-11 px-3 py-2 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-sm font-semibold"
               >
                 {emptyTables.map((b) => (
                   <option key={b.maBan} value={b.maBan}>
@@ -420,14 +428,14 @@ const TableMap = memo(function TableMap({
                 <button
                   type="button"
                   onClick={() => setShowMoveModal(false)}
-                  className="flex-1 min-h-11 border rounded-xl text-xs font-bold cursor-pointer text-gray-700"
+                  className="flex-1 min-h-11 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-lg text-xs font-semibold cursor-pointer text-ink-primary"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 min-h-11 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold shadow cursor-pointer disabled:opacity-50"
+                  className="btn btn-primary flex-1 min-h-11 text-xs"
                 >
                   {loading ? 'Đang chuyển...' : 'Xác nhận chuyển'}
                 </button>
@@ -440,18 +448,18 @@ const TableMap = memo(function TableMap({
       {/* Modal Gộp bàn (Merge Table) */}
       {showMergeModal && selectedTable && (
         <div role="dialog" aria-modal="true" data-pos-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
-            <h3 className="font-extrabold text-base text-gray-800">
-              🔗 Gộp {selectedTable.tenBan} vào bàn khác
+          <div className="bg-surface-2 border border-border-subtle rounded-lg max-w-sm w-full p-6 shadow-md space-y-4">
+            <h3 className="font-bold text-base text-ink-primary">
+              Gộp {selectedTable.tenBan} vào bàn khác
             </h3>
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-ink-secondary">
               Toàn bộ món & khoản thanh toán của <b>{selectedTable.tenBan}</b> sẽ được gộp vào hóa đơn của bàn đích và trả trống {selectedTable.tenBan}.
             </p>
             <form onSubmit={handleMergeTable} className="space-y-3">
               <select
                 value={mergeTargetMaBan}
                 onChange={(e) => setMergeTargetMaBan(e.target.value)}
-                className="w-full min-h-11 px-3 py-2 border rounded-xl text-sm font-semibold"
+                className="w-full min-h-11 px-3 py-2 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-sm font-semibold"
               >
                 {otherServingTables.map((b) => (
                   <option key={b.maBan} value={b.maBan}>
@@ -463,14 +471,14 @@ const TableMap = memo(function TableMap({
                 <button
                   type="button"
                   onClick={() => setShowMergeModal(false)}
-                  className="flex-1 min-h-11 border rounded-xl text-xs font-bold cursor-pointer text-gray-700"
+                  className="flex-1 min-h-11 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-lg text-xs font-semibold cursor-pointer text-ink-primary"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 min-h-11 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow cursor-pointer disabled:opacity-50"
+                  className="btn btn-primary flex-1 min-h-11 text-xs"
                 >
                   {loading ? 'Đang gộp...' : 'Xác nhận gộp bàn'}
                 </button>
@@ -483,39 +491,39 @@ const TableMap = memo(function TableMap({
       {/* Modal Thêm Bàn mới dành cho Quản lý */}
       {showAddModal && (
         <div role="dialog" aria-modal="true" data-pos-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
-            <h3 className="font-extrabold text-base text-gray-800">➕ Thêm Bàn Mới</h3>
+          <div className="bg-surface-2 border border-border-subtle rounded-lg max-w-sm w-full p-6 shadow-md space-y-4">
+            <h3 className="font-bold text-base text-ink-primary">Thêm Bàn Mới</h3>
             <form onSubmit={handleCreateBan} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1">Mã bàn (VD: B09)</label>
+                <label className="block text-xs font-bold text-ink-secondary mb-1">Mã bàn (VD: B09)</label>
                 <input
                   type="text"
                   required
                   value={newBan.maBan}
                   onChange={(e) => setNewBan({ ...newBan, maBan: e.target.value })}
-                  className="w-full min-h-11 px-3 py-2 border rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-600"
+                  className="w-full min-h-11 px-3 py-2 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-xs outline-none focus:border-accent"
                   placeholder="Nhập mã bàn..."
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1">Tên bàn (VD: Bàn 09)</label>
+                <label className="block text-xs font-bold text-ink-secondary mb-1">Tên bàn (VD: Bàn 09)</label>
                 <input
                   type="text"
                   required
                   value={newBan.tenBan}
                   onChange={(e) => setNewBan({ ...newBan, tenBan: e.target.value })}
-                  className="w-full min-h-11 px-3 py-2 border rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-600"
+                  className="w-full min-h-11 px-3 py-2 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-xs outline-none focus:border-accent"
                   placeholder="Nhập tên bàn..."
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1">Khu vực</label>
+                <label className="block text-xs font-bold text-ink-secondary mb-1">Khu vực</label>
                 <input
                   type="text"
                   required
                   value={newBan.khuVuc}
                   onChange={(e) => setNewBan({ ...newBan, khuVuc: e.target.value })}
-                  className="w-full min-h-11 px-3 py-2 border rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-600"
+                  className="w-full min-h-11 px-3 py-2 bg-surface-1 text-ink-primary border border-border-strong rounded-lg text-xs outline-none focus:border-accent"
                   placeholder="Nhập khu vực..."
                 />
               </div>
@@ -523,14 +531,14 @@ const TableMap = memo(function TableMap({
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="flex-1 min-h-11 border rounded-xl text-xs font-bold cursor-pointer text-gray-700 hover:bg-gray-50"
+                  className="flex-1 min-h-11 bg-surface-1 hover:bg-surface-3 border border-border-strong rounded-lg text-xs font-semibold cursor-pointer text-ink-primary"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 min-h-11 bg-amber-700 hover:bg-amber-800 text-white rounded-xl text-xs font-bold shadow cursor-pointer disabled:opacity-50"
+                  className="btn btn-primary flex-1 min-h-11 text-xs"
                 >
                   {loading ? 'Đang thêm...' : 'Xác nhận thêm'}
                 </button>
