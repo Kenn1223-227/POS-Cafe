@@ -812,13 +812,15 @@ function registerSaasRoutes(
                 const rawSameSite = String(process.env.COOKIE_SAMESITE ?? process.env.COOKIE_SAME_SITE ?? '').trim().toLowerCase();
                 const sameSite = rawSameSite === 'none' ? 'none' : rawSameSite === 'strict' ? 'strict' : 'lax';
                 const isSecureCookie = sameSite === 'none' || process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https';
-                res.cookie('pos_refresh_token', rawRefresh, {
+                const cookieOpts = {
                     httpOnly: true,
                     sameSite,
                     secure: isSecureCookie,
                     path: '/api/auth',
                     maxAge: ttlDays * 86400 * 1000,
-                });
+                };
+                res.cookie('pos_refresh_token', rawRefresh, cookieOpts);
+                res.cookie('cafe_pos_rt', rawRefresh, cookieOpts);
             } catch {
                 // Bỏ qua nếu môi trường DB test cũ chưa có fn_create_refresh_token
             }

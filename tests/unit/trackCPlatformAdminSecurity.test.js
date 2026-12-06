@@ -151,7 +151,7 @@ test('Track C — Platform Admin Security, Password Sync & Session Isolation', a
         }
     });
 
-    await t.test('3. taoMiddlewarePlatformAdmin prioritizes Authorization: Bearer over stale cookie and handles token_version = 0 / NULL', async () => {
+    await t.test('3. taoMiddlewarePlatformAdmin prioritizes Authorization header over stale cookie and handles token_version = 0 / NULL', async () => {
         const prevSecret = process.env.JWT_SECRET;
         process.env.JWT_SECRET = JWT_SECRET;
         let queriedPool = false;

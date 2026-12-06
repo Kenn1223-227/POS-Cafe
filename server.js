@@ -975,7 +975,13 @@ function gracefulShutdown(signal) {
             }
         });
         await closeRedisClients().catch(() => {});
-        await pool.closeAllPools().catch(() => {});
+        if (platformPool && platformPool !== pool) {
+            await platformPool.end().catch(() => {});
+        }
+        if (reportPool && reportPool !== pool) {
+            await reportPool.end().catch(() => {});
+        }
+        await pool.end().catch(() => {});
         logger.info('Graceful Shutdown hoàn tất sạch sẽ.', { event: 'SHUTDOWN_COMPLETE', signal });
         process.exit(0);
     })();
